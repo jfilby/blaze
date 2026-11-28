@@ -124,6 +124,22 @@ test("an awaited record keeps its pointer representation", async () => {
   }
 });
 
+test("a promise executor receives a captured array and its length", async () => {
+  // A lifted executor takes each capture as a leading parameter. Arrays carry a
+  // hidden length beside their pointer, including when new Promise invokes the
+  // executor directly.
+  const source = [
+    "const values = [1, 2];",
+    "const answer: Promise<number> = new Promise((resolve) => { resolve(values[0] + values[1]); });",
+    "console.log(await answer);",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "3", `the ${backend} backend passes the captured array length`);
+  }
+});
+
 test("fs.existsSync answers whether a path names anything", async () => {
   // The probe is the runtime's: a file the test made is found, and the name
   // beside it is not. Both lowerings answer the same.

@@ -1555,8 +1555,8 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         let invoke = `${argument(3)}()`;
         const rawCaptures = cb === undefined ? undefined : fieldOf(cb,"captures");
         if (cb !== undefined && String(fieldOf(cb,"k")) === "functionRef" && Array.isArray(rawCaptures) && rawCaptures.length > 0) {
-          const captures = rawCaptures as any[];
-          invoke = `${argument(3)}(${captures.map((capture: any) => String(fieldOf(capture,"name"))).join(", ")})`;
+          const captures = rawCaptures as CaptureRef[];
+          invoke = this.capturedInvoke(String(fieldOf(cb,"name")), captures);
         }
         const handler = `((void(*)(void*, void*)) (uintptr_t) ${argument(0)})`;
         /* blaze_http_server_new binds the listening socket before it returns, so
@@ -1575,8 +1575,8 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         if (cb !== undefined && String(fieldOf(cb,"k")) === "functionRef") {
           const name = String(fieldOf(cb,"name"));
           const rawCaptures = fieldOf(cb,"captures");
-          const captures = Array.isArray(rawCaptures) ? rawCaptures as any[] : [];
-          invoke = `${name}(${captures.map((capture: any) => String(fieldOf(capture,"name"))).join(", ")})`;
+          const captures = Array.isArray(rawCaptures) ? rawCaptures as CaptureRef[] : [];
+          invoke = this.capturedInvoke(name, captures);
         }
         return `({ BlazeValue blaze_promise = blaze_promise_new(); blaze_current_promise = blaze_promise; ${invoke}; blaze_current_promise = blaze_value_null(); blaze_dynamic_from_value(blaze_promise); })`;
       }
@@ -1970,6 +1970,18 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       name: "blaze_http_caps",
       bytes: "sizeof(blaze_http_caps)",
     };
+  }
+
+  /** A direct call of a lifted function, with the hidden length each array capture carries. */
+  private capturedInvoke(name: string, captures: readonly CaptureRef[]): string {
+    const args: string[] = [];
+    for (const capture of captures) {
+      const captureName = String(fieldOf(capture,"name"));
+      const kind = String(fieldOf(fieldOf(capture,"type") as SemanticType,"kind"));
+      args.push(captureName);
+      if (kind === "slice" || kind === "array" || kind === "ptr") args.push(`${captureName}_length`);
+    }
+    return `${name}(${args.join(", ")})`;
   }
 
   /**

@@ -1598,7 +1598,13 @@ class FunctionEmitter {
           })),
           returns: "void",
         });
-        invoke = `${fieldOf(cb,"name")}(${captures.map((capture: { name: string }) => fieldOf(capture,"name")).join(", ")})`;
+        const invokeArgs: string[] = [];
+        for (const capture of captures) {
+          const value: SemanticValue = { k: "local", type: capture.type, name: capture.name };
+          invokeArgs.push(this.expression(value, capture.type, depth));
+          if (isSequence(capture.type)) this.placeLength(value, capture.type, capture.type, invokeArgs, depth);
+        }
+        invoke = `${fieldOf(cb,"name")}(${invokeArgs.join(", ")})`;
       }
       return `({ BlazeValue blaze_promise = blaze_promise_new(); blaze_current_promise = blaze_promise; ${invoke}; blaze_current_promise = blaze_value_null(); blaze_dynamic_from_value(blaze_promise); })`;
     }
