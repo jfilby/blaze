@@ -1990,7 +1990,7 @@ class FunctionEmitter {
       // A dynamic reference is the handle a pointer is carried in, so reading
       // it as a shaped one is the cast back the ABI makes in the other
       // direction. A cast straight from a double is not a C conversion.
-      return `(${declaredType(as)})(uintptr_t)(${written})`;
+      return `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
     }
     // A reference read at a number is the address it is. The runtime's handles
     // are the doubles their addresses say, so a layout question a value the

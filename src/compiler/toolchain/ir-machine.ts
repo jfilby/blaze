@@ -13027,6 +13027,15 @@ class Machine {
       this.runtime("_to_text");
       return;
     }
+    if (isDynamicType(from) && isReference(to)) {
+      // An unshaped value is a registry handle, not the address of the record.
+      // Resolve it before a named-reference use reads fields or passes it on.
+      if (String(fieldOf(to,"kind")) === "ref" && fieldOf(to,"of") === null && fieldOf(to,"name") === undefined) return;
+      this.code.movdXmm(XMM0, RAX);
+      this.external("blaze_pointer_of_handle");
+      this.callForeign("blaze_pointer_of_handle");
+      return;
+    }
     if (isTextType(from) || isTextType(to) || isReference(from) || isReference(to)) return;
     if (!isNumber(from) || !isNumber(to)) return;
     // Two wide types are the same four limbs, so one is the other as it is. A

@@ -2200,6 +2200,14 @@ class FunctionBody {
         if (paramType.kind === "primitive" && paramType.name === "f64" && value.type.kind === "ref") {
           value = fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue;
         }
+        // A dynamic handle read at a named record type is the pointer that
+        // handle names. The field or union that carried it may erase to f64,
+        // so cross back through the runtime instead of passing the handle's
+        // double where the callee expects a pointer.
+        if (paramType.kind === "ref" && paramType.name !== undefined &&
+            value.type.kind === "primitive" && value.type.name === "f64") {
+          value = fieldOfValue(this.runtimeCall("blaze_pointer_of_handle", [value], ANY_REF), "value") as SemanticValue;
+        }
         // A dynamic value at a wide-number parameter is read as the whole its
         // text or number says, the same conversion `BigInt(value)` makes.
         if (paramType.kind === "primitive" && paramType.name === "u256" && value.type.kind === "ref") {

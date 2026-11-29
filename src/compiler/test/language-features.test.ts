@@ -3279,6 +3279,25 @@ test("JSON stringifies an awaited shaped record", async () => {
   }
 });
 
+test("a dynamic handle passed at a record type crosses through its pointer", async () => {
+  const source = [
+    "interface Item { n: number }",
+    "function read(item: Item): number { return item.n; }",
+    "export function demo(): number {",
+    "  const fields = new Map<string, unknown>();",
+    "  fields.set(`item`, { n: 7 });",
+    "  const item = fields.get(`item`);",
+    "  return read(item as Item);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "7", `the ${backend} backend resolves the dynamic record handle`);
+  }
+});
+
 test("a text a method answers is a text", async () => {
   // What a call answers is the callee's to say, and a method is a function the
   // class scan wrote rather than a declaration of the body. Without the type
