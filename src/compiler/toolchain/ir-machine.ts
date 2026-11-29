@@ -11645,7 +11645,9 @@ class Machine {
       if (isReference(valueType) && fieldOf(valueType,"name") !== undefined) {
         const held = this.hold(NUMBER, "blaze_json_value");
         this.at(argument, valueType);
-        this.code.movdXmm(XMM0, RAX);
+        const promised = String(fieldOf(argument,"k")) === "call" &&
+          String(fieldOf(fieldOf(argument,"call"),"callee")) === "Promise.await.value";
+        if (!promised) this.code.movdXmm(XMM0, RAX);
         this.store(held);
         const indent = this.hold(NUMBER, "blaze_json_indent");
         this.at({ k: "const", type: NUMBER, text: "0" }, NUMBER);

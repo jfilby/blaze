@@ -1349,7 +1349,10 @@ class FunctionEmitter {
       const valueType = fieldOf(value,"type") as SemanticType;
       const raw = this.expression(value, null, depth);
       if (isReference(valueType) && fieldOf(valueType,"name") !== undefined) {
-        return `${RUNTIME_NAME}_json_object(blaze_value_ref((void*)(${raw})), 0.0)`;
+        const promised = String(fieldOf(value,"k")) === "call" &&
+          String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value";
+        const held = promised ? raw : `blaze_value_ref((void*)(${raw}))`;
+        return `${RUNTIME_NAME}_json_object(${held}, 0.0)`;
       }
       const written =
         isTextType(valueType) || String(fieldOf(value,"k")) === "text" ? `${RUNTIME_NAME}_box_string(${raw})`

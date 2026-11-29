@@ -1204,7 +1204,10 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         // text it says is what the source wrote `JSON.stringify` to get.
         const stringifyType = stringifyArgument === undefined ? null : fieldOf(stringifyArgument,"type") as SemanticType;
         if (stringifyType !== null && isReference(stringifyType) && fieldOf(stringifyType,"name") !== undefined) {
-          return `${RUNTIME_NAME}_json_object(blaze_value_ref((void*)(${argument(0)})), 0.0)`;
+          const promised = stringifyArgument !== undefined && String(fieldOf(stringifyArgument,"k")) === "call" &&
+            String(fieldOf(fieldOf(stringifyArgument,"call"),"callee")) === "Promise.await.value";
+          const value = argument(0);
+          return `${RUNTIME_NAME}_json_object(${promised ? value : `blaze_value_ref((void*)(${value}))`}, 0.0)`;
         }
         const rendered = stringifyType !== null && isTextType(stringifyType) || stringifyArgument !== undefined && String(fieldOf(stringifyArgument,"k")) === "text"
           ? `blaze_dynamic_from_value(${RUNTIME_NAME}_json_stringify_value(blaze_value_from_text(${RUNTIME_NAME}_box_string(${argument(0)}))))`

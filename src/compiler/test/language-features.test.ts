@@ -3263,6 +3263,22 @@ test("JSON stringifies a shaped record held in a local", async () => {
   }
 });
 
+test("JSON stringifies an awaited shaped record", async () => {
+  const source = [
+    "async function make(): Promise<{ n: number }> { return { n: 7 }; }",
+    "export async function demo(): Promise<string> {",
+    "  const data = await make();",
+    "  return JSON.stringify(data);",
+    "}",
+    "console.log(await demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), '{"n":7}', `the ${backend} backend serializes the awaited record`);
+  }
+});
+
 test("a text a method answers is a text", async () => {
   // What a call answers is the callee's to say, and a method is a function the
   // class scan wrote rather than a declaration of the body. Without the type
