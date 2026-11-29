@@ -140,6 +140,26 @@ test("a promise executor receives a captured array and its length", async () => 
   }
 });
 
+test("an executor's settle call stays a builtin when a module shadows its name", async () => {
+  // The executor parameter shadows the module function while its body is read.
+  // After the parameter is dropped, resolve must still settle the current
+  // promise rather than call the module's same-named function.
+  const source = [
+    "function resolve(value: string): string { return value; }",
+    "async function demo(): Promise<number> {",
+    "  const answer: Promise<{ n: number }> = new Promise((resolve) => { resolve({ n: 7 }); });",
+    "  const record = await answer;",
+    "  return record.n;",
+    "}",
+    "console.log(await demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "7", `the ${backend} backend settles the executor's promise`);
+  }
+});
+
 test("fs.existsSync answers whether a path names anything", async () => {
   // The probe is the runtime's: a file the test made is found, and the name
   // beside it is not. Both lowerings answer the same.

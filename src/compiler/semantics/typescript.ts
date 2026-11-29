@@ -13333,7 +13333,7 @@ class TypeScriptParser {
         if (target.k === "ident" && this.settleNames.has(target.name)) {
           const settle = this.settleNames.get(target.name) as "resolve" | "reject";
           const args = this.readCallArguments();
-          replace({ k: "call", name: settle, args });
+          replace({ k: "call", name: `__promise_${settle}`, args });
           continue;
         }
         // An arrow written where it is called: `((a) => a + 1)(x)`. The call is

@@ -1609,14 +1609,18 @@ class FunctionEmitter {
     // A promise executor settles the promise the runtime holds as the current
     // one: the value is a text, nothing, a reference or a number, and the
     // runtime's service for the one it is.
-    if (String(fieldOf(call,"callee")) === "resolve" || String(fieldOf(call,"callee")) === "onFulfilled") {
+    if (String(fieldOf(call,"callee")) === "resolve" || String(fieldOf(call,"callee")) === "onFulfilled" || String(fieldOf(call,"callee")) === "__promise_resolve") {
       const arg = (fieldOf(call,"args") as SemanticValue[])[0];
       if (arg !== undefined && isTextType(fieldOf(arg,"type"))) return `(blaze_promise_resolve_current_text(${args[0]}), 0.0)`;
       if (arg !== undefined && String(fieldOf(arg,"k")) === "nothing") return `(blaze_promise_resolve_current_null(), 0.0)`;
-      if (arg !== undefined && String(fieldOf(fieldOf(arg,"type"),"kind")) === "ref") return `(blaze_promise_resolve_current_value(${args[0]}), 0.0)`;
+      if (arg !== undefined && String(fieldOf(fieldOf(arg,"type"),"kind")) === "ref") {
+        const shaped = fieldOf(fieldOf(arg,"type"),"name") !== undefined;
+        const held = shaped ? `blaze_value_ref((void*)(${args[0]}))` : args[0];
+        return `(blaze_promise_resolve_current_value(${held}), 0.0)`;
+      }
       return `(blaze_promise_resolve_current(${args[0] ?? "0.0"}), 0.0)`;
     }
-    if (String(fieldOf(call,"callee")) === "reject" || String(fieldOf(call,"callee")) === "onRejected") {
+    if (String(fieldOf(call,"callee")) === "reject" || String(fieldOf(call,"callee")) === "onRejected" || String(fieldOf(call,"callee")) === "__promise_reject") {
       const arg = (fieldOf(call,"args") as SemanticValue[])[0];
       const text = arg === undefined
         ? `""`

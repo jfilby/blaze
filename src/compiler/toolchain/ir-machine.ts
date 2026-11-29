@@ -11900,7 +11900,7 @@ class Machine {
       this.taggedAnswerToNumber();
       return;
     }
-    if (callee === "resolve") {
+    if (callee === "resolve" || callee === "__promise_resolve") {
       const value = args[0];
       if (value !== undefined && isTextType(fieldOf(value, "type"))) {
         this.at(value, TEXT);
@@ -11922,7 +11922,7 @@ class Machine {
       this.code.xorFloat(XMM0, XMM0);
       return;
     }
-    if (callee === "reject") {
+    if (callee === "reject" || callee === "__promise_reject") {
       const message = args[0];
       if (message !== undefined && isTextType(fieldOf(message, "type"))) {
         this.at(message, TEXT);

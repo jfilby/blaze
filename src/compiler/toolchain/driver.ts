@@ -1648,7 +1648,8 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         return `blaze_dynamic_from_value(blaze_promise_rejected(${text}))`;
       }
       case "resolve":
-      case "onFulfilled": {
+      case "onFulfilled":
+      case "__promise_resolve": {
         const arg = callArgs[0] as { type?: SemanticType; k?: string } | undefined;
         const argType = arg === undefined ? null : fieldOf(arg,"type") as SemanticType;
         const argKind = arg === undefined ? "" : String(fieldOf(arg,"k"));
@@ -1659,12 +1660,15 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
           return `(blaze_promise_resolve_current_null(), 0.0)`;
         }
         if (argType !== null && String(fieldOf(argType,"kind")) === "ref") {
-          return `(blaze_promise_resolve_current_value(${argument(0)}), 0.0)`;
+          const value = argument(0);
+          const held = fieldOf(argType,"name") !== undefined ? `blaze_value_ref((void*)(${value}))` : value;
+          return `(blaze_promise_resolve_current_value(${held}), 0.0)`;
         }
         return `(blaze_promise_resolve_current(${argument(0)}), 0.0)`;
       }
       case "reject":
-      case "onRejected": {
+      case "onRejected":
+      case "__promise_reject": {
         const arg = callArgs[0] as { type?: SemanticType; k?: string } | undefined;
         const argType = arg === undefined ? null : fieldOf(arg,"type") as SemanticType;
         const argKind = arg === undefined ? "" : String(fieldOf(arg,"k"));

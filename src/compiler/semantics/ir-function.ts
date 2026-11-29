@@ -2298,7 +2298,8 @@ class FunctionBody {
       // a number over as the dynamic reference it is not, and the runtime
       // would settle the promise with the wrong kind.
       const settles = callName === "resolve" || callName === "onFulfilled" ||
-        callName === "reject" || callName === "onRejected";
+        callName === "reject" || callName === "onRejected" ||
+        callName === "__promise_resolve" || callName === "__promise_reject";
       const handed = settles ? args.map((argument) => (fieldOfValue(argument, "value") as SemanticValue).type) : fieldOfValue(builtin, "params") as readonly SemanticType[];
       return {
         value: {

@@ -888,6 +888,12 @@ function builtinTable(): Map<string, BuiltinSignature> {
 
   table.set("reject", { params: [ANY], returns: ANY, arity: 1 });
 
+  // Collision-proof names for an executor's settle calls. The source parameter
+  // can shadow a module function, and lifted-body rewrites must not lose that
+  // distinction before the resolver sees the call.
+  table.set("__promise_resolve", { params: [ANY], returns: ANY, arity: 1 });
+  table.set("__promise_reject", { params: [ANY], returns: ANY, arity: 1 });
+
   table.set(/** The longer names a Promise executor is written with for the same pair:
    * the parameters `onFulfilled` and `onRejected` resolve the promise the
    * executor call is written in, exactly where `resolve` and `reject` do. */

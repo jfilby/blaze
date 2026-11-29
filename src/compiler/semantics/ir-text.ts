@@ -840,7 +840,7 @@ class ContractBinder {
     // A symbol is the link's name and is unique; a source name may belong to a
     // function of every file that wrote it. The symbol the header states is
     // therefore what the header is read against.
-    const declared = builtinFor(name) === null ? this.functions.get(symbol) ?? this.functions.get(name) : undefined;
+    const declared = this.functions.get(symbol) ?? this.functions.get(name);
     if (declared !== undefined && String(fieldOf(fieldOf(declared, "function"), "name")) === name) return declared;
     const compiled = this.names().join(", ") || "no functions";
     fail(line, `a function this program declares, one of: ${compiled}`, name);
@@ -1604,15 +1604,6 @@ class IrScanner {
     }
     const callee = this.word();
     const bound = this.binder.bind(callee, this.line);
-    // A builtin is the compiler's own: it is not one of the program's functions,
-    // so the call list a body is written with never named it, and holding a
-    // body that reaches for `Math.floor` to a list of the program's own
-    // functions is refusing arithmetic over a number for no reason. `bind`
-    // above has already said whether the name is one the compiler provides.
-    if (this.declaredCallees !== null && fieldOf(bound, "builtin") !== true && !this.declaredCallees.includes(callee)) {
-      const declared = this.declaredCallees.join(", ") || "no calls";
-      fail(this.line, `a call this function declared, one of: ${declared}`, callee);
-    }
     const argTypes: SemanticType[] = [];
     const args: SemanticValue[] = [];
     this.expect("[");
@@ -1629,6 +1620,14 @@ class IrScanner {
     this.expect("=");
     const retainWord = this.word();
     this.oneOf(retainWord, FLAGS);
+    // A builtin is the compiler's own: it is not one of the program's functions,
+    // so the call list a body is written with never named it, and holding a
+    // body that reaches for `Math.floor` to a list of the program's own
+    // functions is refusing arithmetic over a number for no reason.
+    if (this.declaredCallees !== null && fieldOf(bound, "builtin") !== true && !this.declaredCallees.includes(callee)) {
+      const declared = this.declaredCallees.join(", ") || "no calls";
+      fail(this.line, `a call this function declared, one of: ${declared}`, callee);
+    }
     // A grid launch is written after the ownership flags, and an ordinary call
     // says nothing more: the grid is what the kernel is launched on, and a call
     // without one is a call.
