@@ -3298,6 +3298,21 @@ test("a dynamic handle passed at a record type crosses through its pointer", asy
   }
 });
 
+test("a dynamic array element is read at the type its use declares", async () => {
+  const source = [
+    "export function demo(): string {",
+    "  const values: unknown[] = [`a`, `b`];",
+    "  return values[1] ?? `fallback`;",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "b", `the ${backend} backend unboxes the text element`);
+  }
+});
+
 test("a text a method answers is a text", async () => {
   // What a call answers is the callee's to say, and a method is a function the
   // class scan wrote rather than a declaration of the body. Without the type

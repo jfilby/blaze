@@ -1553,6 +1553,15 @@ export class Encoder {
     this.modrm(source, destination);
   }
 
+  /** The bits of a float register moved into a whole number register. */
+  movdReg(destination: number, source: number): void {
+    this.byte(0x66);
+    this.rex(true, source, destination);
+    this.byte(0x0f);
+    this.byte(0x7e);
+    this.modrm(destination, source);
+  }
+
   /** A sign bit turned over, which is a negation of a float. */
   xorFloat(destination: number, source: number): void {
     this.byte(0x66);

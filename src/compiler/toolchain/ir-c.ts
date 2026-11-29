@@ -2150,9 +2150,30 @@ class FunctionEmitter {
         return this.length(fieldOf(value,"of"), depth);
       }
       case "element": {
-        const isDynamic = String(fieldOf(fieldOf(fieldOf(value,"of"),"type"),"kind")) === "ref" && fieldOf(fieldOf(fieldOf(value,"of"),"type"),"of") === null;
-        if (isDynamic) {
-          return `blaze_dynamic_from_value(${RUNTIME_NAME}_array_get(blaze_value_from_dynamic(${this.raw(fieldOf(value,"of"), depth)}), ${this.expression(fieldOf(value,"index"), USIZE, depth)}))`;
+        const ofType = fieldOf(fieldOf(value,"of"),"type") as SemanticType;
+        const elementType = elementTypeOf(ofType);
+        const isDynamic = String(fieldOf(ofType,"kind")) === "ref" && fieldOf(ofType,"of") === null;
+        const dynamicElements = isSequence(ofType) && elementType !== null &&
+          String(fieldOf(elementType,"kind")) === "ref" && fieldOf(elementType,"of") === null && fieldOf(elementType,"name") === undefined;
+        if (isDynamic || dynamicElements) {
+          const index = this.expression(fieldOf(value,"index"), USIZE, depth);
+          let access: string;
+          if (isDynamic) {
+            access = `${RUNTIME_NAME}_array_get(blaze_value_from_dynamic(${this.raw(fieldOf(value,"of"), depth)}), ${index})`;
+          } else {
+            const base = this.raw(fieldOf(value,"of"), depth);
+            const length = String(fieldOf(fieldOf(value,"of"),"k")) === "local"
+              ? this.carriedLength(String(fieldOf(fieldOf(value,"of"),"name")))
+              : null;
+            access = length === null ? `${base}[${index}]` : `(${index} >= 0 && (size_t)(${index}) < (size_t)(${length}) ? ${base}[${index}] : 0)`;
+          }
+          const held = isDynamic ? `blaze_dynamic_from_value(${access})` : access;
+          const type = fieldOf(value,"type") as SemanticType;
+          if (isTextType(type)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${held}))`;
+          if (isBoolean(type)) return `(${RUNTIME_NAME}_to_number(${held}) != 0.0)`;
+          if (isNumber(type)) return `${RUNTIME_NAME}_to_number(${held})`;
+          if ((isReference(type) && fieldOf(type,"name") !== undefined) || isSequence(type)) return `blaze_pointer_of_handle(${held})`;
+          return held;
         }
         // A bounds check on an array whose length is carried (a parameter or
         // a local that holds one) keeps an out-of-range index from reading

@@ -8118,7 +8118,23 @@ class Machine {
           this.code.movsMove(XMM1, XMM0, false);
           this.code.movsLoad(XMM0, frame(fieldOf(slot, "offset") as number), false);
           this.runtime("_array_get");
-          this.convert(NUMBER, fieldOf(value, "type") as SemanticType);
+          const type = fieldOf(value,"type") as SemanticType;
+          if (isTextType(type)) {
+            this.numberToTaggedArgs();
+            this.runtime("_to_text");
+          } else if (isBoolean(type)) {
+            this.external("blaze_rt_to_number");
+            this.callForeign("blaze_rt_to_number");
+            this.code.cvtFloatToInt(RAX, XMM0, false, true);
+          } else if (isNumber(type)) {
+            this.external("blaze_rt_to_number");
+            this.callForeign("blaze_rt_to_number");
+          } else if ((isReference(type) && fieldOf(type,"name") !== undefined) || isSequence(type)) {
+            this.external("blaze_pointer_of_handle");
+            this.callForeign("blaze_pointer_of_handle");
+          } else {
+            this.code.movdReg(RAX, XMM0);
+          }
           return;
         }
         // An array that reaches a function as a parameter carries its length
