@@ -729,6 +729,18 @@ test("a string grows by concatenation rather than by adding to a pointer", async
   assert.equal(stdout, "abcd");
 });
 
+test("a text array element grows by concatenation", async () => {
+  const TEXTS: SemanticType = { kind: "array", of: TEXT, length: 1 };
+  const fn = subject(TEXT, {
+    id: "entry", releases: [],
+    statements: [
+      { k: "setElement", buffer: "values", index: { k: "const", type: USIZE, text: "0" }, op: "+=", value: literal("b"), line: 1 },
+    ],
+    terminator: { k: "return", value: { k: "element", type: TEXT, of: { k: "local", type: TEXTS, name: "values" }, index: { k: "const", type: USIZE, text: "0" } } },
+  }, [{ kind: "value", name: "values", mutable: true, type: TEXTS }]);
+  assert.equal(await lowered(fn, (name) => `const char* values[1] = { "a" }; printf("%s\\n", ${name}(values, 1));`), "ab\n");
+});
+
 test("appending to a string leaves the string the program still holds alone", async () => {
   // The runtime appended in place whenever the block carried one reference,
   // and a text block always carries one: a text value is never retained and

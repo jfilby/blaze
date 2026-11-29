@@ -959,6 +959,15 @@ class FunctionEmitter {
       case "setElement": {
         const buffer = this.names.declared(fieldOf(statement,"buffer"));
         const element = buffer === null || fieldOf(buffer,"type") === null ? null : elementTypeOf(fieldOf(buffer,"type"));
+        if (String(fieldOf(statement,"op")) === "+=" && isTextType(element ?? fieldOf(fieldOf(statement,"value"),"type"))) {
+          const slot = this.temporary("blaze_text_slot");
+          const target = this.element(fieldOf(statement,"buffer"), fieldOf(statement,"index"), depth);
+          const value = this.expression(fieldOf(statement,"value"), TEXT, depth);
+          this.write([
+            `${pad(depth)}{ ${declaredType(element ?? TEXT)}* ${slot} = &(${target}); *${slot} = ${RUNTIME_NAME}_string_append(*${slot}, ${value}); }`,
+          ]);
+          return;
+        }
         // C has no `**=`: a power is libm's `pow`, spelled out, over the slot
         // whose address the element already needed. `>>>=` is written `>>=`,
         // the same spelling the binary form takes.
