@@ -347,25 +347,25 @@ test("a project can skip candidate vectors and timing after IR validation", asyn
 
 test("large worker shards wait for a first result before starting the next", async () => {
   const events: string[] = [];
-  const ready: (() => void)[] = [];
+  const ready: boolean[] = [false, false, false];
+  const exited: boolean[] = [false, false, false];
   const finish: (() => void)[] = [];
-  const pending = runWorkerShards(3, true, (at, onReady) => {
+  const pending = runWorkerShards(3, true, (at) => {
     events.push(`start ${at}`);
-    return new Promise((resolve) => {
-      ready[at] = () => { events.push(`ready ${at}`); onReady(); };
+    const done = new Promise<{ stdout: string; stderr: string; code: number; signal: null }>((resolve) => {
       finish[at] = () => resolve({ stdout: "", stderr: "", code: 0, signal: null });
     });
-  });
+    return { done, ready: () => ready[at]!, exited: () => exited[at]! };
+  }, () => new Promise<void>((resolve) => setImmediate(resolve)));
   const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
   await turn();
   assert.deepEqual(events, ["start 0"]);
-  ready[0]!();
+  ready[0] = true;
   await turn();
-  assert.deepEqual(events, ["start 0", "ready 0", "start 1"]);
-  ready[1]!();
+  assert.deepEqual(events, ["start 0", "start 1"]);
+  ready[1] = true;
   await turn();
-  assert.deepEqual(events, ["start 0", "ready 0", "start 1", "ready 1", "start 2"]);
-  ready[2]!();
+  assert.deepEqual(events, ["start 0", "start 1", "start 2"]);
   for (const done of finish) done();
   assert.deepEqual((await pending).map((result) => result.code), [0, 0, 0]);
 });
@@ -374,7 +374,11 @@ test("a worker that exits before readiness releases the next shard", async () =>
   const started: number[] = [];
   const results = await runWorkerShards(2, true, (at) => {
     started.push(at);
-    return Promise.resolve({ stdout: "", stderr: "", code: at === 0 ? 1 : 0, signal: null });
+    return {
+      done: Promise.resolve({ stdout: "", stderr: "", code: at === 0 ? 1 : 0, signal: null }),
+      ready: () => false,
+      exited: () => true,
+    };
   });
   assert.deepEqual(started, [0, 1]);
   assert.deepEqual(results.map((result) => result.code), [1, 0]);
@@ -385,7 +389,10 @@ test("small worker shards start without waiting for readiness", async () => {
   const finish: (() => void)[] = [];
   const pending = runWorkerShards(3, false, () => {
     started += 1;
-    return new Promise((resolve) => { finish.push(() => resolve({ stdout: "", stderr: "", code: 0, signal: null })); });
+    const done = new Promise<{ stdout: string; stderr: string; code: number; signal: null }>((resolve) => {
+      finish.push(() => resolve({ stdout: "", stderr: "", code: 0, signal: null }));
+    });
+    return { done, ready: () => false, exited: () => false };
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(started, 3);

@@ -36,7 +36,7 @@
  * failed build is as inspectable as a successful one.
  */
 
-import { existsSync, readFileSync, writeFileSync, copyFile, hostWriteError, hostWriteOut, hostSetExitCode, mkdir, readdir, readFile, rename, writeFile, basename, basenameSuffix, dirname, extname, hostEnvironment, hostExecPath, hostSpawn, hostSpawnSupport, hostPlatform, join, relative, resolveFrom, isDirectoryPath } from "./core/platform.ts";
+import { existsSync, readFileSync, writeFileSync, copyFile, hostWriteError, hostWriteOut, hostSetExitCode, mkdir, readdir, readFile, rename, writeFile, basename, basenameSuffix, dirname, extname, hostEnvironment, hostExecPath, hostSpawn, hostSpawnSupport, hostPlatform, join, relative, resolveFrom, isDirectoryPath, sleep } from "./core/platform.ts";
 import { createBackend, describeProviderStop, quoteReply, type AnswerDump, type PromptDump, type ProviderStop } from "./ai/backend.ts";
 import { parse as parseToml } from "#host/toml";
 import { normalizeOptimize, parseContract, type ParsedContract } from "./semantics/contract.ts";
@@ -1867,6 +1867,13 @@ export interface WorkerRun {
   signal: string | null;
 }
 
+/** A running worker and the two facts that let another shard start safely. */
+export interface WorkerProcess {
+  done: Promise<WorkerRun>;
+  ready: () => boolean;
+  exited: () => boolean;
+}
+
 const WORKER_READY = "__BLAZE_WORKER_READY__";
 
 /**
@@ -1878,38 +1885,32 @@ const WORKER_READY = "__BLAZE_WORKER_READY__";
 export async function runWorkerShards(
   count: number,
   stagger: boolean,
-  launch: (at: number, onReady: () => void) => Promise<WorkerRun>,
+  launch: (at: number) => WorkerProcess,
+  pause: () => Promise<void> = () => sleep(50),
 ): Promise<WorkerRun[]> {
-  const runs: Promise<WorkerRun>[] = [];
-  let previous: Promise<void> = Promise.resolve();
+  const workers: WorkerProcess[] = [];
   for (let at = 0; at < count; at += 1) {
-    if (stagger && at > 0) await previous;
-    let release = (): void => {};
-    const ready = new Promise<void>((resolve) => { release = resolve; });
-    const run = launch(at, release);
-    runs.push(run);
-    // Readiness means either the first artifact exists or this worker has
-    // exited. Both release the same promise, so a failed startup cannot leave
-    // the next shard waiting forever.
-    run.then(release, release);
-    previous = ready;
+    if (stagger && at > 0) {
+      const previous = workers[at - 1] as WorkerProcess;
+      while (!previous.ready() && !previous.exited()) await pause();
+    }
+    workers.push(launch(at));
   }
-  return Promise.all(runs);
+  return Promise.all(workers.map((worker) => worker.done));
 }
 
-function runWorker(command: string, args: readonly string[], cwd: string, onReady?: () => void): Promise<WorkerRun> {
-  return new Promise((resolve, reject) => {
+function runWorker(command: string, args: readonly string[], cwd: string): WorkerProcess {
+  let announced = false;
+  let closed = false;
+  let readyTail = "";
+  const done = new Promise<WorkerRun>((resolve, reject) => {
     const child = hostSpawn(command, args, { cwd });
     let stdout = "";
     let stderr = "";
-    let announced = false;
-    let readyTail = "";
     const observe = (chunk: string): void => {
-      if (announced || onReady === undefined) return;
+      if (announced) return;
       readyTail = `${readyTail}${chunk}`.slice(-64);
-      if (!readyTail.includes(WORKER_READY)) return;
-      announced = true;
-      onReady();
+      if (readyTail.includes(WORKER_READY)) announced = true;
     };
     const out = child.stdout;
     const err = child.stderr;
@@ -1921,9 +1922,16 @@ function runWorker(command: string, args: readonly string[], cwd: string, onRead
       err.setEncoding("utf8");
       err.on("data", (chunk: string) => { stderr += chunk; });
     }
-    child.on("error", (error) => reject(`${command} failed to start: ${String(fieldOf(error, "message") ?? error)}`));
-    child.on("close", (code, signal) => resolve({ stdout, stderr, code, signal }));
+    child.on("error", (error) => {
+      closed = true;
+      reject(`${command} failed to start: ${String(fieldOf(error, "message") ?? error)}`);
+    });
+    child.on("close", (code, signal) => {
+      closed = true;
+      resolve({ stdout, stderr, code, signal });
+    });
   });
+  return { done, ready: () => announced, exited: () => closed };
 }
 
 export async function runBuild(
@@ -2832,13 +2840,15 @@ export async function runBuild(
       await mkdir(workerDirectory, { recursive: true });
       const executable = hostExecPath();
       const script = resolveFrom(String(fields["cwd"]), "cli.ts");
-      const results = await runWorkerShards(workerCount, allUnits.length >= 1000, async (at, onReady) => {
+      for (let at = 0; at < workerCount; at += 1) {
+        await writeFile(join(workerDirectory, `shard${at}.json`), JSON.stringify(shards[at]), "utf8");
+      }
+      const results = await runWorkerShards(workerCount, allUnits.length >= 1000, (at) => {
         // Each child loads the full contract and semantic graph before it
         // generates anything. A large graph starts the next child only after
         // its predecessor has written one result, rather than guessing how
         // long that load takes. Small programs still start together at once.
         const manifest = join(workerDirectory, `shard${at}.json`);
-        await writeFile(manifest, JSON.stringify(shards[at]), "utf8");
         return runWorker(executable, [
           script,
           "build",
@@ -2852,7 +2862,7 @@ export async function runBuild(
           "--worker-units",
           manifest,
           "--quiet",
-        ], String(fields["cwd"]), onReady);
+        ], String(fields["cwd"]));
       });
       for (const result of results) {
         if (result.code !== 0) {
