@@ -893,6 +893,42 @@ test("a selected text stored in a dynamic field is boxed at the write", async ()
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}("hello"));`), "hello\n");
 });
 
+test("a dynamic local read as text converts from its declared handle", async () => {
+  // The parameter is a runtime handle, while the coalesce reads its local at a
+  // text use. The slot's ref<any> declaration decides the conversion.
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const fn = subject(TEXT, handsBack({
+    k: "coalesce",
+    type: TEXT,
+    left: { k: "local", type: TEXT, name: "model" },
+    right: { k: "text", type: TEXT, parts: [{ k: "text", value: "unset" }] },
+  }), [{ kind: "value", name: "model", mutable: false, type: ANY }]);
+  assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}(blaze_rt_box_string("hello")));`), "hello\n");
+});
+
+test("a shadowed array reads its own scoped length sidecar", async () => {
+  const OUTER: SemanticType = { kind: "array", of: F64, length: 2 };
+  const INNER: SemanticType = { kind: "array", of: F64, length: 3 };
+  const fn = subject(USIZE, {
+    id: "entry", releases: [],
+    statements: [{
+      k: "if", line: 1,
+      condition: { k: "bool", type: BOOL, value: true },
+      then: {
+        id: "inner", releases: [], terminator: { k: "next" },
+        statements: [
+          { k: "let", line: 2, slot: { kind: "value", name: "values", mutable: false, type: INNER }, value: { k: "buffer", type: INNER, element: F64, count: null, view: null, values: [literal("1"), literal("2"), literal("3")] } },
+          { k: "printNumber", line: 3, bigint: false, value: { k: "length", type: USIZE, of: { k: "local", type: INNER, name: "values" } } },
+          { k: "printNewline", line: 4 },
+        ],
+      },
+      otherwise: null,
+    }],
+    terminator: { k: "return", value: { k: "length", type: USIZE, of: { k: "local", type: OUTER, name: "values" } } },
+  }, [{ kind: "value", name: "values", mutable: false, type: OUTER }]);
+  assert.equal(await lowered(fn, (name) => `double values[2] = { 0, 0 }; printf("%zu\\n", (size_t)${name}(values, 2));`), "3\n2\n");
+});
+
 test("a reference is written as the address a driver writes for one", async () => {
   // A reference is no number of its own, and the C used to cast it to one, which
   // is not C at all: printing an object was a source the compiler refuses. An

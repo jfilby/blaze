@@ -37,7 +37,6 @@ import {
   isWideType,
   isTextType,
   isSequence,  slotType,
-  statementBlocksOf,
   valueKind,
   type CaptureRef,
   type SemanticBlock,
@@ -585,6 +584,8 @@ function builtinExpression(name: string, args: string[]): string {
       return `blaze_rt_dict_set(blaze_value_from_dynamic(${args[0]}), ${args[1]}, ${args[2]})`;
     case "blaze_rt_dict_get_ref":
       return `blaze_rt_dict_get_ref(blaze_value_from_dynamic(${args[0]}), ${args[1]})`;
+    case "blaze_rt_dict_values_from_handle":
+      return `((void*)blaze_rt_dict_values(blaze_value_from_dynamic(${args[0]})))`;
     case "blaze_rt_dict_set_seq":
       return `blaze_rt_dict_set_seq(blaze_value_from_dynamic(${args[0]}), ${args[1]}, (void*)(uintptr_t)(${args[2]}), ${args[3]}, ${args[4]})`;
     case "blaze_rt_dict_get_seq":
@@ -778,10 +779,11 @@ class FunctionEmitter {
   private pending: string[] = [];
   private depth = 1;
   private temporaries = 0;
-  private arrayParamLengths = new Map<string, string>();
-  private arrayLocals = new Set<string>();
-  /** The declared type of each name, for a read whose use erases it to `any`. */
-  private readonly localTypes = new Map<string, SemanticType>();
+  /** The C name of the length sidecar a scoped array declaration carries. */
+  private carriedLength(name: string): string | null {
+    const held = this.names.declared(`${name}_length`);
+    return held === null ? null : String(fieldOf(held, "emitted"));
+  }
   /** Set once a whole number is written out, which is what the helper is for. */
   private wholeNumbers = false;
   /** Set once the body builds or reads a closure, which is what the types are for. */
@@ -791,19 +793,7 @@ class FunctionEmitter {
     this.fn = fn;
   }
 
-  /** Remember what each name was declared as, including nested blocks. */
-  private collectLocalTypes(block: SemanticBlock): void {
-    for (const statement of block.statements as readonly SemanticStatement[]) {
-      if (String(fieldOf(statement, "k")) === "let") {
-        const slot = fieldOf(statement, "slot") as SemanticSlot;
-        this.localTypes.set(String(fieldOf(slot, "name")), slotType(slot));
-      }
-      for (const nested of statementBlocksOf(statement)) this.collectLocalTypes(nested);
-    }
-  }
-
   emit(): string {
-    this.collectLocalTypes(fieldOf(this.fn, "entry") as SemanticBlock);
     // Parameters are the scope the body reads its arguments from, bound before
     // anything is written so a body that shadows one writes a second name.
     const parameters: string[] = [];
@@ -818,7 +808,6 @@ class FunctionEmitter {
       // parameter the caller supplies alongside the pointer.
       if (isSequence(type)) {
         const lengthName = this.names.declare(`${fieldOf(param,"name")}_length`, USIZE);
-        this.arrayParamLengths.set(fieldOf(param,"name"), lengthName);
         parameters.push(`${declaredType(USIZE)} ${lengthName}`);
       }
     }
@@ -928,8 +917,8 @@ class FunctionEmitter {
         if (isSequence(type)) {
           // An array local carries its length beside it, so a later `length`
           // of it and a join of it answer from that hidden variable.
-          this.write([`${pad(depth)}size_t ${name}_length = ${this.boundLength(name, fieldOf(statement,"value"), type, depth)};`]);
-          this.arrayLocals.add(fieldOf(fieldOf(statement,"slot"),"name"));
+          const lengthName = this.names.declare(`${fieldOf(fieldOf(statement,"slot"),"name")}_length`, USIZE);
+          this.write([`${pad(depth)}${declaredType(USIZE)} ${lengthName} = ${this.boundLength(name, fieldOf(statement,"value"), type, depth)};`]);
         }
         return;
       }
@@ -960,7 +949,7 @@ class FunctionEmitter {
         // the one it had two pushes ago.
         if (String(fieldOf(statement,"op")) === "=" && isSequence(type)) {
           const written = this.names.read(fieldOf(statement,"name"));
-          const length = this.arrayParamLengths.get(fieldOf(statement,"name")) ?? (this.arrayLocals.has(fieldOf(statement,"name")) ? `${written}_length` : null);
+          const length = this.carriedLength(String(fieldOf(statement,"name")));
           if (length !== null) {
             this.write([`${pad(depth)}${length} = ${this.boundLength(written, fieldOf(statement,"value"), type, depth)};`]);
           }
@@ -1879,6 +1868,12 @@ class FunctionEmitter {
   private expression(value: SemanticValue, as: SemanticType | null, depth: number): string {
     if (String(fieldOf(value,"k")) === "select") return this.selectExpression(value as SemanticValue & { k: "select" }, as, depth);
     const written = this.raw(value, depth);
+    // A local's read can be typed by its use, but its declaration is what says
+    // how the value is represented in C. Conversions must follow the slot (a
+    // dynamic handle stored under a name read as text), not relabel the read.
+    const carried = String(fieldOf(value, "k")) === "local"
+      ? this.names.typeOf(String(fieldOf(value, "name")), fieldOf(value, "type") as SemanticType)
+      : fieldOf(value, "type") as SemanticType;
     const promisedRecord = String(fieldOf(value,"k")) === "call" &&
       String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value" &&
       isReference(fieldOf(value,"type")) && fieldOf(fieldOf(value,"type"),"name") !== undefined;
@@ -1902,7 +1897,7 @@ class FunctionEmitter {
     // A call that answers nothing is still a call: a use that reads it at
     // another type takes the absence the call answered *after* it runs, so the
     // call is not dropped from the program by the conversion.
-    if (String(fieldOf(fieldOf(value,"type"),"kind")) === "void" && as !== null && String(fieldOf(as,"kind")) !== "void") {
+    if (String(fieldOf(carried,"kind")) === "void" && as !== null && String(fieldOf(as,"kind")) !== "void") {
       return `(${written}, ${asAny ? `${RUNTIME_NAME}_box_null()` : absenceOf(as)})`;
     }
     if (asAny) {
@@ -1910,9 +1905,6 @@ class FunctionEmitter {
       // erases it to an untyped reference — a call inlined into a module getter
       // leaves the wide value under a name whose read says `ref<any>`. The
       // declaration is what says how the value is carried.
-      const carried = String(fieldOf(value, "k")) === "local"
-        ? this.localTypes.get(String(fieldOf(value, "name"))) ?? fieldOf(value, "type") as SemanticType
-        : fieldOf(value, "type") as SemanticType;
       if (isWideType(carried)) {
         // A wide number is four limbs and not the one word the number boxer
         // takes. Its decimal text is the handle a dynamic value holds, which is
@@ -1922,11 +1914,11 @@ class FunctionEmitter {
         const box = String(fieldOf(carried,"name")) === "i256" ? `${RUNTIME_NAME}_box_i256_text` : `${RUNTIME_NAME}_box_u256_text`;
         return `({ ${wide} ${tmp} = ${written}; ${box}(&${tmp}); })`;
       }
-      if (isTextType(fieldOf(value,"type")) || String(fieldOf(value,"k")) === "text") {
+      if (isTextType(carried) || String(fieldOf(value, "k")) === "text") {
         return `${RUNTIME_NAME}_box_string(${written})`;
       }
-      if (isNumber(fieldOf(value,"type"))) return `${RUNTIME_NAME}_box_number(${written})`;
-      if (isSequence(fieldOf(value,"type"))) {
+      if (isNumber(carried)) return `${RUNTIME_NAME}_box_number(${written})`;
+      if (isSequence(carried)) {
         // A list handed to a use that reads a value the compiler cannot name is
         // the dynamic array of its elements: the block and the length its header
         // measures are boxed one element at a time, so the value is the list and
@@ -1934,7 +1926,7 @@ class FunctionEmitter {
         // element — a number, a reference, another list — is one eight-byte
         // word, which is what the machine backend writes too. A reference is a
         // handle whose bits are already the word the dynamic array holds.
-        const element = elementTypeOf(fieldOf(value,"type"));
+        const element = elementTypeOf(carried);
         const kind = element !== null && isTextType(element)
           ? 1
           : element !== null && isBoolean(element)
@@ -1943,23 +1935,23 @@ class FunctionEmitter {
         const size = element !== null && String(fieldOf(element,"kind")) === "primitive" ? `sizeof(${declaredType(element)})` : "8";
         return `${RUNTIME_NAME}_box_sequence((const void*)(${written}), ${size}, (int64_t)${kind})`;
       }
-      if (String(fieldOf(fieldOf(value,"type"),"kind")) === "ref" && fieldOf(fieldOf(value,"type"),"of") === null && fieldOf(fieldOf(value,"type"),"name") === undefined) return written;
-      if (isReference(fieldOf(value,"type"))) return `blaze_value_ref((void*)(${written}))`;
+      if (String(fieldOf(carried,"kind")) === "ref" && fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined) return written;
+      if (isReference(carried)) return `blaze_value_ref((void*)(${written}))`;
       return `${RUNTIME_NAME}_box_null()`;
     }
-    const fromDynamic = String(fieldOf(fieldOf(value,"type"),"kind")) === "ref" && fieldOf(fieldOf(value,"type"),"of") === null && fieldOf(fieldOf(value,"type"),"name") === undefined;
+    const fromDynamic = String(fieldOf(carried,"kind")) === "ref" && fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined;
     // A value the runtime holds, read where a text is expected, is the text it
     // says: the handle is the double the runtime unboxes, and a text already
     // is the pointer the parameter takes. The read comes before the branch
     // below, which hands an untyped value straight through because a text is
     // not converted.
     if (fromDynamic && as !== null && isTextType(as)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
-    if (as === null || isTextType(fieldOf(value,"type")) || isTextType(as)) {
+    if (as === null || isTextType(carried) || isTextType(as)) {
       // A string a use reads as a number is the number its text states: the
       // language reads the '+text' written in front of one as the number it
       // names, and a string is boxed the runtime reads the pointer it carries
       // out of.
-      if (isTextType(fieldOf(value,"type")) && as !== null && isNumber(as) && !isTextType(as)) {
+      if (isTextType(carried) && as !== null && isNumber(as) && !isTextType(as)) {
         return `${RUNTIME_NAME}_to_number(${RUNTIME_NAME}_box_string(${written}))`;
       }
       return written;
@@ -1968,8 +1960,8 @@ class FunctionEmitter {
     // conversion to a non-scalar type, which is not a C source at all. The one
     // conversion there is to a wide number is the widening, and it is the
     // kernel's.
-    if (isWideType(as)) return this.widen(written, value, as);
-    if (isWideType(fieldOf(value,"type")) && isNumber(as)) return this.narrowWide(written, value, as);
+    if (isWideType(as)) return this.widen(written, carried, as);
+    if (isWideType(carried) && isNumber(as)) return this.narrowWide(written, carried, as);
     if (fromDynamic && isNumber(as)) {
       return `${RUNTIME_NAME}_to_number(${written})`;
     }
@@ -1982,13 +1974,13 @@ class FunctionEmitter {
     // A reference read at a number is the address it is. The runtime's handles
     // are the doubles their addresses say, so a layout question a value the
     // read could not shape is asked of a record is asked with this.
-    if (isReference(fieldOf(value,"type")) && isNumber(as)) return `blaze_value_ref((void*)(${written}))`;
-    if (isNumber(fieldOf(value,"type")) && isNumber(as)) {
-      return String(fieldOf(fieldOf(value,"type"),"kind")) === "primitive" && String(fieldOf(as,"kind")) === "primitive" && String(fieldOf(fieldOf(value,"type"),"name")) === String(fieldOf(as,"name"))
+    if (isReference(carried) && isNumber(as)) return `blaze_value_ref((void*)(${written}))`;
+    if (isNumber(carried) && isNumber(as)) {
+      return String(fieldOf(carried,"kind")) === "primitive" && String(fieldOf(as,"kind")) === "primitive" && String(fieldOf(carried,"name")) === String(fieldOf(as,"name"))
         ? written
         : `(${declaredType(as)})(${written})`;
     }
-    if (isReference(fieldOf(value,"type")) && isReference(as)) return `(${declaredType(as)})(uintptr_t)(${written})`;
+    if (isReference(carried) && isReference(as)) return `(${declaredType(as)})(uintptr_t)(${written})`;
     return written;
   }
 
@@ -1997,8 +1989,8 @@ class FunctionEmitter {
    * it is bound once before the runtime helper takes its address; casting the
    * struct itself is not a C conversion.
    */
-  private narrowWide(written: string, value: SemanticValue, as: SemanticType): string {
-    const signed = String(fieldOf(fieldOf(value,"type"),"name")) === "i256";
+  private narrowWide(written: string, source: SemanticType, as: SemanticType): string {
+    const signed = String(fieldOf(source,"name")) === "i256";
     const wide = signed ? "blaze_i256" : "blaze_u256";
     const out = this.temporary("blaze_wide_narrow");
     const conversion = isFloat(as)
@@ -2016,10 +2008,10 @@ class FunctionEmitter {
    * no form here — a double is not a set of limbs, and the kernel takes a word —
    * so it is refused at the point where the cast used to be written.
    */
-  private widen(written: string, value: SemanticValue, as: SemanticType): string {
-    if (isWideType(fieldOf(value,"type"))) return written;
-    if (!isInteger(fieldOf(value,"type"))) {
-      throw new CompilerError("SemanticIrError", "semantic-ir", `a ${typeText(fieldOf(value,"type"))} is handed to a use that reads a wide number`, "a wide number is four limbs, and a whole number is the only narrower value that has a limb in it: " +
+  private widen(written: string, source: SemanticType, as: SemanticType): string {
+    if (isWideType(source)) return written;
+    if (!isInteger(source)) {
+      throw new CompilerError("SemanticIrError", "semantic-ir", `a ${typeText(source)} is handed to a use that reads a wide number`, "a wide number is four limbs, and a whole number is the only narrower value that has a limb in it: " +
           "the kernel every backend widens with takes one machine word. Convert the value first, and say which of the two you meant", "", "", "");
     }
     const out = this.temporary("blaze_wide");
@@ -2122,8 +2114,9 @@ class FunctionEmitter {
         // An array parameter carries its length beside it, so asking for its
         // length answers that hidden parameter rather than reading a header
         // that is not there.
-        if (String(fieldOf(fieldOf(value,"of"),"k")) === "local" && this.arrayParamLengths.has(fieldOf(fieldOf(value,"of"),"name"))) {
-          return this.arrayParamLengths.get(fieldOf(fieldOf(value,"of"),"name"))!;
+        if (String(fieldOf(fieldOf(value,"of"),"k")) === "local") {
+          const carried = this.carriedLength(String(fieldOf(fieldOf(value,"of"),"name")));
+          if (carried !== null) return carried;
         }
         if (isSequence(fieldOf(fieldOf(value,"of"),"type"))) {
           // A non-parameter array: try to settle its length at compile time.
@@ -2146,13 +2139,10 @@ class FunctionEmitter {
         // vector that is out of the function's domain is not faulted for it.
         if (String(fieldOf(fieldOf(value,"of"),"k")) === "local") {
           const name = fieldOf(fieldOf(value,"of"),"name");
-          const hasLength = this.arrayParamLengths.has(name) || this.arrayLocals.has(name);
-          if (!hasLength) {
+          const lengthExpr = this.carriedLength(String(name));
+          if (lengthExpr === null) {
             return `${this.raw(fieldOf(value,"of"), depth)}[${this.expression(fieldOf(value,"index"), USIZE, depth)}]`;
           }
-          const lengthExpr = this.arrayParamLengths.has(name)
-            ? this.arrayParamLengths.get(name)!
-            : `${name}_length`;
           // Only apply when the hidden length variable is in scope; otherwise
           // fall through to the plain subscript.
           // We cannot easily check scope here, so emit the check guarded by
@@ -2285,10 +2275,14 @@ class FunctionEmitter {
         // The left arm is the test and is what answers when it is there, so it
         // is bound first.
         const arm = this.temporary("blaze_arm");
-        const left = this.raw(fieldOf(value,"left"), depth);
+        const leftValue = fieldOf(value,"left") as SemanticValue;
+        const leftType = String(fieldOf(leftValue,"k")) === "local"
+          ? this.names.typeOf(String(fieldOf(leftValue,"name")), fieldOf(leftValue,"type") as SemanticType)
+          : fieldOf(leftValue,"type") as SemanticType;
+        const left = this.raw(leftValue, depth);
         return (
-          `({ ${declaredType(fieldOf(fieldOf(value,"left"),"type"))} ${arm} = ${left}; ` +
-          `(${arm}) == ${absenceOf(fieldOf(fieldOf(value,"left"),"type"))} ? ${this.expression(fieldOf(value,"right"), fieldOf(value,"type"), depth)} : ${arm}; })`
+          `({ ${declaredType(leftType)} ${arm} = ${left}; ` +
+          `(${arm}) == ${absenceOf(leftType)} ? ${this.expression(fieldOf(value,"right"), fieldOf(value,"type"), depth)} : ${String(fieldOf(leftValue,"k")) === "local" ? this.expression(leftValue, fieldOf(value,"type"), depth) : arm}; })`
         );
       }
       case "select":
@@ -2710,13 +2704,10 @@ class FunctionEmitter {
 
   /** The length of an array whose length the compiler can settle on. */
   private arrayLength(value: SemanticValue, depth: number): string {
-    if (String(fieldOf(value,"k")) === "local" && this.arrayParamLengths.has(fieldOf(value,"name"))) {
-      return this.arrayParamLengths.get(fieldOf(value,"name"))!;
-    }
     if (String(fieldOf(value,"k")) === "local") {
-      // A local array carries its length beside it, under the same name with
-      // a `_length` suffix, so asking for its length answers that variable.
-      return `${fieldOf(value,"name")}_length`;
+      const carried = this.carriedLength(String(fieldOf(value,"name")));
+      if (carried !== null) return carried;
+      throw backendError(`${fieldOf(this.fn,"symbol")} reads the length of an array with no sidecar`, String(fieldOf(value,"name")));
     }
     if (String(fieldOf(value,"k")) === "arith" && String(fieldOf(value,"op")) === "arrayConcat") {
       return `(${this.arrayLength(fieldOf(value,"left"), depth)} + ${this.arrayLength(fieldOf(value,"right"), depth)})`;

@@ -2011,6 +2011,25 @@ test("the keys and values of a record are the fields it was laid out with", asyn
   }
 });
 
+test("the values of a dynamic record are read from its handle", async () => {
+  // JSON lays the record down as a runtime object rather than a compiled layout.
+  // Object.values must ask the runtime for the block of values behind its handle.
+  const source = [
+    "interface Pair { left: { n: number }; right: { n: number } }",
+    "export function demo(): string {",
+    "  const pair = JSON.parse(`{\"left\":{\"n\":1},\"right\":{\"n\":2}}`) as Pair;",
+    "  const values = Object.values(pair);",
+    "  return `${values.length} ${values[0] === values[0]}`;",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "2 true", `the ${backend} backend reads the dynamic record values`);
+  }
+});
+
 test("a list sorts by itself, and a view of part of a buffer is a window", async () => {
   // The order the language gives a list of numbers or texts is the one `<` is
   // for each; a view of part of a block is the block moved by the offset.
