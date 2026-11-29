@@ -1802,7 +1802,8 @@ function oneCallProblems(prefix: string, call: SemanticCall, context: Context): 
   // parameter is the untyped reference only because the contract language has
   // no one type for all of them; the call itself carries the real type.
   const anyValue = builtinFlag && (callee === "resolve" || callee === "onFulfilled" ||
-    callee === "reject" || callee === "onRejected" || callee === "structuredClone");
+    callee === "reject" || callee === "onRejected" ||
+    callee === "__promise_resolve" || callee === "__promise_reject" || callee === "structuredClone");
   // A list service takes a block as the pointer it is whatever the elements the
   // block holds: the two sides of `[...a, ...b]` are lists of the one element
   // type the read fixed, and the service moves bytes.

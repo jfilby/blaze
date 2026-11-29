@@ -5548,6 +5548,18 @@ test("a promise a body chains runs the arm that settled it", async () => {
   assert.equal(output.trim(), String(6 + 7 + 5));
 });
 
+test("an executor can reject its promise with text", async () => {
+  const output = await agreesWithNode([
+    "export async function demo(): Promise<number> {",
+    "  const answer: Promise<number> = new Promise((resolve, reject) => { reject(`no`); });",
+    "  return await answer.catch(() => 7);",
+    "}",
+    "console.log(await demo());",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "7");
+});
+
 test("a choice of a text and nothing answers the absence it wrote", async () => {
   // `x === null` is the null pointer for a text, so a choice whose other arm is
   // `null` has to answer the null pointer too. It answered the empty text once,

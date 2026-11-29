@@ -2268,7 +2268,13 @@ class FunctionBody {
     if (builtin !== null) {
       this.builtinArity(callName, builtin, callArgs.length, line);
       const builtinParams = fieldOfValue(builtin, "params") as readonly SemanticType[];
-      const args = callArgs.map((argument, at) => this.typed(argument, asType(builtinParams[at]), line));
+      // Settle functions carry whatever the source hands them. Reading the
+      // argument at the builtin's untyped parameter first would box a rejection
+      // text as ref<any> before the backend can settle it as text.
+      const settles = callName === "resolve" || callName === "onFulfilled" ||
+        callName === "reject" || callName === "onRejected" ||
+        callName === "__promise_resolve" || callName === "__promise_reject";
+      const args = callArgs.map((argument, at) => this.typed(argument, settles ? null : asType(builtinParams[at]), line));
       // What the read of the call knows it answers, where the builtin's own
       // result is the opaque value the ABI carries: a map of lists answers the
       // list it holds, and the call that lowers to the block is typed as one.
@@ -2294,12 +2300,8 @@ class FunctionBody {
       if (callName === ARGV_LENGTH) return { value: { k: "argv", type: returns, index: null }, inferred: asType(returns) };
       if (callName === ARGV) return { value: { k: "argv", type: returns, index: fieldOfValue(args[0], "value") as SemanticValue }, inferred: asType(returns) };
       // The settle functions of a promise carry whatever the source hands
-      // them: reading the value at the builtin's untyped parameter would hand
-      // a number over as the dynamic reference it is not, and the runtime
-      // would settle the promise with the wrong kind.
-      const settles = callName === "resolve" || callName === "onFulfilled" ||
-        callName === "reject" || callName === "onRejected" ||
-        callName === "__promise_resolve" || callName === "__promise_reject";
+      // them: the argument keeps its own type rather than the builtin's opaque
+      // parameter, so the runtime settles the same kind of value.
       const handed = settles ? args.map((argument) => (fieldOfValue(argument, "value") as SemanticValue).type) : fieldOfValue(builtin, "params") as readonly SemanticType[];
       return {
         value: {

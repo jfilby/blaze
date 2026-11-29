@@ -1603,7 +1603,7 @@ class IrScanner {
       };
     }
     const callee = this.word();
-    const bound = this.binder.bind(callee, this.line);
+    let bound = this.binder.bind(callee, this.line);
     const argTypes: SemanticType[] = [];
     const args: SemanticValue[] = [];
     this.expect("[");
@@ -1613,6 +1613,18 @@ class IrScanner {
       args.push(this.value());
     }
     this.expect("]");
+    if (callee === "__promise_resolve" || callee === "__promise_reject") {
+      bound = {
+        signature: {
+          name: callee,
+          symbol: callee,
+          params: argTypes.map((type, at) => ({ name: `argument${at}`, type: contractText(type) })),
+          returns: contractText(returns),
+        },
+        effects: [],
+        builtin: true,
+      };
+    }
     this.keyword("ownership");
     this.expect("=");
     const ownership = this.oneOf(this.word(), OWNERSHIPS);

@@ -918,7 +918,7 @@ function notePayload(value: DraftValue, walk: PayloadWalk): void {
       const call = fieldOf(value, "call") as DraftCall;
       const callName = String(fieldOf(call, "name"));
       const callArgs = fieldOf(call, "args") as readonly DraftValue[];
-      const settled = callName === "resolve" || callName === "onFulfilled";
+      const settled = callName === "resolve" || callName === "onFulfilled" || callName === "__promise_resolve";
       if (settled && callArgs[0] !== undefined) found.push(payloadTypeOf(callArgs[0]));
       for (const argument of callArgs) {
         notePayload(argument, walk);
@@ -4930,8 +4930,11 @@ class ProgramResolver {
           line,
         );
       }
+      const settleCall = functionName === "resolve" || functionName === "onFulfilled" ||
+        functionName === "reject" || functionName === "onRejected" ||
+        functionName === "__promise_resolve" || functionName === "__promise_reject";
       const args = callArgs.map((argument, position) =>
-        this.value(argument, (fieldOf(builtin, "params") as readonly SemanticType[])[position].kind === "text" ? null : (fieldOf(builtin, "params") as readonly SemanticType[])[position], line),
+        this.value(argument, settleCall ? null : (fieldOf(builtin, "params") as readonly SemanticType[])[position].kind === "text" ? null : (fieldOf(builtin, "params") as readonly SemanticType[])[position], line),
       );
       // `await v` is not a call the runtime makes before the operand is read:
       // what is awaited decides which value is read out of the promise, so the
@@ -4996,7 +4999,9 @@ class ProgramResolver {
         signature: {
           name: String(fieldOf(answered, "name")),
           symbol: String(fieldOf(answered, "name")),
-          params: (fieldOf(fieldOf(answered, "builtin") as BuiltinSignature, "params") as readonly SemanticType[]).map((type, index) => ({ name: `argument${index}`, type: contractText(type) })),
+          params: settleCall
+            ? args.map((argument, index) => ({ name: `argument${index}`, type: contractTextOfType(payloadTypeOf(argument)) }))
+            : (fieldOf(fieldOf(answered, "builtin") as BuiltinSignature, "params") as readonly SemanticType[]).map((type, index) => ({ name: `argument${index}`, type: contractText(type) })),
           returns: contractText(fieldOf(fieldOf(answered, "builtin") as BuiltinSignature, "returns") as SemanticType),
         },
         args,
