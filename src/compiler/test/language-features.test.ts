@@ -2030,6 +2030,27 @@ test("the values of a dynamic record are read from its handle", async () => {
   }
 });
 
+test("a named sort comparator receives both elements at their declared type", async () => {
+  const source = [
+    "interface Item { n: number }",
+    "function byNewest(left: Item, right: Item): number { return right.n - left.n; }",
+    "export function demo(): string {",
+    "  const items: Item[] = [{ n: 1 }, { n: 3 }, { n: 2 }];",
+    "  items.sort(byNewest);",
+    "  const first = items[0];",
+    "  const second = items[1];",
+    "  const third = items[2];",
+    "  return `${first.n} ${second.n} ${third.n}`;",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "3 2 1", `the ${backend} backend types both comparator parameters`);
+  }
+});
+
 test("a list sorts by itself, and a view of part of a buffer is a window", async () => {
   // The order the language gives a list of numbers or texts is the one `<` is
   // for each; a view of part of a block is the block moved by the offset.

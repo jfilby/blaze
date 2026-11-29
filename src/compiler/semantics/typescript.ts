@@ -17235,7 +17235,9 @@ class TypeScriptParser {
     // the two the helper hands a callback that asks for them.
     if (callback.k === "arrow") {
       const binding = this.arrowBindings.get(callback.name);
-      const expected: TypeExpr[] = [elements, NUMBER_RESULT, { kind: "slice", of: elements }];
+      const expected: TypeExpr[] = method === "sort"
+        ? [elements, elements]
+        : [elements, NUMBER_RESULT, { kind: "slice", of: elements }];
       const shape = this.elementShapeOf(receiver, elements);
       if (binding !== undefined) {
         const params = fieldOf(binding, "params") as { name: string; type: TypeExpr; shape?: ResolvedType | null }[];

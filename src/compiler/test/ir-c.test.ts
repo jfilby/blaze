@@ -917,7 +917,7 @@ test("a shadowed array reads its own scoped length sidecar", async () => {
       then: {
         id: "inner", releases: [], terminator: { k: "next" },
         statements: [
-          { k: "let", line: 2, slot: { kind: "value", name: "values", mutable: false, type: INNER }, value: { k: "buffer", type: INNER, element: F64, count: null, view: null, values: [literal("1"), literal("2"), literal("3")] } },
+          { k: "let", line: 2, slot: { kind: "value", name: "values", mutable: false, type: INNER }, value: { k: "buffer", type: INNER, element: F64, length: 3, count: null, view: null, values: [literal("1"), literal("2"), literal("3")] } },
           { k: "printNumber", line: 3, bigint: false, value: { k: "length", type: USIZE, of: { k: "local", type: INNER, name: "values" } } },
           { k: "printNewline", line: 4 },
         ],
