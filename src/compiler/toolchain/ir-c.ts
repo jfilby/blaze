@@ -2451,6 +2451,9 @@ class FunctionEmitter {
     const types: string[] = ["double"];
     (fieldOf(call,"args") as SemanticValue[]).forEach((argument, index) => {
       const targetType = (fieldOf(call,"argTypes") as SemanticType[])[index] ?? fieldOf(argument,"type");
+      // A zero-argument call is written with a nothing/void placeholder. It is
+      // not an ABI parameter: C forbids void beside the closure's self argument.
+      if (String(fieldOf(targetType,"kind")) === "void" && String(fieldOf(argument,"k")) === "nothing") return;
       args.push(this.expression(argument, targetType, depth));
       types.push(declaredType(targetType));
       if (String(fieldOf(targetType,"kind")) === "slice" || String(fieldOf(targetType,"kind")) === "array" || String(fieldOf(targetType,"kind")) === "ptr") {

@@ -3482,6 +3482,22 @@ test("an arrow passed as a value is a closure the callee can call", async () => 
   assert.equal(output.trim(), "25");
 });
 
+test("a zero-argument closure is called without a void parameter", async () => {
+  const source = [
+    "function invoke(fn: () => void): void { fn(); }",
+    "export function demo(): void {",
+    "  const run = (): void => { console.log(`called`); };",
+    "  invoke(run);",
+    "}",
+    "demo();",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "called", `the ${backend} backend calls the zero-argument closure`);
+  }
+});
+
 test("a declared function is a value a collection method can call", async () => {
   // `values.map(label)` names a function of the file rather than an arrow
   // written where the call is. The function is a value: a closure with nothing
