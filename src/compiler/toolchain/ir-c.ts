@@ -1346,10 +1346,13 @@ class FunctionEmitter {
       // is the handle it is. A raw number is not a handle — a small one is the
       // index of a value some other part of the program registered.
       const value = (fieldOf(call,"args") as SemanticValue[])[0];
+      const valueType = fieldOf(value,"type") as SemanticType;
+      const raw = this.expression(value, null, depth);
       const written =
-        isTextType(fieldOf(value,"type")) || String(fieldOf(value,"k")) === "text" ? `${RUNTIME_NAME}_box_string(${this.expression(value, TEXT, depth)})`
-          : isNumber(fieldOf(value,"type")) ? `${RUNTIME_NAME}_box_number(${this.expression(value, NUMBER, depth)})`
-            : this.expression(value, null, depth);
+        isTextType(valueType) || String(fieldOf(value,"k")) === "text" ? `${RUNTIME_NAME}_box_string(${raw})`
+          : isNumber(valueType) ? `${RUNTIME_NAME}_box_number(${raw})`
+            : isReference(valueType) && fieldOf(valueType,"name") !== undefined ? `blaze_value_ref((void*)(${raw}))`
+              : raw;
       // A text is a C string at this point, which the runtime takes directly;
       // the boxed form is a handle and `value_from_text` does not read one.
       // A boxed text is a dynamic string the JSON writer reads as text; a

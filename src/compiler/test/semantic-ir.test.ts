@@ -103,6 +103,30 @@ test("a local text field keeps its text shape when a pair layout is recovered", 
   assert.match(printSemanticFunction(fn), /new_object\[ref<Right>\] Right/, "the local text selects the text-shaped pair");
 });
 
+test("JSON stringify boxes a shaped record local for the dynamic ABI", () => {
+  const phase = phaseOf("typescript", {
+    "main.ts": [
+      "interface Data { n: number }",
+      "export function demo(): string {",
+      "  const data: Data = { n: 7 };",
+      "  return JSON.stringify(data);",
+      "}",
+      "console.log(demo());",
+      "",
+    ].join("\n"),
+  }, "main.ts");
+  const contracts = phase.program.files.flatMap((file) => Object.entries(file.functions));
+  const contract = contracts.find(([, one]) => one.function.name === "demo")![1];
+  const fn = resolveFunction(contract, {
+    objectNames: phase.objectNames,
+    functions: Object.fromEntries(contracts),
+    language: "typescript",
+  });
+  const c = generateFunctionC(fn);
+  assert.match(c, /blaze_value_ref\(\(void\*\)\(data\)\)/, "the record pointer is boxed for JSON");
+  assert.doesNotMatch(c, /blaze_value_from_dynamic\(data\)/, "the pointer is not passed as a dynamic handle");
+});
+
 test("a counter the body reaches only as an index is a whole number", () => {
   // The width of a counter reaches the arithmetic of the body wherever the body
   // reads it as a value, and an index is not a value: it is the place in an
