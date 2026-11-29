@@ -3084,7 +3084,7 @@ class FunctionBody {
       // A text the source wrote is the text it is. The shape key has to say
       // text where the layout pass says text, or the literal is filed under a
       // key no layout names.
-      if (written.k === "text") {
+      if (isText(fieldOfValue(written, "type") as SemanticType)) {
         setFieldValue(value, "inferred", textInferred());
       } else if (written.k === "const") {
         const writtenType = fieldOfValue(written, "type") as SemanticType;

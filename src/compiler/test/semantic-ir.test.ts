@@ -70,6 +70,39 @@ function irOf(files: Record<string, string>, name: string): string {
   return printSemanticFunction(resolveFunction(contract[1], context));
 }
 
+test("a local text field keeps its text shape when a pair layout is recovered", () => {
+  const phase = phaseOf("typescript", {
+    "main.ts": [
+      "interface Expression { k: string }",
+      "function key(): string { return `key`; }",
+      "export function demo(): string {",
+      "  const expression: Expression = { k: `x` };",
+      "  const name = key();",
+      "  const unrelated = { first: expression, second: expression };",
+      "  const pair = { first: name, second: () => 7 };",
+      "  return pair.first;",
+      "}",
+      "console.log(demo());",
+      "",
+    ].join("\n"),
+  }, "main.ts");
+  const contracts = phase.program.files.flatMap((file) => Object.entries(file.functions));
+  const contract = structuredClone(contracts.find(([, one]) => one.function.name === "demo")![1]);
+  contract.definition.objects = {
+    Expression: { name: "Expression", fields: [{ name: "k", type: "text", offset: 0 }], size: 8, align: 8 },
+    Wrong: { name: "Wrong", fields: [{ name: "first", type: "ref<Expression>", offset: 0 }, { name: "second", type: "ref<Expression>", offset: 8 }], size: 16, align: 8 },
+    Right: { name: "Right", fields: [{ name: "first", type: "text", offset: 0 }, { name: "second", type: "ref<any>", offset: 8 }], size: 16, align: 8 },
+  };
+  const unknownPair = JSON.stringify([["first", "ref<any>"], ["second", "ref<any>"]]);
+  const textPair = JSON.stringify([["first", "text"], ["second", "ref<any>"]]);
+  const fn = resolveFunction(contract, {
+    objectNames: { [unknownPair]: "Wrong", [textPair]: "Right" },
+    functions: Object.fromEntries(contracts),
+    language: "typescript",
+  });
+  assert.match(printSemanticFunction(fn), /new_object\[ref<Right>\] Right/, "the local text selects the text-shaped pair");
+});
+
 test("a counter the body reaches only as an index is a whole number", () => {
   // The width of a counter reaches the arithmetic of the body wherever the body
   // reads it as a value, and an index is not a value: it is the place in an
