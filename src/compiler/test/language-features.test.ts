@@ -3247,6 +3247,22 @@ test("JSON writes a value as the text it is", async () => {
   assert.equal(delivered.stdout, original.stdout);
 });
 
+test("JSON stringifies a shaped record held in a local", async () => {
+  const source = [
+    "interface Data { n: number }",
+    "export function demo(): string {",
+    "  const data: Data = { n: 7 };",
+    "  return JSON.stringify(data);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), '{"n":7}', `the ${backend} backend serializes the record layout`);
+  }
+});
+
 test("a text a method answers is a text", async () => {
   // What a call answers is the callee's to say, and a method is a function the
   // class scan wrote rather than a declaration of the body. Without the type

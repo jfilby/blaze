@@ -1348,11 +1348,13 @@ class FunctionEmitter {
       const value = (fieldOf(call,"args") as SemanticValue[])[0];
       const valueType = fieldOf(value,"type") as SemanticType;
       const raw = this.expression(value, null, depth);
+      if (isReference(valueType) && fieldOf(valueType,"name") !== undefined) {
+        return `${RUNTIME_NAME}_json_object(blaze_value_ref((void*)(${raw})), 0.0)`;
+      }
       const written =
         isTextType(valueType) || String(fieldOf(value,"k")) === "text" ? `${RUNTIME_NAME}_box_string(${raw})`
           : isNumber(valueType) ? `${RUNTIME_NAME}_box_number(${raw})`
-            : isReference(valueType) && fieldOf(valueType,"name") !== undefined ? `blaze_value_ref((void*)(${raw}))`
-              : raw;
+            : raw;
       // A text is a C string at this point, which the runtime takes directly;
       // the boxed form is a handle and `value_from_text` does not read one.
       // A boxed text is a dynamic string the JSON writer reads as text; a

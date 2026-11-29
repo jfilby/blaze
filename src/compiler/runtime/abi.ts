@@ -8449,7 +8449,8 @@ static void blaze_rt_json_reference(blaze_build* build, const void* object, doub
     blaze_rt_json_break(build, indent, depth + 1);
     blaze_build_char(build, '"');
     blaze_build_json_text(build, field.name, strlen(field.name));
-    blaze_build_bytes(build, "\\": ", 3);
+    if (indent > 0.0) blaze_build_bytes(build, "\\": ", 3);
+    else blaze_build_bytes(build, "\\":", 2);
     blaze_rt_json_value_at(build, (const unsigned char*)object + field.offset, field.type, indent, depth + 1);
   } while (blaze_rt_layout_next(&cursor, &field));
   blaze_rt_json_break(build, indent, depth);

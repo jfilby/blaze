@@ -11641,6 +11641,18 @@ class Machine {
       return;
     }
     if (callee === "JSON.stringify" && argument !== undefined) {
+      const valueType = fieldOf(argument,"type") as SemanticType;
+      if (isReference(valueType) && fieldOf(valueType,"name") !== undefined) {
+        const held = this.hold(NUMBER, "blaze_json_value");
+        this.at(argument, valueType);
+        this.code.movdXmm(XMM0, RAX);
+        this.store(held);
+        const indent = this.hold(NUMBER, "blaze_json_indent");
+        this.at({ k: "const", type: NUMBER, text: "0" }, NUMBER);
+        this.store(indent);
+        this.callSymbol("blaze_rt_json_object", [held, indent], TEXT);
+        return;
+      }
       const held = this.dynamicArgument(argument);
       this.callSymbol("blaze_rt_json_stringify", [held], NUMBER);
       const json = this.hold(NUMBER, "blaze_json");

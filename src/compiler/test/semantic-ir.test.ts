@@ -103,7 +103,7 @@ test("a local text field keeps its text shape when a pair layout is recovered", 
   assert.match(printSemanticFunction(fn), /new_object\[ref<Right>\] Right/, "the local text selects the text-shaped pair");
 });
 
-test("JSON stringify boxes a shaped record local for the dynamic ABI", () => {
+test("JSON stringify uses the layout serializer for a shaped record local", () => {
   const phase = phaseOf("typescript", {
     "main.ts": [
       "interface Data { n: number }",
@@ -123,8 +123,8 @@ test("JSON stringify boxes a shaped record local for the dynamic ABI", () => {
     language: "typescript",
   });
   const c = generateFunctionC(fn);
-  assert.match(c, /blaze_value_ref\(\(void\*\)\(data\)\)/, "the record pointer is boxed for JSON");
-  assert.doesNotMatch(c, /blaze_value_from_dynamic\(data\)/, "the pointer is not passed as a dynamic handle");
+  assert.match(c, /blaze_rt_json_object\(blaze_value_ref\(\(void\*\)\(data\)\), 0\.0\)/, "the record uses its layout serializer");
+  assert.doesNotMatch(c, /blaze_rt_json_stringify_value\(blaze_value_from_dynamic\(data\)\)/, "the shaped record is not sent to the dynamic serializer");
 });
 
 test("a counter the body reaches only as an index is a whole number", () => {
