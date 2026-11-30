@@ -24,7 +24,7 @@ import { run } from "../core/process.ts";
 import { symbolOf } from "../semantics/contract.ts";
 import type { BuildMode, FunctionContract, FunctionParam, FunctionSignature, TargetSpec } from "../core/types.ts";
 import { contractText, parseType } from "../semantics/contract.ts";
-import { ARGV_LENGTH, builtinFor } from "../semantics/builtins.ts";
+import { ARGV_LENGTH, PROMISE_REJECT, PROMISE_RESOLVE, builtinFor } from "../semantics/builtins.ts";
 import {
   elementTypeOf,
   isBoolean,
@@ -199,6 +199,20 @@ const TAKEN: Record<string, true> = {
 
 function backendError(message: string, detail?: string): CompilerError {
   return new CompilerError("LinkError", "link", message, detail, "", "", "");
+}
+
+/** A C parameter list, including hidden lengths without colliding with source names. */
+function cParameterList(params: readonly FunctionParam[]): string {
+  const names = new NameScope((name) => cEscape(name, TAKEN));
+  return params.flatMap((param) => {
+    const type = parseType(fieldOf(param,"type"));
+    const name = names.declare(String(fieldOf(param,"name")), type);
+    const base = `${declaredType(type)} ${name}`;
+    if (isSequence(type)) {
+      return [base, `${declaredType(USIZE)} ${names.reserve(`${name}_length`)}`];
+    }
+    return [base];
+  }).join(", ");
 }
 
 function pad(depth: number): string {
@@ -478,6 +492,8 @@ function builtinExpression(name: string, args: string[]): string {
       return `blaze_dynamic_from_value(blaze_promise_resolved_value(${args[0]}))`;
     case "Promise.resolve.nothing":
       return `blaze_dynamic_from_value(blaze_promise_resolved_null())`;
+    // The older settle names remain for stored IR. Current executor calls use
+    // the source-impossible names handled by call() below.
     case "Promise.settle":
       return `blaze_dynamic_from_value(blaze_promise_settled_number(${args[0]}))`;
     case "Promise.settle.text":
@@ -762,6 +778,10 @@ class FunctionEmitter {
   private readonly body: string[] = [];
   private readonly names = new NameScope((name) => cEscape(name, TAKEN));
   private readonly boxedTexts = new Set<string>();
+  /** Hidden array lengths, keyed by the emitted name of the array they belong to. */
+  private readonly lengths = new Map<string, string>();
+  /** Locals whose legacy f64 type still carries a runtime dynamic handle. */
+  private readonly dynamicHandles = new Set<string>();
   private readonly loops: { header: string; exit: string }[] = [];
   /**
    * The region loop the code being written is inside the body of, if any.
@@ -781,8 +801,32 @@ class FunctionEmitter {
   private temporaries = 0;
   /** The C name of the length sidecar a scoped array declaration carries. */
   private carriedLength(name: string): string | null {
-    const held = this.names.declared(`${name}_length`);
-    return held === null ? null : String(fieldOf(held, "emitted"));
+    const held = this.names.declared(name);
+    return held === null ? null : this.lengths.get(String(fieldOf(held, "emitted"))) ?? null;
+  }
+
+  /** Reserves a hidden length without putting it in the source-name scope. */
+  private declareLength(owner: string): string {
+    const length = this.names.reserve(`${owner}_length`);
+    this.lengths.set(owner, length);
+    return length;
+  }
+
+  /** Whether a value's C result is a dynamic handle despite its legacy IR type. */
+  private dynamicHandleValue(value: SemanticValue): boolean {
+    if (String(fieldOf(value,"k")) === "local") {
+      const held = this.names.declared(String(fieldOf(value,"name")));
+      return held !== null && this.dynamicHandles.has(String(fieldOf(held,"emitted")));
+    }
+    if (String(fieldOf(value,"k")) !== "call") return false;
+    const call = fieldOf(value,"call") as SemanticCall;
+    const callee = String(fieldOf(call,"callee"));
+    if (callee === "blaze_rt_array_get") return true;
+    if (callee !== "blaze_rt_state_get") return false;
+    const held = fieldOf(call,"returns") as SemanticType;
+    if (isWideType(held)) return false;
+    return !(isTextType(held) || isSequence(held) ||
+      (String(fieldOf(held,"kind")) === "ref" && fieldOf(held,"name") !== undefined));
   }
   /** Set once a whole number is written out, which is what the helper is for. */
   private wholeNumbers = false;
@@ -807,7 +851,7 @@ class FunctionEmitter {
       // can ask for it and join arrays at run time. The length is a hidden
       // parameter the caller supplies alongside the pointer.
       if (isSequence(type)) {
-        const lengthName = this.names.declare(`${fieldOf(param,"name")}_length`, USIZE);
+        const lengthName = this.declareLength(name);
         parameters.push(`${declaredType(USIZE)} ${lengthName}`);
       }
     }
@@ -912,16 +956,21 @@ class FunctionEmitter {
         const name = this.names.declare(fieldOf(fieldOf(statement,"slot"),"name"), type);
         const boxed = String(fieldOf(fieldOf(statement,"slot"),"kind")) === "text" && fieldOf((fieldOf(statement,"slot") as { boxed?: boolean }),"boxed") === true;
         if (boxed) this.boxedTexts.add(fieldOf(fieldOf(statement,"slot"),"name"));
+        if (isNumber(type) && this.dynamicHandleValue(fieldOf(statement,"value"))) this.dynamicHandles.add(name);
         if (boxed) {
           this.write([`${pad(depth)}char **${name} = (char **)malloc(sizeof(char *));`]);
           this.write([`${pad(depth)}*${name} = ${this.expression(fieldOf(statement,"value"), type, depth)};`]);
           return;
         }
-        this.write([`${pad(depth)}${declaredType(type)} ${name} = ${this.expression(fieldOf(statement,"value"), type, depth)};`]);
+        const value = fieldOf(statement,"value") as SemanticValue;
+        const initial = isNumber(type) && this.dynamicHandleValue(value)
+          ? this.expression(value, null, depth)
+          : this.expression(value, type, depth);
+        this.write([`${pad(depth)}${declaredType(type)} ${name} = ${initial};`]);
         if (isSequence(type)) {
           // An array local carries its length beside it, so a later `length`
           // of it and a join of it answer from that hidden variable.
-          const lengthName = this.names.declare(`${fieldOf(fieldOf(statement,"slot"),"name")}_length`, USIZE);
+          const lengthName = this.declareLength(name);
           this.write([`${pad(depth)}${declaredType(USIZE)} ${lengthName} = ${this.boundLength(name, fieldOf(statement,"value"), type, depth)};`]);
         }
         return;
@@ -930,6 +979,11 @@ class FunctionEmitter {
         const type = this.names.typeOf(fieldOf(statement,"name"), fieldOf(fieldOf(statement,"value"),"type"));
         const baseTarget = this.names.read(fieldOf(statement,"name"));
         const target = (isTextType(type) && this.boxedTexts.has(fieldOf(statement,"name"))) ? `*${baseTarget}` : baseTarget;
+        if (String(fieldOf(statement,"op")) === "=" && isNumber(type) && this.dynamicHandleValue(fieldOf(statement,"value"))) {
+          this.dynamicHandles.add(baseTarget);
+        } else {
+          this.dynamicHandles.delete(baseTarget);
+        }
         // A string grows: `+=` is a new value rather than an addition in place,
         // and C adds two pointers by their addresses. It is written as the
         // concatenation the IR states, which is what the other targets do.
@@ -946,7 +1000,11 @@ class FunctionEmitter {
           this.write([`${pad(depth)}${target} = pow(${target}, ${this.expression(fieldOf(statement,"value"), type, depth)});`]);
           return;
         }
-        this.write([`${pad(depth)}${target} ${cAssignOp(fieldOf(statement,"op"))} ${this.expression(fieldOf(statement,"value"), type, depth)};`]);
+        const value = fieldOf(statement,"value") as SemanticValue;
+        const rhs = String(fieldOf(statement,"op")) === "=" && isNumber(type) && this.dynamicHandleValue(value)
+          ? this.expression(value, null, depth)
+          : this.expression(value, type, depth);
+        this.write([`${pad(depth)}${target} ${cAssignOp(fieldOf(statement,"op"))} ${rhs};`]);
         // A length that travels beside the name travels with what the name is
         // written as: an array assigned to a name is as long as the array it is
         // now, and a sidecar left saying what it was is a name whose length is
@@ -965,10 +1023,14 @@ class FunctionEmitter {
         const element = buffer === null || fieldOf(buffer,"type") === null ? null : elementTypeOf(fieldOf(buffer,"type"));
         if (String(fieldOf(statement,"op")) === "+=" && isTextType(element ?? fieldOf(fieldOf(statement,"value"),"type"))) {
           const slot = this.temporary("blaze_text_slot");
+          const old = this.temporary("blaze_text_old");
+          const value = this.temporary("blaze_text_value");
           const target = this.element(fieldOf(statement,"buffer"), fieldOf(statement,"index"), depth);
-          const value = this.expression(fieldOf(statement,"value"), TEXT, depth);
+          const right = this.expression(fieldOf(statement,"value"), TEXT, depth);
           this.write([
-            `${pad(depth)}{ ${declaredType(element ?? TEXT)}* ${slot} = &(${target}); *${slot} = ${RUNTIME_NAME}_string_append(*${slot}, ${value}); }`,
+            // Bind the old element before evaluating the RHS: the RHS may write
+            // this same slot, and C does not order function arguments.
+            `${pad(depth)}{ ${declaredType(element ?? TEXT)}* ${slot} = &(${target}); const char* ${old} = *${slot}; const char* ${value} = ${right}; *${slot} = ${RUNTIME_NAME}_string_append(${old}, ${value}); }`,
           ]);
           return;
         }
@@ -1359,9 +1421,12 @@ class FunctionEmitter {
         return `${RUNTIME_NAME}_json_object(${held}, 0.0)`;
       }
       const written =
-        isTextType(valueType) || String(fieldOf(value,"k")) === "text" ? `${RUNTIME_NAME}_box_string(${raw})`
-          : isNumber(valueType) ? `${RUNTIME_NAME}_box_number(${raw})`
-            : raw;
+        String(fieldOf(value,"k")) === "nothing" ? `${RUNTIME_NAME}_box_null()`
+          : this.dynamicHandleValue(value) ? raw
+            : isTextType(valueType) || String(fieldOf(value,"k")) === "text" ? `${RUNTIME_NAME}_box_string(${raw})`
+              : isBoolean(valueType) ? `${RUNTIME_NAME}_box_bool(${raw} ? 1 : 0)`
+                : isNumber(valueType) ? `${RUNTIME_NAME}_box_number(${raw})`
+                  : raw;
       // A text is a C string at this point, which the runtime takes directly;
       // the boxed form is a handle and `value_from_text` does not read one.
       // A boxed text is a dynamic string the JSON writer reads as text; a
@@ -1597,32 +1662,41 @@ class FunctionEmitter {
       let invoke = `${args[0] ?? "0" }()`;
       if (cb !== undefined && String(fieldOf(cb,"k")) === "functionRef") {
         const captures = Array.isArray((fieldOf(cb,"captures") as CaptureRef[])) ? (fieldOf(cb,"captures") as CaptureRef[]) : [];
+        const symbol = String(fieldOf(cb,"symbol") ?? fieldOf(cb,"name"));
+        // Newer IR carries the lifted function's actual signature. Older stored
+        // IR only has its captures, so retain the equivalent legacy declaration.
+        const stated = fieldOf(cb,"signature") as FunctionSignature | undefined;
+        const signature: FunctionSignature = stated !== undefined && stated !== null
+          ? { ...stated, symbol }
+          : {
+              name: fieldOf(cb,"name"),
+              symbol,
+              params: captures.map((capture: { name: string; type: SemanticType }, at: number) => ({
+                name: `capture${at}`,
+                type: contractText(fieldOf(capture,"type")),
+              })),
+              returns: "void",
+            };
         // The executor is a function of this file, and the C of this function
         // declares every function it calls: the declaration is the lifted
         // function's, with the values it captured as its parameters.
-        this.declareClosureCode({
-          name: fieldOf(cb,"name"),
-          symbol: fieldOf(cb,"name"),
-          params: captures.map((capture: { name: string; type: SemanticType }, at: number) => ({
-            name: `capture${at}`,
-            type: contractText(fieldOf(capture,"type")),
-          })),
-          returns: "void",
-        });
+        this.declareClosureCode(signature);
         const invokeArgs: string[] = [];
-        for (const capture of captures) {
+        for (const [at, capture] of captures.entries()) {
+          const parameter = (fieldOf(signature,"params") as FunctionParam[])[at];
+          const target = parameter === undefined ? capture.type : parseType(fieldOf(parameter,"type"));
           const value: SemanticValue = { k: "local", type: capture.type, name: capture.name };
-          invokeArgs.push(this.expression(value, capture.type, depth));
-          if (isSequence(capture.type)) this.placeLength(value, capture.type, capture.type, invokeArgs, depth);
+          invokeArgs.push(this.expression(value, target, depth));
+          if (isSequence(target)) this.placeLength(value, target, target, invokeArgs, depth);
         }
-        invoke = `${fieldOf(cb,"name")}(${invokeArgs.join(", ")})`;
+        invoke = `${cSymbolName(symbol)}(${invokeArgs.join(", ")})`;
       }
       return `({ BlazeValue blaze_promise = blaze_promise_new(); blaze_current_promise = blaze_promise; ${invoke}; blaze_current_promise = blaze_value_null(); blaze_dynamic_from_value(blaze_promise); })`;
     }
     // A promise executor settles the promise the runtime holds as the current
     // one: the value is a text, nothing, a reference or a number, and the
     // runtime's service for the one it is.
-    if (String(fieldOf(call,"callee")) === "resolve" || String(fieldOf(call,"callee")) === "onFulfilled" || String(fieldOf(call,"callee")) === "__promise_resolve") {
+    if (String(fieldOf(call,"callee")) === "resolve" || String(fieldOf(call,"callee")) === "onFulfilled" || String(fieldOf(call,"callee")) === "__promise_resolve" || String(fieldOf(call,"callee")) === PROMISE_RESOLVE) {
       const arg = (fieldOf(call,"args") as SemanticValue[])[0];
       if (arg !== undefined && isTextType(fieldOf(arg,"type"))) return `(blaze_promise_resolve_current_text(${args[0]}), 0.0)`;
       if (arg !== undefined && String(fieldOf(arg,"k")) === "nothing") return `(blaze_promise_resolve_current_null(), 0.0)`;
@@ -1633,7 +1707,7 @@ class FunctionEmitter {
       }
       return `(blaze_promise_resolve_current(${args[0] ?? "0.0"}), 0.0)`;
     }
-    if (String(fieldOf(call,"callee")) === "reject" || String(fieldOf(call,"callee")) === "onRejected" || String(fieldOf(call,"callee")) === "__promise_reject") {
+    if (String(fieldOf(call,"callee")) === "reject" || String(fieldOf(call,"callee")) === "onRejected" || String(fieldOf(call,"callee")) === "__promise_reject" || String(fieldOf(call,"callee")) === PROMISE_REJECT) {
       const arg = (fieldOf(call,"args") as SemanticValue[])[0];
       const text = arg === undefined
         ? `""`
@@ -1762,14 +1836,7 @@ class FunctionEmitter {
   private declareCallee(call: SemanticCall): void {
     const symbol = String(fieldOf(fieldOf(call,"signature"),"symbol"));
     if (symbol === String(fieldOf(this.fn,"symbol")) || this.externs.has(symbol)) return;
-    const parameters = (fieldOf(fieldOf(call,"signature"),"params") as FunctionParam[]).flatMap((param) => {
-      const type = parseType(fieldOf(param,"type"));
-      const base = `${declaredType(type)} ${cEscape(fieldOf(param,"name"), TAKEN)}`;
-      if (String(fieldOf(type,"kind")) === "slice" || String(fieldOf(type,"kind")) === "array" || String(fieldOf(type,"kind")) === "ptr") {
-        return [base, `${declaredType(USIZE)} ${cEscape(fieldOf(param,"name"), TAKEN)}_length`];
-      }
-      return [base];
-    }).join(", ");
+    const parameters = cParameterList(fieldOf(fieldOf(call,"signature"),"params") as FunctionParam[]);
     this.externs.set(
       symbol,
       `/* defined by another function of this program, and linked beside this one */\nextern ${declaredType(parseType(fieldOf(fieldOf(call,"signature"),"returns")))} ${cSymbolName(symbol)}(${parameters || "void"});`,
@@ -1848,18 +1915,22 @@ class FunctionEmitter {
     const allocation = this.writesEveryField(value)
       ? `${RUNTIME_NAME}_allocate_uninitialized(${size})`
       : `${RUNTIME_NAME}_object_new(${size}, _Alignof(struct ${fieldOf(value,"layout")}))`;
-    // The descriptor names the layout the object was laid out with: each
-    // field's name, the offset it sits at and the type it holds, which is what
-    // the JSON of a value a function cannot name is written from. Each piece is
-    // a literal of its own so the NUL that ends it cannot take the first digit
-    // of the offset into an octal escape: "list\016" is "list" and one
-    // character, where "list\0" "16\0" is the two fields it looks like.
+    // The descriptor names only the fields the literal actually wrote, in
+    // source order, with the offset and type the layout gives each one. Optional
+    // fields padded with zero for layout compatibility are not source keys.
+    // Each piece is a literal of its own so the NUL that ends it cannot take the
+    // first digit of the offset into an octal escape.
     const layout = fieldOf(this.fn,"objects")[fieldOf(value,"layout")];
+    const layoutFields = layout === undefined
+      ? []
+      : fieldOf(layout,"fields") as { name: string; type: string; offset: number; }[];
     const fields = layout === undefined
       ? ""
-      : `${(fieldOf(layout,"fields") as { name: string; type: string; offset: number; }[])
-          .map((field) => `"${fieldOf(field,"name")}\\0" "${fieldOf(field,"offset")}\\0" "${fieldOf(field,"type")}\\0"`)
-          .join(" ")} "\\0"`;
+      : `${(fieldOf(value,"fields") as { name: string; value: SemanticValue }[])
+          .map((field) => layoutFields.find((entry) => String(fieldOf(entry,"name")) === String(fieldOf(field,"name"))))
+          .filter((field): field is { name: string; type: string; offset: number } => field !== undefined)
+          .map((field) => `${cStringLiteral(String(fieldOf(field,"name")))} "\\000" ${cStringLiteral(String(fieldOf(field,"offset")))} "\\000" ${cStringLiteral(String(fieldOf(field,"type")))} "\\000"`)
+          .join(" ")} "\\000"`;
     const describe = layout === undefined ? "" : ` ${RUNTIME_NAME}_object_describe(${name}, ${fields});`;
     return `({ struct ${fieldOf(value,"layout")}* ${name} = (struct ${fieldOf(value,"layout")}*)${allocation};${describe} ${written.join(" ")} ${name}; })`;
   }
@@ -1897,8 +1968,9 @@ class FunctionEmitter {
     // A local's read can be typed by its use, but its declaration is what says
     // how the value is represented in C. Conversions must follow the slot (a
     // dynamic handle stored under a name read as text), not relabel the read.
-    const carried = String(fieldOf(value, "k")) === "local"
-      ? this.names.typeOf(String(fieldOf(value, "name")), fieldOf(value, "type") as SemanticType)
+    const local = String(fieldOf(value, "k")) === "local" ? this.names.declared(String(fieldOf(value,"name"))) : null;
+    const carried = local !== null
+      ? local.type ?? fieldOf(value,"type") as SemanticType
       : fieldOf(value, "type") as SemanticType;
     const promisedRecord = String(fieldOf(value,"k")) === "call" &&
       String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value" &&
@@ -1926,6 +1998,19 @@ class FunctionEmitter {
     if (String(fieldOf(carried,"kind")) === "void" && as !== null && String(fieldOf(as,"kind")) !== "void") {
       return `(${written}, ${asAny ? `${RUNTIME_NAME}_box_null()` : absenceOf(as)})`;
     }
+    const fromLegacyDynamic = this.dynamicHandleValue(value);
+    if (fromLegacyDynamic) {
+      // Some stored IR still calls these services f64 even though their C
+      // answer is a dynamic handle. Convert at the use, not by relabelling the
+      // double as a pointer or boxing the handle as a number.
+      if (as === null || asAny) return written;
+      if (isTextType(as)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
+      if (isBoolean(as)) return `(${RUNTIME_NAME}_to_number(${written}) != 0.0)`;
+      if (isNumber(as)) return `${RUNTIME_NAME}_to_number(${written})`;
+      if (isReference(as) && !(String(fieldOf(as,"kind")) === "ref" && fieldOf(as,"of") === null && fieldOf(as,"name") === undefined)) {
+        return `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
+      }
+    }
     if (asAny) {
       // A name a cell holds is declared at its own width even where the use
       // erases it to an untyped reference — a call inlined into a module getter
@@ -1943,6 +2028,7 @@ class FunctionEmitter {
       if (isTextType(carried) || String(fieldOf(value, "k")) === "text") {
         return `${RUNTIME_NAME}_box_string(${written})`;
       }
+      if (isBoolean(carried)) return `${RUNTIME_NAME}_box_bool(${written} ? 1 : 0)`;
       if (isNumber(carried)) return `${RUNTIME_NAME}_box_number(${written})`;
       if (isSequence(carried)) {
         // A list handed to a use that reads a value the compiler cannot name is
@@ -1972,6 +2058,7 @@ class FunctionEmitter {
     // below, which hands an untyped value straight through because a text is
     // not converted.
     if (fromDynamic && as !== null && isTextType(as)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
+    if (fromDynamic && as !== null && isBoolean(as)) return `(${RUNTIME_NAME}_to_number(${written}) != 0.0)`;
     if (as === null || isTextType(carried) || isTextType(as)) {
       // A string a use reads as a number is the number its text states: the
       // language reads the '+text' written in front of one as the number it
@@ -2079,7 +2166,7 @@ class FunctionEmitter {
         // null pointer is the absence of every value but a number.
         return isNumber(fieldOf(value,"type")) || isBoolean(fieldOf(value,"type")) ? "0.0" : "NULL";
       case "functionRef":
-        return fieldOf((value as { k: "functionRef"; name: string }),"name");
+        return cSymbolName(String(fieldOf(value,"symbol") ?? fieldOf(value,"name")));
       case "local":
         if (isTextType(fieldOf(value,"type")) && this.boxedTexts.has(fieldOf(value,"name"))) {
           return `*${this.names.read(fieldOf(value,"name"))}`;
@@ -2155,50 +2242,47 @@ class FunctionEmitter {
         return this.length(fieldOf(value,"of"), depth);
       }
       case "element": {
-        const ofType = fieldOf(fieldOf(value,"of"),"type") as SemanticType;
+        const of = fieldOf(value,"of") as SemanticValue;
+        const ofType = fieldOf(of,"type") as SemanticType;
         const elementType = elementTypeOf(ofType);
         const isDynamic = String(fieldOf(ofType,"kind")) === "ref" && fieldOf(ofType,"of") === null;
         const dynamicElements = isSequence(ofType) && elementType !== null &&
           String(fieldOf(elementType,"kind")) === "ref" && fieldOf(elementType,"of") === null && fieldOf(elementType,"name") === undefined;
+        const base = this.raw(of, depth);
+        const localBase = String(fieldOf(of,"k")) === "local";
+        const baseName = localBase ? base : this.temporary("blaze_base");
+        const baseDeclaration = localBase ? "" : `${declaredType(ofType)} ${baseName} = ${base}; `;
+        const indexName = this.temporary("blaze_index");
+        const index = this.expression(fieldOf(value,"index"), USIZE, depth);
+        const indexDeclaration = `size_t ${indexName} = (size_t)(${index}); `;
+        const stated = fieldOf(value,"length") as SemanticValue | undefined;
         if (isDynamic || dynamicElements) {
-          const index = this.expression(fieldOf(value,"index"), USIZE, depth);
           let access: string;
           if (isDynamic) {
-            access = `${RUNTIME_NAME}_array_get(blaze_value_from_dynamic(${this.raw(fieldOf(value,"of"), depth)}), ${index})`;
+            access = `${RUNTIME_NAME}_array_get(blaze_value_from_dynamic(${baseName}), ${indexName})`;
           } else {
-            const base = this.raw(fieldOf(value,"of"), depth);
-            const length = String(fieldOf(fieldOf(value,"of"),"k")) === "local"
-              ? this.carriedLength(String(fieldOf(fieldOf(value,"of"),"name")))
-              : null;
-            access = length === null ? `${base}[${index}]` : `(${index} >= 0 && (size_t)(${index}) < (size_t)(${length}) ? ${base}[${index}] : 0)`;
+            const carried = String(fieldOf(of,"k")) === "local" ? this.carriedLength(String(fieldOf(of,"name"))) : null;
+            const length = carried ?? (stated === undefined ? null : this.expression(stated, USIZE, depth));
+            access = length === null ? `${baseName}[${indexName}]` : `(${indexName} < (size_t)(${length}) ? ${baseName}[${indexName}] : 0)`;
           }
           const held = isDynamic ? `blaze_dynamic_from_value(${access})` : access;
           const type = fieldOf(value,"type") as SemanticType;
-          if (isTextType(type)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${held}))`;
-          if (isBoolean(type)) return `(${RUNTIME_NAME}_to_number(${held}) != 0.0)`;
-          if (isNumber(type)) return `${RUNTIME_NAME}_to_number(${held})`;
-          if ((isReference(type) && fieldOf(type,"name") !== undefined) || isSequence(type)) return `blaze_pointer_of_handle(${held})`;
-          return held;
+          const read = `({ ${baseDeclaration}${indexDeclaration}${held}; })`;
+          if (isTextType(type)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${read}))`;
+          if (isBoolean(type)) return `(${RUNTIME_NAME}_to_number(${read}) != 0.0)`;
+          if (isNumber(type)) return `${RUNTIME_NAME}_to_number(${read})`;
+          if ((isReference(type) && fieldOf(type,"name") !== undefined) || isSequence(type)) return `blaze_pointer_of_handle(${read})`;
+          return read;
         }
         // A bounds check on an array whose length is carried (a parameter or
         // a local that holds one) keeps an out-of-range index from reading
-        // past the block: the function answers 0 rather than crashing, and a
-        // vector that is out of the function's domain is not faulted for it.
-        if (String(fieldOf(fieldOf(value,"of"),"k")) === "local") {
-          const name = fieldOf(fieldOf(value,"of"),"name");
-          const lengthExpr = this.carriedLength(String(name));
-          if (lengthExpr === null) {
-            return `${this.raw(fieldOf(value,"of"), depth)}[${this.expression(fieldOf(value,"index"), USIZE, depth)}]`;
-          }
-          // Only apply when the hidden length variable is in scope; otherwise
-          // fall through to the plain subscript.
-          // We cannot easily check scope here, so emit the check guarded by
-          // a comparison that is always valid C.
-          const indexExpr = this.expression(fieldOf(value,"index"), USIZE, depth);
-          const baseExpr = this.raw(fieldOf(value,"of"), depth);
-          return `((${indexExpr} >= 0 && (size_t)(${indexExpr}) < (size_t)(${lengthExpr})) ? ${baseExpr}[${indexExpr}] : 0)`;
+        // past the block. The index is bound once: it may itself be a call.
+        const carried = String(fieldOf(of,"k")) === "local" ? this.carriedLength(String(fieldOf(of,"name"))) : null;
+        const length = carried ?? (stated === undefined ? null : this.expression(stated, USIZE, depth));
+        if (length !== null) {
+          return `({ ${baseDeclaration}${indexDeclaration}(${indexName} < (size_t)(${length}) ? ${baseName}[${indexName}] : ${absenceOf(fieldOf(value,"type"))}); })`;
         }
-        return `${this.raw(fieldOf(value,"of"), depth)}[${this.expression(fieldOf(value,"index"), USIZE, depth)}]`;
+        return `${base}[${index}]`;
       }
       case "argv":
         return fieldOf(value,"index") === null
@@ -2427,14 +2511,7 @@ class FunctionEmitter {
   private declareClosureCode(signature: FunctionSignature): void {
     const symbol = String(fieldOf(signature,"symbol"));
     if (symbol === String(fieldOf(this.fn,"symbol")) || this.externs.has(symbol)) return;
-    const parameters = (fieldOf(signature,"params") as FunctionParam[]).flatMap((param) => {
-      const type = parseType(fieldOf(param,"type"));
-      const base = `${declaredType(type)} ${cEscape(fieldOf(param,"name"), TAKEN)}`;
-      if (String(fieldOf(type,"kind")) === "slice" || String(fieldOf(type,"kind")) === "array" || String(fieldOf(type,"kind")) === "ptr") {
-        return [base, `${declaredType(USIZE)} ${cEscape(fieldOf(param,"name"), TAKEN)}_length`];
-      }
-      return [base];
-    }).join(", ");
+    const parameters = cParameterList(fieldOf(signature,"params") as FunctionParam[]);
     this.externs.set(
       symbol,
       `/* the function a closure of this program is entered through */\nextern ${declaredType(parseType(fieldOf(signature,"returns")))} ${cSymbolName(symbol)}(${parameters || "void"});`,
@@ -2798,25 +2875,36 @@ class FunctionEmitter {
       );
     }
     const elementName = declaredType(element);
-    const leftLen = this.arrayLength(left, depth);
-    const rightLen = this.arrayLength(right, depth);
-    const leftExpr = this.raw(left, depth);
-    const rightExpr = this.raw(right, depth);
+    const leftName = this.temporary("blaze_concat_left");
+    const rightName = this.temporary("blaze_concat_right");
     const block = this.temporary(`${elementName}_concat`);
+    const lengthOf = (value: SemanticValue, name: string): string => {
+      if (String(fieldOf(value,"k")) === "local") {
+        const carried = this.carriedLength(String(fieldOf(value,"name")));
+        if (carried !== null) return carried;
+      }
+      if (String(fieldOf(value,"k")) === "buffer" && fieldOf(value,"view") !== null && fieldOf(value,"count") !== null) {
+        return this.expression(fieldOf(value,"count"), USIZE, depth);
+      }
+      if (String(fieldOf(value,"k")) === "buffer" && fieldOf(value,"view") === null && fieldOf(value,"count") === null) {
+        return String(fieldOf(value,"length") ?? (fieldOf(value,"values") as SemanticValue[]).length);
+      }
+      return `(${RUNTIME_NAME}_object_size(${name}) / sizeof(${elementName}))`;
+    };
     return (
-      `({ const size_t ${block}_llen = (size_t)(${leftLen}); ` +
-      `const size_t ${block}_rlen = (size_t)(${rightLen}); ` +
+      // Bind each operand before asking for its length. A call that builds an
+      // array is one operand, not one value and a second length computation.
+      `({ ${elementName}* ${leftName} = ${this.expression(left, type, depth)}; ` +
+      `const size_t ${block}_llen = (size_t)(${lengthOf(left, leftName)}); ` +
+      `${elementName}* ${rightName} = ${this.expression(right, type, depth)}; ` +
+      `const size_t ${block}_rlen = (size_t)(${lengthOf(right, rightName)}); ` +
       `const size_t ${block}_n = ${block}_llen + ${block}_rlen; ` +
-      `${elementName}* ${block}_left = ${leftExpr}; ` +
-      `${elementName}* ${block}_right = ${rightExpr}; ` +
-      // A block of no elements is a block the runtime laid out with a length
-      // of zero, which is the length a list that concatenated to nothing has.
-      // Handing it one element of room made `a + []` answer a list of one
-      // cleared element, and a length read off it said one.
-      `${elementName}* ${block} = (${elementName}*)${RUNTIME_NAME}_allocate(${block}_n * sizeof(${elementName})); ` +
+      // The runtime array allocator records the byte length in the block header,
+      // so a later length of the concatenation is the length it actually has.
+      `${elementName}* ${block} = (${elementName}*)${RUNTIME_NAME}_array_new(${block}_n, sizeof(${elementName})); ` +
       `if (${block} == NULL) ${RUNTIME_NAME}_raise("out of memory"); ` +
-      `for (size_t ${block}_i = 0; ${block}_i < ${block}_llen; ${block}_i++) ${block}[${block}_i] = ${block}_left[${block}_i]; ` +
-      `for (size_t ${block}_i = 0; ${block}_i < ${block}_rlen; ${block}_i++) ${block}[${block}_llen + ${block}_i] = ${block}_right[${block}_i]; ` +
+      `for (size_t ${block}_i = 0; ${block}_i < ${block}_llen; ${block}_i++) ${block}[${block}_i] = ${leftName}[${block}_i]; ` +
+      `for (size_t ${block}_i = 0; ${block}_i < ${block}_rlen; ${block}_i++) ${block}[${block}_llen + ${block}_i] = ${rightName}[${block}_i]; ` +
       `${block}; })`
     );
   }

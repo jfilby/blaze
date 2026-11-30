@@ -14,12 +14,14 @@ import { test } from "node:test";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { semanticFunctionProblems } from "../semantics/ir-validate.ts";
+import { contractText } from "../semantics/contract.ts";
 import { validateCSource } from "../toolchain/csource.ts";
 import { generateFunctionC } from "../toolchain/ir-c.ts";
 import { buildStandaloneRuntime } from "../runtime/standalone.ts";
-import { cLiteral } from "../toolchain/c-names.ts";
+import { cLiteral, cSymbolName } from "../toolchain/c-names.ts";
+import { PROMISE_REJECT, PROMISE_RESOLVE } from "../semantics/builtins.ts";
 import { run } from "../core/process.ts";
-import type { FunctionContract, ObjectLayout } from "../core/types.ts";
+import type { FunctionContract, FunctionSignature, ObjectLayout } from "../core/types.ts";
 import type { SemanticBlock, SemanticCall, SemanticFunction, SemanticSlot, SemanticType, SemanticValue } from "../core/semantic-ir.ts";
 import { scratch } from "./scratch.ts";
 
@@ -501,6 +503,32 @@ const truth = (op: "eq" | "ne", left: SemanticValue, right: SemanticValue): Sema
   right,
 });
 
+const number = (text: string): SemanticValue => ({ k: "const", type: F64, text });
+
+/** A semantic call with the ordinary signature its argument types imply. */
+function called(callee: string, args: SemanticValue[], returns: SemanticType, builtin = true, signature?: FunctionSignature, argTypes = args.map((argument) => argument.type)): Extract<SemanticValue, { k: "call" }> {
+  return {
+    k: "call",
+    type: returns,
+    call: {
+      callee,
+      builtin,
+      signature: signature ?? {
+        name: callee,
+        symbol: callee,
+        params: argTypes.map((type, at) => ({ name: `argument${at}`, type: contractText(type) })),
+        returns: contractText(returns),
+      },
+      args,
+      argTypes,
+      returns,
+      effects: [],
+      ownership: "none",
+      retain: false,
+    },
+  };
+}
+
 /** Two numbers to work on, so every shape has a value to read. */
 const NUMBERS: SemanticSlot[] = [
   { kind: "value", name: "v", mutable: false, type: F64 },
@@ -513,7 +541,7 @@ const NUMBERS: SemanticSlot[] = [
  * cannot fold two calls to one into one: the count is what the program did,
  * whatever the C compiler could prove about it.
  */
-async function lowered(fn: SemanticFunction, driver: (name: string) => string): Promise<string> {
+async function lowered(fn: SemanticFunction, driver: (name: string) => string, support = ""): Promise<string> {
   const directory = await scratch("blaze-irc-");
   const source = join(directory, `${fn.symbol}.c`);
   await writeFile(
@@ -536,6 +564,7 @@ async function lowered(fn: SemanticFunction, driver: (name: string) => string): 
       "double f(double v) { calls++; return v + 1.0; }",
       "double seed = 1.5;",
       "double* g(double v) { calls++; return v > 0.0 ? &seed : 0; }",
+      ...(support === "" ? [] : [support]),
       "",
     ].join("\n"),
     "utf8",
@@ -544,7 +573,7 @@ async function lowered(fn: SemanticFunction, driver: (name: string) => string): 
   const binary = join(directory, "subject");
   const built = run(
     "gcc",
-    ["-std=c11", "-O2", "-I", directory, join(directory, "callee.c"), source, runtime.objectPath, "-o", binary],
+    ["-std=c11", "-O2", "-I", directory, join(directory, "callee.c"), source, runtime.objectPath, "-o", binary, "-lm"],
     { timeoutMs: 120_000 },
   );
   assert.equal(built.code, 0, `the lowered C must build:\n${built.stderr}`);
@@ -741,6 +770,26 @@ test("a text array element grows by concatenation", async () => {
   assert.equal(await lowered(fn, (name) => `const char* values[1] = { "a" }; printf("%s\\n", ${name}(values, 1));`), "ab\n");
 });
 
+test("a text element append captures its old value before a mutating RHS", async () => {
+  const TEXTS: SemanticType = { kind: "array", of: TEXT, length: 1 };
+  const fn = subject(TEXT, {
+    id: "entry", releases: [],
+    statements: [
+      { k: "setElement", buffer: "values", index: number("0"), op: "+=", value: called("mutate", [], TEXT, false), line: 1 },
+    ],
+    terminator: { k: "return", value: { k: "element", type: TEXT, of: local("values", TEXTS), index: number("0") } },
+  }, [{ kind: "value", name: "values", mutable: true, type: TEXTS }]);
+  const stdout = await lowered(
+    fn,
+    (name) => `extern const char** text_target; const char* values[1] = { "a" }; text_target = values; const char* answer = ${name}(values, 1); printf("%s calls=%d\\n", answer, calls);`,
+    [
+      "const char** text_target;",
+      "const char* mutate(void) { calls++; *text_target = \"b\"; return \"c\"; }",
+    ].join("\n"),
+  );
+  assert.equal(stdout, "ac calls=1\n");
+});
+
 test("appending to a string leaves the string the program still holds alone", async () => {
   // The runtime appended in place whenever the block carried one reference,
   // and a text block always carries one: a text value is never retained and
@@ -787,6 +836,38 @@ test("two strings are compared by what they say rather than by where they are", 
     `printf("%d\\n", (int)${name}());`,
   );
   assert.equal(empty, "0\n");
+});
+
+test("booleans box as booleans and JSON writes true, false and null", async () => {
+  const boxed = generateFunctionC(subject({ kind: "ref", of: null }, handsBack({ k: "bool", type: BOOL, value: true })));
+  assert.match(boxed, /blaze_rt_box_bool\(/);
+  assert.doesNotMatch(boxed, /blaze_rt_box_null\(/);
+
+  for (const [value, expected] of [
+    [{ k: "bool", type: BOOL, value: true }, "true"],
+    [{ k: "bool", type: BOOL, value: false }, "false"],
+    [{ k: "nothing", type: { kind: "ref", of: null } }, "null"],
+  ] as const) {
+    const fn = subject(TEXT, handsBack(called("JSON.stringify", [value], TEXT)));
+    assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), `${expected}\n`);
+  }
+});
+
+test("a dynamic array element compares as the boolean it holds", async () => {
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const VALUES: SemanticType = { kind: "slice", of: ANY };
+  for (const [truthValue, expected] of [[true, "1"], [false, "1"]] as const) {
+    const comparison: SemanticValue = {
+      k: "compare", type: BOOL, op: "eq", operand: BOOL,
+      left: { k: "element", type: ANY, of: local("values", VALUES), index: number("0") },
+      right: { k: "bool", type: BOOL, value: truthValue },
+    };
+    const fn = subject(BOOL, handsBack(comparison), [{ kind: "value", name: "values", mutable: false, type: VALUES }]);
+    const stdout = await lowered(fn, (name) =>
+      `double values[1] = { blaze_rt_box_bool(${truthValue ? 1 : 0}) }; printf("%d\\n", (int)${name}(values, 1));`,
+    );
+    assert.equal(stdout, `${expected}\n`);
+  }
 });
 
 test("the length of a string written out is its length", async () => {
@@ -905,6 +986,58 @@ test("a selected text stored in a dynamic field is boxed at the write", async ()
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}("hello"));`), "hello\n");
 });
 
+test("JSON descriptors escape written fields and keep their source order", async () => {
+  const layout = "Weird";
+  const shaped: SemanticType = { kind: "ref", of: null, name: layout };
+  const objects: Record<string, ObjectLayout> = {
+    [layout]: {
+      name: layout,
+      fields: [
+        { name: 'a"b', type: "f64", offset: 0 },
+        { name: "c\\d", type: "f64", offset: 8 },
+        { name: "omitted", type: "f64", offset: 16 },
+      ],
+      size: 24,
+      align: 8,
+    },
+  };
+  const built = {
+    k: "newObject", type: shaped, layout,
+    fields: [
+      { name: "c\\d", value: number("2") },
+      { name: 'a"b', value: number("1") },
+    ],
+  } as SemanticValue;
+  const fn = subject(TEXT, handsBack(called("JSON.stringify", [built], TEXT)), [], objects);
+  assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), '{"c\\\\d":2,"a\\"b":1}\n');
+
+  const empty = generateFunctionC(subject(TEXT, handsBack(called("JSON.stringify", [{
+    k: "newObject", type: shaped, layout, fields: [],
+  } as SemanticValue], TEXT)), [], objects));
+  assert.match(empty, /blaze_rt_object_describe\([^,]+, +"\\000"\)/);
+  assert.doesNotMatch(empty, /blaze_rt_object_describe\([^,]+, \);/);
+});
+
+test("array concatenation evaluates each operand once and records its length", async () => {
+  const ARRAY: SemanticType = { kind: "array", of: F64, length: null };
+  const part = (value: string): SemanticValue => called("part", [number(value)], ARRAY, false, {
+    name: "part", symbol: "part", params: [{ name: "value", type: "f64" }], returns: "f64*",
+  });
+  const joined: SemanticValue = { k: "arith", type: ARRAY, op: "arrayConcat", left: part("1"), right: part("2") };
+  const fn = subject(ARRAY, handsBack(joined));
+  const c = generateFunctionC(fn);
+  assert.match(c, /blaze_rt_array_new\(/);
+  const stdout = await lowered(
+    fn,
+    (name) => `double* answer = ${name}(); printf("%zu %g %g calls=%d\\n", blaze_rt_object_size(answer) / sizeof(double), answer[0], answer[1], calls);`,
+    [
+      '#include "blaze_rt.h"',
+      "double* part(double value) { calls++; double* made = blaze_rt_array_new(1, sizeof(double)); made[0] = value; return made; }",
+    ].join("\n"),
+  );
+  assert.equal(stdout, "2 1 2 calls=2\n");
+});
+
 test("a dynamic local read as text converts from its declared handle", async () => {
   // The parameter is a runtime handle, while the coalesce reads its local at a
   // text use. The slot's ref<any> declaration decides the conversion.
@@ -916,6 +1049,92 @@ test("a dynamic local read as text converts from its declared handle", async () 
     right: { k: "text", type: TEXT, parts: [{ k: "text", value: "unset" }] },
   }), [{ kind: "value", name: "model", mutable: false, type: ANY }]);
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}(blaze_rt_box_string("hello")));`), "hello\n");
+});
+
+test("dynamic element bounds evaluate an effectful index once", async () => {
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const DYNAMIC_VALUES: SemanticType = { kind: "slice", of: ANY };
+  const shapes: { name: string; type: SemanticType; argument: string; extra: string }[] = [
+    {
+      name: "a typed slice of dynamic handles",
+      type: DYNAMIC_VALUES,
+      argument: "values",
+      extra: "double values[2] = { blaze_rt_box_number(10), blaze_rt_box_number(20) };",
+    },
+    {
+      name: "a dynamic array handle",
+      type: ANY,
+      argument: "blaze_dynamic_from_value(blaze_rt_json_parse(blaze_value_c_text(\"[10,20]\")))",
+      extra: "",
+    },
+  ];
+  for (const shape of shapes) {
+    const fn = subject(F64, handsBack({
+      k: "element",
+      type: F64,
+      of: local("values", shape.type),
+      index: counted(),
+    }), [
+      { kind: "value", name: "values", mutable: false, type: shape.type },
+      { kind: "value", name: "v", mutable: false, type: F64 },
+    ]);
+    const stdout = await lowered(fn, (name) =>
+      `${shape.extra} const double answer = ${name}(${shape.argument}${shape.type === ANY ? "" : ", 2"}, 0.0); printf("%g calls=%d\\n", answer, calls);`,
+    );
+    assert.equal(stdout, "20 calls=1\n", shape.name);
+  }
+});
+
+test("legacy f64 array_get handles convert at text, number, bool and local uses", async () => {
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const parsed = called("JSON.parse", [literal('["hello",7,true]')], ANY);
+  const read = (index: string, type: SemanticType): SemanticValue => called("blaze_rt_array_get", [parsed, number(index)], type);
+  for (const [index, type, expected] of [
+    ["0", TEXT, "hello\n"],
+    ["1", F64, "7\n"],
+    ["2", BOOL, "1\n"],
+  ] as const) {
+    const fn = subject(type, handsBack(read(index, type)));
+    assert.equal(await lowered(fn, (name) => `blaze_rt_initialize(); ${type === TEXT
+      ? `printf("%s\\n", ${name}());`
+      : type === BOOL ? `printf("%d\\n", (int)${name}());` : `printf("%g\\n", ${name}());`}`), expected);
+  }
+
+  const localFn = subject(TEXT, {
+    id: "entry", releases: [],
+    statements: [{ k: "let", line: 1, slot: { kind: "value", name: "held", mutable: false, type: F64 }, value: read("0", F64) }],
+    terminator: { k: "return", value: local("held", TEXT) },
+  });
+  assert.equal(await lowered(localFn, (name) => `printf("%s\\n", ${name}());`), "hello\n");
+});
+
+test("a legacy f64 array_get handle converts at a named-reference use", async () => {
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const objects: Record<string, ObjectLayout> = {
+    Point: { name: "Point", fields: [{ name: "n", type: "f64", offset: 0 }], size: 8, align: 8 },
+  };
+  const built: SemanticValue = { k: "newObject", type: POINT, layout: "Point", fields: [{ name: "n", value: number("9") }] };
+  const empty = called("blaze_rt_dyn_array_new", [], ANY);
+  const pushed = called("blaze_rt_array_push", [empty, built], ANY, true, undefined, [ANY, ANY]);
+  const read = called("blaze_rt_array_get", [pushed, number("0")], F64);
+  const fn = subject(POINT, handsBack(read), [], objects);
+  assert.equal(await lowered(fn, (name) => `struct Point* answer = ${name}(); printf("%g\\n", answer->n);`), "9\n");
+});
+
+test("legacy f64 state_get handles convert at number and boolean uses", async () => {
+  const ANY: SemanticType = { kind: "ref", of: null };
+  for (const [value, type, expected] of [
+    [number("7"), F64, "7\n"],
+    [{ k: "bool", type: BOOL, value: false } as SemanticValue, BOOL, "0\n"],
+  ] as const) {
+    const read = called("blaze_rt_state_get", [literal("answer")], type);
+    const fn = subject(type, {
+      id: "entry", releases: [],
+      statements: [{ k: "call", line: 1, call: called("blaze_rt_state_set", [literal("answer"), value], ANY).call }],
+      terminator: { k: "return", value: read },
+    });
+    assert.equal(await lowered(fn, (name) => `blaze_rt_initialize(); printf("%g\\n", (double)${name}());`), expected);
+  }
 });
 
 test("a shadowed array reads its own scoped length sidecar", async () => {
@@ -939,6 +1158,49 @@ test("a shadowed array reads its own scoped length sidecar", async () => {
     terminator: { k: "return", value: { k: "length", type: USIZE, of: { k: "local", type: OUTER, name: "values" } } },
   }, [{ kind: "value", name: "values", mutable: false, type: OUTER }]);
   assert.equal(await lowered(fn, (name) => `double values[2] = { 0, 0 }; printf("%zu\\n", (size_t)${name}(values, 2));`), "3\n2\n");
+});
+
+test("a user values_length name cannot steal an array's hidden sidecar", async () => {
+  const VALUES: SemanticType = { kind: "array", of: F64, length: 2 };
+  const lengthPlus = (): SemanticValue => ({
+    k: "arith", type: F64, op: "add",
+    left: { k: "length", type: USIZE, of: local("values", VALUES) },
+    right: local("values_length"),
+  });
+  const parameter = subject(F64, handsBack(lengthPlus()), [
+    { kind: "value", name: "values", mutable: false, type: VALUES },
+    { kind: "value", name: "values_length", mutable: false, type: F64 },
+  ]);
+  assert.equal(await lowered(parameter, (name) => `double values[2] = {0, 0}; printf("%g\\n", ${name}(values, 2, 10));`), "12\n");
+
+  const localFn = subject(F64, {
+    id: "entry", releases: [],
+    statements: [
+      { k: "let", line: 1, slot: { kind: "value", name: "values", mutable: false, type: VALUES }, value: { k: "buffer", type: VALUES, element: F64, length: 2, count: null, view: null, values: [number("1"), number("2")] } },
+      { k: "let", line: 2, slot: { kind: "value", name: "values_length", mutable: false, type: F64 }, value: number("10") },
+    ],
+    terminator: { k: "return", value: lengthPlus() },
+  });
+  assert.equal(await lowered(localFn, (name) => `printf("%g\\n", ${name}());`), "12\n");
+});
+
+test("an xs_length parameter does not duplicate a callee's hidden length prototype", async () => {
+  const VALUES: SemanticType = { kind: "array", of: F64, length: null };
+  const take = called("take", [local("xs", VALUES), local("xs_length")], F64, false, {
+    name: "take", symbol: "take",
+    params: [{ name: "xs", type: "f64*" }, { name: "xs_length", type: "f64" }],
+    returns: "f64",
+  });
+  const fn = subject(F64, handsBack(take), [
+    { kind: "value", name: "xs", mutable: false, type: VALUES },
+    { kind: "value", name: "xs_length", mutable: false, type: F64 },
+  ]);
+  const stdout = await lowered(
+    fn,
+    (name) => `double xs[2] = {0, 0}; printf("%g\\n", ${name}(xs, 2, 10));`,
+    "#include <stddef.h>\ndouble take(double* xs, size_t length, double scalar) { return (double)length + scalar; }",
+  );
+  assert.equal(stdout, "12\n");
 });
 
 test("a reference is written as the address a driver writes for one", async () => {
@@ -1154,6 +1416,55 @@ test("layout name checks are stable when a shared table is validated again", () 
   assert.equal(first.filter((problem) => problem.includes('"not-valid" is not a plain identifier')).length, 1);
 });
 
+
+test("promise settle builtins use current executor calls and retain stored-IR names", () => {
+  for (const callee of [PROMISE_RESOLVE, "resolve", "__promise_resolve"]) {
+    const c = generateFunctionC(subject(VOID, runs([{ k: "call", line: 1, call: called(callee, [number("3")], { kind: "ref", of: null }).call }])));
+    assert.match(c, /blaze_promise_resolve_current\(/);
+    assert.doesNotMatch(c, /blaze_promise_settled_number\(/);
+  }
+  for (const callee of [PROMISE_REJECT, "reject", "__promise_reject"]) {
+    const c = generateFunctionC(subject(VOID, runs([{ k: "call", line: 1, call: called(callee, [literal("bad")], { kind: "ref", of: null }).call }])));
+    assert.match(c, /blaze_promise_reject\(blaze_current_promise,/);
+  }
+  const stored = generateFunctionC(subject({ kind: "ref", of: null }, handsBack(called("Promise.settle", [number("3")], { kind: "ref", of: null }))));
+  assert.match(stored, /blaze_promise_settled_number\(/);
+});
+
+test("a named promise executor uses its lifted signature, captures and link symbol", async () => {
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const VALUES: SemanticType = { kind: "array", of: F64, length: null };
+  const signature: FunctionSignature = {
+    name: "lifted", symbol: "rename",
+    params: [{ name: "values", type: "f64*" }, { name: "extra", type: "f64" }],
+    returns: "void",
+  };
+  const executor = {
+    k: "functionRef", type: VOID, name: "source_name", symbol: "rename",
+    captures: [{ name: "values", type: VALUES }, { name: "extra", type: F64 }],
+    signature,
+  } as SemanticValue;
+  const made = called("Promise", [executor], ANY, true, {
+    name: "Promise", symbol: "Promise", params: [{ name: "executor", type: "ref<any>" }], returns: "ref<any>",
+  });
+  const fn = subject(ANY, handsBack(made), [
+    { kind: "value", name: "values", mutable: false, type: VALUES },
+    { kind: "value", name: "extra", mutable: false, type: F64 },
+  ]);
+  const c = generateFunctionC(fn);
+  assert.match(c, new RegExp(`${cSymbolName("rename")}\\(`));
+  assert.doesNotMatch(c, /source_name\(/);
+  const stdout = await lowered(
+    fn,
+    (name) => `blaze_rt_initialize(); double values[2] = {2, 3}; double promise = ${name}(values, 2, 4); printf("%g\\n", blaze_promise_await(blaze_value_from_dynamic(promise)));`,
+    [
+      '#include "blaze_rt.h"',
+      `void ${cSymbolName("rename")}(double* values, size_t length, double extra);`,
+      `void ${cSymbolName("rename")}(double* values, size_t length, double extra) { blaze_promise_resolve_current(values[0] + values[1] + extra); }`,
+    ].join("\n"),
+  );
+  assert.equal(stdout, "9\n");
+});
 
 /* -------------------------------------------------------------------------- */
 /* A wide number a function computes and the text it is written as             */
