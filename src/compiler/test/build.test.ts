@@ -384,6 +384,42 @@ test("a worker that exits before readiness releases the next shard", async () =>
   assert.deepEqual(results.map((result) => result.code), [1, 0]);
 });
 
+test("a worker rejected during staggered polling is handled and still rejects the run", async (t) => {
+  const unhandled: unknown[] = [];
+  const observe = (reason: unknown): void => { unhandled.push(reason); };
+  process.on("unhandledRejection", observe);
+  t.after(() => process.off("unhandledRejection", observe));
+
+  const failure = new Error("worker failed to start");
+  const started: number[] = [];
+  let exited = false;
+  const pending = runWorkerShards(2, true, (at) => {
+    started.push(at);
+    if (at === 0) {
+      return {
+        done: Promise.reject(failure),
+        ready: () => false,
+        exited: () => exited,
+      };
+    }
+    return {
+      done: Promise.resolve({ stdout: "", stderr: "", code: 0, signal: null }),
+      ready: () => true,
+      exited: () => true,
+    };
+  }, async () => {
+    // Keep the rejected completion unobserved for a turn, as a slow startup
+    // poll can, while still letting the worker's exit release the next shard.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    exited = true;
+  });
+
+  await assert.rejects(pending, (error) => error === failure);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, [0, 1]);
+  assert.deepEqual(unhandled, [], "the rejected worker must be handled while later shards are polled");
+});
+
 test("small worker shards start without waiting for readiness", async () => {
   let started = 0;
   const finish: (() => void)[] = [];

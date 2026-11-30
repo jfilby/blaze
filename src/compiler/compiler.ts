@@ -1894,7 +1894,11 @@ export async function runWorkerShards(
       const previous = workers[at - 1] as WorkerProcess;
       while (!previous.ready() && !previous.exited()) await pause();
     }
-    workers.push(launch(at));
+    const worker = launch(at);
+    // Staggered polling can leave an earlier completion unobserved for several
+    // turns. Handle it now; Promise.all still receives the original promise.
+    void worker.done.catch(() => {});
+    workers.push(worker);
   }
   return Promise.all(workers.map((worker) => worker.done));
 }
