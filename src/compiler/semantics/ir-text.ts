@@ -185,7 +185,7 @@ import {
   type TypeExpr,
 } from "../core/types.ts";
 import { contractText, parseType, typeToString } from "./contract.ts";
-import { builtinFor } from "./builtins.ts";
+import { PROMISE_REJECT, PROMISE_RESOLVE, builtinFor } from "./builtins.ts";
 import { unescape } from "./typescript.ts";
 
 function fieldOf(value: unknown, key: string): any {
@@ -1625,7 +1625,7 @@ class IrScanner {
       args.push(this.value());
     }
     this.expect("]");
-    if (callee === "__promise_resolve" || callee === "__promise_reject") {
+    if (callee === PROMISE_RESOLVE || callee === PROMISE_REJECT) {
       bound = {
         signature: {
           name: callee,

@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { statementValues, walkValues, type SemanticFunction, type SemanticValue } from "../core/semantic-ir.ts";
 import { PROMISE_REJECT, PROMISE_RESOLVE, builtinFor } from "../semantics/builtins.ts";
 import { resolveProgram } from "../semantics/ir-resolve.ts";
-import { semanticIrProblems, semanticModuleProblems } from "../semantics/ir-validate.ts";
+import { semanticFunctionProblems, semanticIrProblems, semanticModuleProblems } from "../semantics/ir-validate.ts";
+import { parseSemanticFunction, printSemanticFunction } from "../semantics/ir-text.ts";
 import { phaseOf, semanticsOf } from "./phase.ts";
 
 /** Resolves a source program and checks every function without invoking a backend. */
@@ -230,6 +231,12 @@ test("promise executors use source-impossible settle names without shadowing use
     assert.equal(reject.call.args[0].call.callee, "__promise_reject");
     assert.equal(reject.call.args[0].call.builtin, false);
   }
+
+  const executor = Object.values(semantics).find((fn) => functionCalls(fn).some((one) => one.call.callee === PROMISE_RESOLVE));
+  assert.ok(executor);
+  const reparsed = parseSemanticFunction(printSemanticFunction(executor), phase.program);
+  assert.deepEqual(semanticFunctionProblems(reparsed), [], "the settle signature survives IR text");
+  assert.ok(functionCalls(reparsed).some((one) => one.call.callee === PROMISE_RESOLVE && one.call.builtin));
 
   assert.ok(phase.body !== undefined);
   const program = resolveProgram(phase.body, phase.program, phase.objectNames, phase.objectLayouts, phase.objectKeys);
