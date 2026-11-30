@@ -816,7 +816,7 @@ test("a concatenation is as long as its parts", async () => {
 
 test("a field whose name a C header holds is read and written as a field", async () => {
   // The layout declares its fields escaped against the keywords and the header
-  // macros, so the struct holds `double NULL_;`, while every access was written
+  // macros, so the struct holds an encoded `NULL`, while every access was written
   // as `->NULL` and the preprocessor replaced it with `((void *)0)`.
   const objects: Record<string, ObjectLayout> = {
     Point: { name: "Point", fields: [{ name: "NULL", type: "f64", offset: 0 }], size: 8, align: 8 },
@@ -979,17 +979,16 @@ test("a reference is written as the address a driver writes for one", async () =
 });
 
 test("two names that escape to one are still two names", async () => {
-  // `int` is a C keyword and escapes to `int_`, which is a name the program is
-  // free to have written itself. Which one is taken used to be decided before
-  // the escaping, so the two were declared under one name and the object was a
-  // redefinition of the other.
+  // `long` is a C keyword and `long_` is an ordinary source name. The keyword's
+  // escaped spelling must not capture `long_`, and reading an already escaped
+  // local must not encode it a second time.
   const stdout = await lowered(
     subject(
       F64,
-      handsBack({ k: "arith", type: F64, op: "sub", left: local("int"), right: local("int_") }),
+      handsBack({ k: "arith", type: F64, op: "sub", left: local("long"), right: local("long_") }),
       [
-        { kind: "value", name: "int", mutable: false, type: F64 },
-        { kind: "value", name: "int_", mutable: false, type: F64 },
+        { kind: "value", name: "long", mutable: false, type: F64 },
+        { kind: "value", name: "long_", mutable: false, type: F64 },
       ],
     ),
     (name) => `printf("%f\\n", ${name}(10.0, 4.0));`,

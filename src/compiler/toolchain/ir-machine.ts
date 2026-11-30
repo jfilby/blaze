@@ -30,7 +30,7 @@ import { CompilerError, toCompilerError } from "../core/errors.ts";
 import { run } from "../core/process.ts";
 import { DEFAULT_ALIGNMENT, RUNTIME_NAME } from "../runtime/abi.ts";
 import { isRuntimeSymbol } from "../runtime/symbols.ts";
-import { integerLiteral } from "./c-names.ts";
+import { cSymbolName, integerLiteral } from "./c-names.ts";
 import { ARGV_LENGTH, SHARED, builtinFor } from "../semantics/builtins.ts";
 import { parseType, symbolOf } from "../semantics/contract.ts";
 import {
@@ -856,19 +856,21 @@ export async function buildObject(request: MachineRequest): Promise<MachineResul
     foreign,
   );
   await writeFile(objectPath, fieldOf(object, "bytes") as Uint8Array, "utf8");
-  const written = inspectWrittenObject(objectPath, functionName);
+  const elfName = cSymbolName(functionName);
+  const written = inspectWrittenObject(objectPath, elfName);
   const defined = fieldOf(written, "defined") as readonly string[];
-  if (defined.length !== 1 || String(defined[0]) !== functionName) {
+  if (defined.length !== 1 || String(defined[0]) !== elfName) {
     throw machineError(
-      `the object of ${functionName} defines [${defined.join(", ")}] instead of only "${functionName}"`,
+      `the object of ${functionName} defines [${defined.join(", ")}] instead of only "${elfName}"`,
       "the program links the objects beside each other and calls this one by that name",
       functionName,
     );
   }
+  const escapedCallable = new Set([...callable].map(cSymbolName));
   const outside = (fieldOf(written, "undefined") as readonly string[]).filter((symbol) => {
     if (isRuntimeSymbol(symbol)) return false;
     if (isLibrarySymbol(symbol)) return false;
-    if (callable.has(symbol)) return false;
+    if (escapedCallable.has(symbol)) return false;
     if (foreign !== undefined && foreign.has(symbol)) return false;
     return true;
   });
@@ -1563,9 +1565,12 @@ function lowerFunction(
 ): { bytes: Uint8Array; textSizeBytes: number; threads: boolean } {
   const machine = new Machine(fn, contract, roundsOnItsOwn(target), powerOfTwoParams, target, callable, foreign);
   const text = machine.emit();
-  for (const symbol of machine.externals) {
-    if (isRuntimeSymbol(symbol) || LIBRARY[symbol] === true || symbol === functionName) continue;
-    if (callable.has(symbol) || foreign.has(symbol)) continue;
+  const elfSymbol = (raw: string): string => raw === functionName || callable.has(raw) ? cSymbolName(raw) : raw;
+  const externals = machine.externals.map(elfSymbol);
+  const escapedCallable = new Set([...callable].map(cSymbolName));
+  for (const symbol of externals) {
+    if (isRuntimeSymbol(symbol) || LIBRARY[symbol] === true || symbol === cSymbolName(functionName)) continue;
+    if (escapedCallable.has(symbol) || foreign.has(symbol)) continue;
     throw machineError(
       `${functionName} refers to ${symbol}, which is neither the runtime, the C library, nor a function of this program`,
       undefined,
@@ -1575,10 +1580,13 @@ function lowerFunction(
   const written = writeObject({
     text,
     rodata: Uint8Array.from(machine.rodata),
-    function: { name: fieldOf(fn, "symbol"), offset: 0, size: text.length },
+    function: { name: cSymbolName(functionName), offset: 0, size: text.length },
     labels: machine.labels,
-    undefined: machine.externals,
-    relocations: machine.code.relocations,
+    undefined: externals,
+    relocations: machine.code.relocations.map((relocation) => ({
+      ...relocation,
+      symbol: elfSymbol(String(fieldOf(relocation, "symbol"))),
+    })),
   });
   return {
     bytes: fieldOf(written, "bytes") as Uint8Array,

@@ -16,6 +16,12 @@ function fieldOf(value: unknown, key: string): any {
 
 /** The keywords C reserves, complete: a generated source that writes a name down needs one. */
 export const C_KEYWORDS: Record<string, true> = {
+  // GNU C spellings accepted by the generated source's C compilers.
+  asm: true,
+  __asm: true,
+  __asm__: true,
+  __attribute: true,
+  __attribute__: true,
   _Alignas: true,
   _Alignof: true,
   _Atomic: true,
@@ -79,6 +85,7 @@ export function cHeaderNames(): Record<string, true> {
   take(["bool", "true", "false", "__bool_true_false_are_defined"]);
   take(["size_t", "ssize_t", "ptrdiff_t", "wchar_t", "max_align_t", "nullptr_t"]);
   take(["intmax_t", "uintmax_t", "intptr_t", "uintptr_t"]);
+  take(["div_t", "ldiv_t", "lldiv_t", "float_t", "double_t", "sig_atomic_t"]);
   // <stdio.h>, <stdlib.h> and <string.h>.
   take(["NULL", "EOF", "stdin", "stdout", "stderr"]);
   take(["BUFSIZ", "FILENAME_MAX", "FOPEN_MAX", "TMP_MAX", "L_tmpnam"]);
@@ -93,7 +100,7 @@ export function cHeaderNames(): Record<string, true> {
     "fgetc", "fgets", "fputc", "fputs", "getc", "getchar", "putc", "putchar", "puts", "ungetc", "fread", "fwrite",
     "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror", "perror",
     "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll", "strtoul", "strtoull",
-    "rand", "srand", "calloc", "free", "malloc", "realloc", "abort", "atexit", "exit", "_Exit", "getenv", "system",
+    "rand", "srand", "calloc", "free", "malloc", "realloc", "aligned_alloc", "abort", "atexit", "at_quick_exit", "exit", "quick_exit", "_Exit", "getenv", "system",
     "bsearch", "qsort", "abs", "labs", "llabs", "div", "ldiv", "lldiv", "mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs",
     "memcpy", "memmove", "strcpy", "strncpy", "strcat", "strncat", "memcmp", "strcmp", "strcoll", "strncmp", "strxfrm",
     "memchr", "strchr", "strcspn", "strpbrk", "strrchr", "strspn", "strstr", "strtok", "memset", "strerror", "strlen",
@@ -102,6 +109,18 @@ export function cHeaderNames(): Record<string, true> {
     "ceil", "fabs", "floor", "fmod", "trunc", "round", "lround", "llround", "nearbyint", "rint", "lrint", "llrint",
     "copysign", "nan", "nextafter", "nexttoward", "fdim", "fmax", "fmin", "fma", "pow", "sqrt", "cbrt", "hypot",
     "erf", "erfc", "lgamma", "tgamma", "isgreater", "isgreaterequal", "isless", "islessequal", "islessgreater", "isunordered",
+    "fpclassify", "isfinite", "isinf", "isnan", "isnormal", "signbit",
+  ]);
+  // <ctype.h>, and the pthread declarations used by the runtime and driver.
+  take([
+    "isalnum", "isalpha", "isascii", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper", "isxdigit",
+    "toascii", "tolower", "toupper",
+  ]);
+  take([
+    "pthread_t", "pthread_attr_t", "pthread_mutex_t", "pthread_cond_t", "pthread_once_t", "pthread_rwlock_t", "pthread_key_t",
+    "pthread_create", "pthread_join", "pthread_self", "pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
+    "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal", "pthread_cond_broadcast",
+    "PTHREAD_MUTEX_INITIALIZER", "PTHREAD_COND_INITIALIZER", "PTHREAD_ONCE_INIT",
   ]);
   // <math.h>.
   take(["M_E", "M_LOG2E", "M_LOG10E", "M_LN2", "M_LN10", "M_PI", "M_PI_2", "M_PI_4"]);
@@ -161,10 +180,12 @@ export function cMacroNames(): Record<string, true> {
   take(["BUFSIZ", "FILENAME_MAX", "FOPEN_MAX", "TMP_MAX", "L_tmpnam"]);
   take(["SEEK_SET", "SEEK_CUR", "SEEK_END", "_IOFBF", "_IOLBF", "_IONBF"]);
   take(["EXIT_SUCCESS", "EXIT_FAILURE", "RAND_MAX", "MB_CUR_MAX"]);
+  take(["PTHREAD_MUTEX_INITIALIZER", "PTHREAD_COND_INITIALIZER", "PTHREAD_ONCE_INIT"]);
   take(["M_E", "M_LOG2E", "M_LOG10E", "M_LN2", "M_LN10", "M_PI", "M_PI_2", "M_PI_4"]);
   take(["M_1_PI", "M_2_PI", "M_2_SQRTPI", "M_SQRT2", "M_SQRT1_2"]);
   take(["INFINITY", "NAN", "HUGE_VAL", "HUGE_VALF", "HUGE_VALL"]);
   take(["FP_NAN", "FP_INFINITE", "FP_ZERO", "FP_SUBNORMAL", "FP_NORMAL", "MATH_ERRNO", "MATH_ERREXCEPT"]);
+  take(["fpclassify", "isfinite", "isinf", "isnan", "isnormal", "signbit"]);
   // <stdint.h>: the limits are macros and the width-named types are typedefs.
   take(["SIZE_MAX", "PTRDIFF_MIN", "PTRDIFF_MAX", "INTPTR_MIN", "INTPTR_MAX", "UINTPTR_MAX"]);
   take(["INTMAX_MIN", "INTMAX_MAX", "UINTMAX_MAX", "SIG_ATOMIC_MIN", "SIG_ATOMIC_MAX"]);
@@ -189,68 +210,66 @@ export function cMacroNames(): Record<string, true> {
   return names;
 }
 
-/**
- * The C name a name from the program is written down under: itself when
- * nothing else has it, and the name with an underscore on the end when
- * something does. Appending rather than substituting keeps the generated
- * source readable and keeps a name that is legal C a name that is legal C,
- * which a prefix of the compiler's own choosing would not.
- */
-/**
- * How a symbol is spelled in a C declaration, and the assembler label that binds
- * that spelling back to the symbol the object defines.
- *
- * A function called `short` has a symbol an object file may legally define and a
- * C compiler will not accept spelled, so `extern double short(double)` is not a
- * declaration of anything and the link fails on a name the source chose. The
- * declaration is written under a name C will take and carries the symbol beside
- * it, which leaves the object alone: the symbol is still `short`, and the
- * contract that is hashed and cached is unchanged.
- *
- * The two halves are written in two places because that is where C wants them —
- * the name before the parameter list and the label after it — so a declaration is
- * `extern double ${cSymbolName(s)}(double n)${cSymbolLabel(s)};`.
- *
- * A symbol C can already spell is written as it is and carries no label, so the
- * text of a declaration is byte for byte what it was.
- */
-export function cSymbolName(symbol: string): string {
-  return cEscape(symbol, { ...C_KEYWORDS, ...cHeaderNames() });
+/** Namespaces generated C owns; a source name may not enter them unchanged. */
+const C_RESERVED_PREFIXES: readonly string[] = ["blaze_", "blaze_rt_"];
+
+/** The compiler-owned namespace used for names that cannot be written as-is. */
+const C_ESCAPE_PREFIX = "blaze_c_";
+
+/** A fixed-width encoding, so distinct source strings have distinct spellings. */
+function cNameHex(name: string): string {
+  let hex = "";
+  for (let index = 0; index < name.length; index += 1) {
+    hex += name.charCodeAt(index).toString(16).padStart(4, "0");
+  }
+  return hex;
 }
 
-/** The label binding a spelled symbol to the symbol itself, or nothing. */
-export function cSymbolLabel(symbol: string): string {
-  return cSymbolName(symbol) === symbol ? "" : ` __asm__("${symbol}")`;
-}
-
+/**
+ * The C name a name from the program is written down under.
+ *
+ * Ordinary identifiers are preserved. A reserved name, a name in a compiler
+ * namespace, a name in the escape namespace, or a name C cannot spell is
+ * encoded under a prefix no ordinary source name can keep. Encoding the whole
+ * original string makes the mapping injective: `rename` and `rename_`, or
+ * `a-b` and `a_b`, cannot collapse to the same C name.
+ */
 export function cEscape(name: string, reserved: Readonly<Record<string, true>>): string {
-  let escaped = name;
+  const ordinary = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
+    !Object.hasOwn(reserved, name) &&
+    !C_RESERVED_PREFIXES.some((prefix) => name.startsWith(prefix)) &&
+    !name.startsWith(C_ESCAPE_PREFIX);
+  if (ordinary) return name;
+  const encoded = `${C_ESCAPE_PREFIX}${cNameHex(name)}`;
+  let escaped = encoded;
+  // A caller may reserve an encoded spelling too. The suffix stays inside the
+  // escape namespace, which raw source names are forced out of above.
   while (Object.hasOwn(reserved, escaped)) escaped += "_";
   return escaped;
 }
 
 /**
- * A struct member as C spells it: a name that is a C keyword, or one of the
- * macros the headers the generated C includes define, is written with an
- * underscore on the end. A field the source called `long` or `NULL` is a field
- * the C compiler would otherwise refuse.
- *
- * The declaration of a member and every access to it have to agree on that
- * name, so both write it down here rather than one of them escaping and the
- * other not: that is a driver, a harness and a probe the C compiler refuses,
- * for a program the source is entitled to write.
+ * How a user symbol is spelled in C and in the object file. The escaped name is
+ * the ELF name too; an asm label back to the raw source name would let `rename`
+ * capture libc or let `blaze_rt_*` capture the runtime at link time.
+ */
+export function cSymbolName(symbol: string): string {
+  return cEscape(symbol, { ...C_KEYWORDS, ...cHeaderNames() });
+}
+
+/** Kept for callers that used to append a raw-symbol asm label. */
+export function cSymbolLabel(_symbol: string): string {
+  return "";
+}
+
+/**
+ * A struct member as C spells it. Sanitizing and keyword escaping are one
+ * injective mapping: a quoted `a-b` does not collide with `a_b`, and `long`
+ * does not collide with `long_`. Typedefs remain available as member names,
+ * while keywords and header macros do not.
  */
 export function cMemberName(name: string): string {
-  let escaped = "";
-  for (let index = 0; index < name.length; index += 1) {
-    // A member is an identifier: a name the source quoted writes its characters
-    // a C name cannot carry as the digit or dot they stand for, so every one of
-    // them is an underscore the declaration and the access agree on.
-    const character = name.slice(index, index + 1);
-    escaped += /[A-Za-z0-9_]/.test(character) ? character : "_";
-  }
-  if (escaped === "" || /^[0-9]/.test(escaped)) escaped = `_${escaped}`;
-  return cEscape(escaped, { ...C_KEYWORDS, ...cMacroNames() });
+  return cEscape(name, { ...C_KEYWORDS, ...cMacroNames() });
 }
 
 /**

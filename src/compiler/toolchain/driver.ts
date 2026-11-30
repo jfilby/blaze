@@ -41,7 +41,7 @@ import { cTargetOptions, type Threading } from "../core/target.ts";
 import { compileCommand, linkOptionsFor, threadingOptionsFor, toolchainForTarget } from "../core/toolchain.ts";
 import { RUNTIME_NAME, RUNTIME_SYMBOLS } from "../runtime/abi.ts";
 
-import { C_KEYWORDS, cEscape, cHeaderNames, cLiteral, cMemberName, cOperator, cStringLiteral, cSymbolLabel, cSymbolName } from "./c-names.ts";
+import { C_KEYWORDS, cEscape, cHeaderNames, cLiteral, cMemberName, cOperator, cStringLiteral, cSymbolName } from "./c-names.ts";
 
 /** The operator C spells for the one the source used. */
 
@@ -620,7 +620,7 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     // either a double or a pointer depending on how the body reads it. An
     // empty parameter list leaves the call to the definition, so the link does
     // not depend on a type the driver has to guess.
-    return `extern ${returnType} ${cSymbolName(String(fieldOf(signature,"symbol")))}()${cSymbolLabel(String(fieldOf(signature,"symbol")))};`;
+    return `extern ${returnType} ${cSymbolName(String(fieldOf(signature,"symbol")))}();`;
   }
 
   openFunction(signature: FunctionSignature, parameters: { name: string; type: string }[]): string[] {
@@ -645,7 +645,7 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       })
       .join(", ");
     const own = this.own.has(String(fieldOf(signature,"symbol"))) && !this.sharedWithObjects.has(String(fieldOf(signature,"symbol"))) ? "static " : "";
-    return [`${own}${returns} ${cSymbolName(String(fieldOf(signature,"symbol")))}(${given || "void"})${cSymbolLabel(String(fieldOf(signature,"symbol")))} {`];
+    return [`${own}${returns} ${cSymbolName(String(fieldOf(signature,"symbol")))}(${given || "void"}) {`];
   }
 
   closeFunction(releases: readonly string[], returned: boolean): string[] {

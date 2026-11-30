@@ -53,7 +53,7 @@ import {
   typeText,
 } from "../core/semantic-ir.ts";
 import { cDeclarationType, cObjectDeclarations } from "./linker.ts";
-import { C_KEYWORDS, cEscape, cHeaderNames, cLiteral, cMacroNames, cMemberName, cOperator, cStringLiteral, cSymbolLabel, cSymbolName } from "./c-names.ts";
+import { C_KEYWORDS, cEscape, cHeaderNames, cLiteral, cMacroNames, cMemberName, cOperator, cStringLiteral, cSymbolName } from "./c-names.ts";
 import { NameScope } from "./names.ts";
 import { DEFAULT_ALIGNMENT, RUNTIME_NAME, RUNTIME_SYMBOLS } from "../runtime/abi.ts";
 import { assemblyOptions, cTargetOptions } from "../core/target.ts";
@@ -815,10 +815,8 @@ class FunctionEmitter {
     const layouts = cObjectDeclarations(fieldOf(this.fn,"objects"));
     const symbol = String(fieldOf(this.fn,"symbol"));
     const spelled = cSymbolName(symbol);
-    const label = cSymbolLabel(symbol);
     const returns = declaredType(fieldOf(this.fn,"returns"));
     const parametersText = parameters.join(", ") || "void";
-    const asmDeclaration = label === "" ? "" : `${returns} ${spelled}(${parametersText})${label};`;
     const signature = `${returns} ${spelled}(${parametersText})`;
     return [
       `/* ${fieldOf(this.fn,"name")}, as the compiler resolved it, lowered from the semantic IR. Do not edit. */`,
@@ -837,7 +835,6 @@ class FunctionEmitter {
       ...(this.usesClosures ? ["", CLOSURE_TYPES] : []),
       ...(this.externs.size === 0 ? [] : ["", ...this.foreignStructs(), ...this.externs.values()]),
       ...(this.wholeNumbers ? ["", WHOLE_NUMBER_HELPER] : []),
-      ...(asmDeclaration === "" ? [] : ["", asmDeclaration]),
       "",
       `${signature} {`,
       ...this.body,
@@ -1775,7 +1772,7 @@ class FunctionEmitter {
     }).join(", ");
     this.externs.set(
       symbol,
-      `/* defined by another function of this program, and linked beside this one */\nextern ${declaredType(parseType(fieldOf(fieldOf(call,"signature"),"returns")))} ${cSymbolName(symbol)}(${parameters || "void"})${cSymbolLabel(symbol)};`,
+      `/* defined by another function of this program, and linked beside this one */\nextern ${declaredType(parseType(fieldOf(fieldOf(call,"signature"),"returns")))} ${cSymbolName(symbol)}(${parameters || "void"});`,
     );
   }
 
@@ -2440,7 +2437,7 @@ class FunctionEmitter {
     }).join(", ");
     this.externs.set(
       symbol,
-      `/* the function a closure of this program is entered through */\nextern ${declaredType(parseType(fieldOf(signature,"returns")))} ${cSymbolName(symbol)}(${parameters || "void"})${cSymbolLabel(symbol)};`,
+      `/* the function a closure of this program is entered through */\nextern ${declaredType(parseType(fieldOf(signature,"returns")))} ${cSymbolName(symbol)}(${parameters || "void"});`,
     );
   }
 
@@ -3217,11 +3214,12 @@ export async function compileFunctionC(request: CompileFunctionRequest): Promise
     }
   }
 
-  const info = inspectObject(fieldOf(request,"objectPath"), functionName, undefined, toolchain);
-  if ((fieldOf(info,"defined") as string[]).length !== 1 || String((fieldOf(info,"defined") as string[])[0]) !== functionName) {
+  const elfName = cSymbolName(functionName);
+  const info = inspectObject(fieldOf(request,"objectPath"), elfName, undefined, toolchain);
+  if ((fieldOf(info,"defined") as string[]).length !== 1 || String((fieldOf(info,"defined") as string[])[0]) !== elfName) {
     throw backendError(
-      `the C of ${functionName} defines [${(fieldOf(info,"defined") as string[]).join(", ")}] instead of only "${functionName}"`,
-      `the object must define exactly the symbol the program calls: ${declaredType(parseType(fieldOf(fieldOf(fieldOf(request,"contract"),"function"),"returns")))} ${functionName}(...)`,
+      `the C of ${functionName} defines [${(fieldOf(info,"defined") as string[]).join(", ")}] instead of only "${elfName}"`,
+      `the object must define exactly the symbol the program calls: ${declaredType(parseType(fieldOf(fieldOf(fieldOf(request,"contract"),"function"),"returns")))} ${elfName}(...)`,
     );
   }
 

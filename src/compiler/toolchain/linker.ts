@@ -35,7 +35,7 @@ import { compileCommand, linkOptionsFor, threadingOptionsFor, toolchainForTarget
 
 import type { ProbePlan } from "./probe.ts";
 import { RUNTIME_NAME, RUNTIME_SYMBOLS } from "../runtime/abi.ts";
-import { C_KEYWORDS, cEscape, cHeaderNames, cMemberName, cSymbolLabel, cSymbolName } from "./c-names.ts";
+import { C_KEYWORDS, cEscape, cHeaderNames, cMemberName, cSymbolName } from "./c-names.ts";
 import { isWide } from "../core/semantic-ir.ts";
 
 function fieldOf(value: unknown, key: string): any {
@@ -511,7 +511,7 @@ export function generateHarness(contract: FunctionContract, demoRequest: string,
   const style = fieldOf(rulesFor(language), "style");
 
   return `${HARNESS_PRELUDE}
-extern ${cDeclarationType(returns)} ${cSymbolName(name)}(${externParams.join(", ")})${cSymbolLabel(name)};
+extern ${cDeclarationType(returns)} ${cSymbolName(name)}(${externParams.join(", ")});
 
 ${declarations.join("\n")}
 ${vectorCounters(types, names)}
@@ -630,7 +630,7 @@ function generateDefinitionHarness(contract: FunctionContract, language: string 
 
 ${declarations}
 
-extern ${cDeclarationType(parseType(String(fieldOf(fn, "returns"))))} ${cSymbolName(name)}(${parameters || "void"})${cSymbolLabel(name)};
+extern ${cDeclarationType(parseType(String(fieldOf(fn, "returns"))))} ${cSymbolName(name)}(${parameters || "void"});
 
 int main(void) {
   blaze_rt_initialize();
@@ -695,7 +695,7 @@ export function generateProbeHarness(
 
 ${declarations}
 
-extern ${returns} ${cSymbolName(name)}(${parameters || "void"})${cSymbolLabel(name)};
+extern ${returns} ${cSymbolName(name)}(${parameters || "void"});
 
 int main(void) {
   ${RUNTIME_NAME}_initialize();

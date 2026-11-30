@@ -19,6 +19,7 @@ import { CompilerError } from "../core/errors.ts";
 import { resolveProgram } from "../semantics/ir-resolve.ts";
 import { printSemanticProgram } from "../semantics/ir-text.ts";
 import { generateProgramDriver } from "../toolchain/driver.ts";
+import { cMemberName, cSymbolName } from "../toolchain/c-names.ts";
 import { generateProgramHostSource } from "../runtime/nim-program.ts";
 import { irOf } from "./phase.ts";
 import { verifyProgram } from "../toolchain/verify-program.ts";
@@ -73,12 +74,12 @@ test("the C driver declares the objects, takes the arguments and calls the progr
   // back and leaves the parameters out: a parameter the source wrote no type
   // for is carried as a double or as a pointer, and the driver has to guess
   // which, so the call is left to the definition.
-  assert.match(driver, /extern void blaze_main\(\);/);
+  assert.ok(driver.includes(`extern void ${cSymbolName("blaze_main")}();`), driver);
   assert.match(driver, /extern struct Object1\* createTree\(\);/);
   // The arguments of the run reach the program the way the source reads them.
   assert.match(driver, /int main\(int argc, char\*\* argv\)/);
   assert.match(driver, new RegExp(`${RUNTIME_NAME}_arguments_set\\(arguments`));
-  assert.match(driver, /\n {2}blaze_main\(\);\n/);
+  assert.ok(driver.includes(`\n  ${cSymbolName("blaze_main")}();\n`), driver);
 });
 
 test("an object field named after a C keyword or a macro is declared under another name", async () => {
@@ -106,9 +107,9 @@ test("an object field named after a C keyword or a macro is declared under anoth
     read: () => null,
   });
   const driver = generateProgramDriver(resolveProgram(phase.body!, phase.program, phase.objectNames, phase.objectLayouts, phase.objectKeys));
-  assert.match(driver, /double long_; \/\* \+0 \*\//);
-  assert.match(driver, /double register_; \/\* \+8 \*\//);
-  assert.match(driver, /double bool_; \/\* \+16 \*\//);
+  assert.match(driver, new RegExp(`double ${cMemberName("long")}; /\\* \\+0 \\*/`));
+  assert.match(driver, new RegExp(`double ${cMemberName("register")}; /\\* \\+8 \\*/`));
+  assert.match(driver, new RegExp(`double ${cMemberName("bool")}; /\\* \\+16 \\*/`));
   assert.match(driver, /double size_t; \/\* \+24 \*\//);
   assert.match(driver, /double alpha; \/\* \+32 \*\//);
 });
@@ -117,11 +118,11 @@ test("the Nim host runs the same program the C driver does", async () => {
   const { resolved } = await trees();
   const host = generateProgramHostSource(resolved);
 
-  assert.match(host, /proc blaze_main\(\) \{\.importc: "blaze_main", nodecl\.\}/);
+  assert.ok(host.includes(`proc blaze_main() {.importc: "${cSymbolName("blaze_main")}", nodecl.}`), host);
   assert.match(host, /proc createTree\(depth: float64\): ptr Object1 \{\.importc: "createTree", nodecl\.\}/);
   // A call that returns nothing is a statement, and the arguments are the
   // numbers the source reads them as.
-  assert.match(host, /\n {2}blaze_main\(\)\n/);
+  assert.ok(host.includes("\n  blaze_main()\n"), host);
   assert.match(host, new RegExp(`${RUNTIME_NAME}_arguments_set\\(`));
 });
 
@@ -384,13 +385,12 @@ test("a loop step that is itself a step is written once", () => {
   assert.match(ir, /for\[f64\] i from const\[f64\] 0 to local\[f64\] n exclusive up step local\[f64\] t1/);
 });
 
-test("a function named after a C keyword is declared under another name and bound to its symbol", async () => {
+test("a function named after a C keyword is declared and linked under its escaped name", async () => {
   // A function's symbol is its own name, and an object file may define a symbol
   // called `short`: `extern double short(double)` is not C, so the driver, the
   // harness and the probe all wrote a declaration that named nothing and the
-  // link failed on a name the source was free to choose. The declaration is
-  // written under a name C takes and carries the symbol beside it, which leaves
-  // the object defining the symbol the source gave it.
+  // link failed on a name the source was free to choose. The escaped name is
+  // used for the C declaration, the call and the ELF definition alike.
   const source = [
     "function short(n: number): number {",
     "  let total = 0;",
@@ -410,15 +410,16 @@ test("a function named after a C keyword is declared under another name and boun
     entry: { path: "1.ts", source },
     read: () => null,
   });
-  const driver = generateProgramDriver(resolveProgram(phase.body!, phase.program, phase.objectNames, phase.objectLayouts, phase.objectKeys));
-  // The declaration is written under a name C takes and carries the symbol
-  // beside it, and it leaves the parameters out: a parameter the source wrote
-  // no type for is carried as a double or as a pointer, and the driver has to
-  // guess which, so the call is left to the definition.
-  assert.match(driver, /extern double short_\(\) __asm__\("short"\);/);
-  // Nothing anywhere in the driver calls it under the name C cannot spell: the
-  // declaration is the only place the symbol is written, and it writes the name
-  // the declaration took.
+  const resolved = resolveProgram(phase.body!, phase.program, phase.objectNames, phase.objectLayouts, phase.objectKeys);
+  const driver = generateProgramDriver(resolved);
+  const host = generateProgramHostSource(resolved);
+  // The declaration leaves the parameters out: a parameter the source wrote no
+  // type for is carried as a double or as a pointer, and the driver has to guess
+  // which, so the call is left to the definition.
+  assert.match(driver, new RegExp(`extern double ${cSymbolName("short")}\\(\\);`));
+  assert.ok(driver.includes(`${cSymbolName("short")}(`), driver);
+  assert.ok(host.includes(`{.importc: "${cSymbolName("short")}", nodecl.}`), host);
+  assert.doesNotMatch(driver, /__asm__/);
   assert.doesNotMatch(driver, /[^_\w]short\(/);
 });
 

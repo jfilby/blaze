@@ -12,7 +12,7 @@ import { stat, writeFile } from "../core/platform.ts";
 import { inspectObject } from "./assembler.ts";
 import { cDeclarationType } from "./linker.ts";
 import { parseType, symbolOf } from "../semantics/contract.ts";
-import { cSymbolLabel, cSymbolName } from "./c-names.ts";
+import { cSymbolName } from "./c-names.ts";
 import { CompilerError } from "../core/errors.ts";
 import { run } from "../core/process.ts";
 import type { BuildMode, FunctionContract, TargetSpec } from "../core/types.ts";
@@ -69,7 +69,7 @@ export function cSignature(contract: FunctionContract): string {
   const parameters = (fieldOf(signature, "params") as readonly { readonly type: string; readonly name: string }[])
     .map((param) => `${cDeclarationType(parseType(String(fieldOf(param, "type"))))} ${String(fieldOf(param, "name"))}`)
     .join(", ");
-  return `${cDeclarationType(parseType(String(fieldOf(signature, "returns"))))} ${cSymbolName(symbolOf(contract))}(${parameters})${cSymbolLabel(symbolOf(contract))}`;
+  return `${cDeclarationType(parseType(String(fieldOf(signature, "returns"))))} ${cSymbolName(symbolOf(contract))}(${parameters})`;
 }
 
 /** Rejects anything outside the pure subset before the compiler is invoked. */
@@ -171,11 +171,12 @@ export async function compileC(request: CompileCRequest): Promise<CompileCResult
     );
   }
 
-  const info = inspectObject(objectPath, functionName, candidate, toolchain);
+  const elfName = cSymbolName(functionName);
+  const info = inspectObject(objectPath, elfName, candidate, toolchain);
   const defined = fieldOf(info, "defined") as readonly string[];
-  if (defined.length !== 1 || String(defined[0]) !== functionName) {
+  if (defined.length !== 1 || String(defined[0]) !== elfName) {
     throw cError(
-      `the C object defines [${defined.join(", ")}] instead of only "${functionName}"`,
+      `the C object defines [${defined.join(", ")}] instead of only "${elfName}"`,
       `the candidate must define exactly: ${cSignature(contract)}`,
       functionName,
       candidate,

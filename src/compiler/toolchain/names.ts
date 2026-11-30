@@ -88,7 +88,10 @@ export class NameScope {
   /** The name the target knows a declared name by, or the name itself if none. */
   read(name: string): string {
     const declared = this.declared(name);
-    return this.escape(declared === null ? name : String(fieldOf(declared, "emitted")));
+    // An emitted name has already been escaped. Escaping it again is not
+    // idempotent for injective encodings and would read a different identifier
+    // from the one the declaration wrote.
+    return declared === null ? this.escape(name) : String(fieldOf(declared, "emitted"));
   }
 
   /** The type a name is declared at, where a use has to be written at that type. */

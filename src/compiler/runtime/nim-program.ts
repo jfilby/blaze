@@ -17,7 +17,7 @@ import type { TextStyle } from "../semantics/language.ts";
 import { run } from "../core/process.ts";
 import { nimOptimizationOptions } from "../core/target.ts";
 import { cDeclarationType } from "../toolchain/linker.ts";
-import { cSymbolLabel, cSymbolName } from "../toolchain/c-names.ts";
+import { cSymbolName } from "../toolchain/c-names.ts";
 import { generateProgramSource, type ProgramTarget } from "../toolchain/program-emit.ts";
 import type { SemanticProgram } from "../semantics/ir-resolve.ts";
 import {
@@ -477,14 +477,14 @@ ${anchor}
     const params = fieldOf(signature, "params") as readonly { name: string; type: string }[];
     const parameters = params.map((param) => `${hostCType(parseType(String(fieldOf(param, "type"))))} ${String(fieldOf(param, "name"))}`);
     const symbol = String(fieldOf(signature, "symbol"));
-    return `extern ${hostCType(returns)} ${cSymbolName(symbol)}(${parameters.join(", ") || "void"})${cSymbolLabel(symbol)};`;
+    return `extern ${hostCType(returns)} ${cSymbolName(symbol)}(${parameters.join(", ") || "void"});`;
   }
   private importc(signature: FunctionSignature): string {
     const params = fieldOf(signature, "params") as readonly { name: string; type: string }[];
     const parameters = params.map((param) => `${String(fieldOf(param, "name"))}: ${nimParameter(parseType(String(fieldOf(param, "type"))))}`);
     const returns = parseType(String(fieldOf(signature, "returns")));
     const result = returns.kind === "void" ? "" : `: ${nimType(returns)}`;
-    return `proc ${signature.symbol}(${parameters.join(", ")})${result} {.importc: "${signature.symbol}", nodecl.}`;
+    return `proc ${signature.symbol}(${parameters.join(", ")})${result} {.importc: "${cSymbolName(signature.symbol)}", nodecl.}`;
   }
 
   type(type: SemanticType): string {
