@@ -11203,6 +11203,23 @@ class Machine {
       this.value(fieldOf(viewRecord, "of") as SemanticValue);
       this.code.movRegMem(RCX, frame(fieldOf(offset, "offset") as number));
       this.code.lea(RAX, indexed(RCX, RAX, 1));
+      // The window borrows its bytes, but JSON counts the elements it reaches
+      // rather than the whole block it looks into. Register its exact length;
+      // the pointer is kept in its own slot because the registration call takes
+      // the argument registers this value has just used.
+      const count = fieldOf(value, "count");
+      if (String(count) !== "null") {
+        const pointer = this.hold(POINTER, "blaze_view_pointer");
+        this.store(pointer);
+        this.countAsSize(count as SemanticValue);
+        this.code.movRegImm(RSI, BigInt(widthOf(fieldOf(value, "element") as SemanticType)));
+        this.code.imul(RAX, RSI);
+        this.code.movRegReg(RSI, RAX);
+        this.code.movRegMem(RDI, frame(fieldOf(pointer, "offset") as number));
+        this.external("blaze_rt_array_view");
+        this.callForeign("blaze_rt_array_view");
+        this.code.movRegMem(RAX, frame(fieldOf(pointer, "offset") as number));
+      }
       return;
     }
     // A count the program settled on when it runs is a value like any other:
