@@ -11,13 +11,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyProposal, describeSites, inlineCalls, renameBindings, REPAIR_RULES, type RepairOutcome } from "../semantics/repair.ts";
+import { applyProposal, describeSites, inlineCalls, renameBindings, replaceBlockIds, REPAIR_RULES, type RepairOutcome } from "../semantics/repair.ts";
 import { printSemanticFunction, parseSemanticFunction } from "../semantics/ir-text.ts";
 import { validateSemanticFunction } from "../semantics/ir-validate.ts";
 import { foldedCandidate } from "../codegen.ts";
 import { parseReview, type Proposal } from "../core/proposal.ts";
 import { phaseOf, semanticsOf } from "./phase.ts";
-import type { SemanticFunction } from "../core/semantic-ir.ts";
+import type { SemanticBlock, SemanticFunction, SemanticType } from "../core/semantic-ir.ts";
 import type { Candidate, FunctionContract, ProgramContract } from "../core/types.ts";
 
 /** The proposals a review of `answer` carries, or nothing if it cannot be read. */
@@ -250,6 +250,37 @@ test("inline-call puts the body where every call in the block was", () => {
   );
   assert.match(outcome.note, /inlined twiceOf into entry 2 times and bound what each returns/);
   assert.equal(outcome.partial, undefined, "nothing was left undone");
+});
+
+test("proposal and automatic inlining check the argument types of every call", () => {
+  const lib = [
+    "export function same(a: string, b: string): string { return a + b; }",
+    "export function work(value: any): string {",
+    "  const first = same(\"x\", \"x\");",
+    "  return first + same(value, \"x\");",
+    "}",
+  ].join("\n");
+  const files = { "main.ts": "import { work } from './lib.ts';\nconsole.log(work(2));\n", "lib.ts": lib };
+  const own = phaseOf("typescript", files, "main.ts");
+  const ownSemantics = semanticsOf(own);
+  const ownContracts: Record<string, FunctionContract> = Object.fromEntries(
+    own.program.files.flatMap((file) => Object.entries(file.functions)),
+  );
+  const ownContext = { functions: new Map(Object.entries(ownSemantics)) };
+  const proposal = proposalsIn(repaired("inline-call entry callee=same"))[0] as Proposal;
+  const proposed = applyProposal(structuredClone(ownSemantics.work as SemanticFunction), proposal, ownContext);
+  assert.ok("applied" in proposed, "the compatible call is inlined");
+  validateSemanticFunction(proposed.applied, ownContracts.work as FunctionContract);
+  const proposedIr = printSemanticFunction(proposed.applied);
+  assert.equal((proposedIr.match(/call same/g) ?? []).length, 1, "the mismatched call stays a call");
+  assert.equal(proposed.partial?.length, 1, "the proposal reports the call it left");
+  assert.match(proposed.partial?.[0] ?? "", /argument.*does not match.*parameter/);
+
+  const automatic = inlineCalls(structuredClone(ownSemantics.work as SemanticFunction), ownContext);
+  validateSemanticFunction(automatic, ownContracts.work as FunctionContract);
+  const automaticIr = printSemanticFunction(automatic);
+  assert.equal((automaticIr.match(/call same/g) ?? []).length, 1, "the automatic pass leaves the same mismatched call");
+  assert.deepEqual(automatic.calls.map((edge) => edge.callee), ["same"], "and keeps the edge that call needs");
 });
 
 test("inline-call inlines the calls it can and says which it could not", () => {
@@ -683,6 +714,57 @@ test("no rule binds a value that can fault on a turn that did not use to compute
   );
 });
 
+test("replaceBlockIds renames control-flow ids without rewriting IR text or metadata", () => {
+  const number: SemanticType = { kind: "primitive", name: "f64" };
+  const object = { kind: "ref" as const, of: null, name: "entry" };
+  const text = { k: "text" as const, type: { kind: "text" as const }, parts: [{ k: "text" as const, value: "entry" }] };
+  const block: SemanticBlock = {
+    id: "entry",
+    statements: [
+      { k: "let", slot: { kind: "value", name: "b1", mutable: false, type: number }, value: { k: "global", type: number, id: "b1", slot: 0 }, line: 1 },
+      { k: "let", slot: { kind: "text", name: "message", mutable: false }, value: text, line: 2 },
+      {
+        k: "call",
+        call: {
+          callee: "b1",
+          signature: { name: "entry", symbol: "entry", params: [], returns: "void" },
+          args: [],
+          argTypes: [],
+          returns: { kind: "void" },
+          effects: [],
+          ownership: "none",
+          retain: false,
+          builtin: false,
+        },
+        line: 3,
+      },
+      { k: "storeField", object: { k: "local", type: object, name: "b1" }, layout: "entry", field: "b1", value: text, line: 4 },
+      {
+        k: "loop",
+        loop: {
+          kind: "while",
+          condition: { k: "bool", type: { kind: "primitive", name: "bool" }, value: true },
+          header: "b1",
+          exit: "entry",
+          body: { id: "b1", statements: [], releases: [], terminator: { k: "jump", target: "b1", releases: [] } },
+        },
+        line: 5,
+      },
+    ],
+    releases: [],
+    terminator: { k: "next" },
+  };
+  const renamed = replaceBlockIds(block, new Map([["entry", "callerEntry"], ["b1", "calleeBlock"]]));
+  assert.equal(renamed.id, "callerEntry");
+  const loop = renamed.statements[4];
+  assert.ok(loop.k === "loop" && loop.loop.kind === "while");
+  assert.equal(loop.loop.header, "calleeBlock");
+  assert.equal(loop.loop.exit, "callerEntry");
+  assert.equal(loop.loop.body.id, "calleeBlock");
+  assert.deepEqual(loop.loop.body.terminator, { k: "jump", target: "calleeBlock", releases: [] });
+  for (const at of [0, 1, 2, 3]) assert.deepEqual(renamed.statements[at], block.statements[at], "a value, symbol, type, layout or field name is not a block id");
+});
+
 /* -------------------------------------------------------------------------- */
 /* inlineCalls                                                                */
 /* -------------------------------------------------------------------------- */
@@ -724,6 +806,26 @@ test("a callee that calls nothing is put where its call was", () => {
   assert.ok("ir" in result);
   assert.doesNotMatch(result.ir, /call twice/, "the call is gone");
   assert.deepEqual(result.fn.calls, [], "and the edge the body no longer makes is gone with it");
+});
+
+test("inlining a for-of loop substitutes the array its parameter was given", () => {
+  const result = inlined(
+    [
+      "export function total(xs: number[]): number {",
+      "  let sum = 0;",
+      "  for (const x of xs) { sum += x; }",
+      "  return sum;",
+      "}",
+      "export function work(values: number[]): number {",
+      "  return total(values);",
+      "}",
+    ].join("\n"),
+    "work",
+  );
+  assert.ok("ir" in result);
+  assert.match(result.ir, /for_of\[f64\] inlined\d+ of values index inlined\d+/);
+  assert.doesNotMatch(result.ir, /of xs\b/, "the callee's parameter is not left undeclared");
+  assert.deepEqual(result.fn.calls, [], "the loop body no longer calls through total");
 });
 
 test("inlining a written parameter does not rename type text", () => {

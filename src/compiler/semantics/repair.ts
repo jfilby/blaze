@@ -1240,6 +1240,16 @@ function inlineOne(
     return { refused: `${calleeName} returns ${typeLabel(returns)} and is called here only for what it does, so inlining it would bind a result to a name nothing reads` };
   }
   const callArgs = fieldOf(call, "args") as readonly SemanticValue[];
+  const params = fieldOf(callee, "params") as readonly SemanticSlot[];
+  for (let at = 0; at < params.length; at += 1) {
+    const param = params[at] as SemanticSlot;
+    const argument = callArgs[at];
+    if (argument === undefined) return { refused: `${calleeName} is called with fewer arguments than it declares` };
+    const expected = slotType(param);
+    if (!typeEquals(expected, argument.type)) {
+      return { refused: `${calleeName} is called with an argument of type ${typeLabel(argument.type)} that does not match parameter "${String(fieldOf(param, "name"))}" of type ${typeLabel(expected)}; a call converts it, but inlining would bypass the conversion` };
+    }
+  }
   if (callArgs.some((argument) => hasCall(argument))) {
     return { refused: `${calleeName} is called with an argument that is itself a call, which would be evaluated after the body inlined in front of it` };
   }
@@ -1390,16 +1400,24 @@ function inlineOne(
  * caller's own.
  */
 export function replaceBlockIds<T>(node: T, blocks: ReadonlyMap<string, string>): T {
-  if (typeof node === "string") return (blocks.get(node) ?? node) as T;
   if (Array.isArray(node)) {
     const replaced: unknown[] = [];
     for (const entry of node) replaced[replaced.length] = replaceBlockIds(entry, blocks);
     return replaced as T;
   }
   if (node !== null && typeof node === "object") {
+    const source = node as Record<string, unknown>;
+    const kind = String(fieldOf(node, "k"));
+    const isBlock = typeof source["id"] === "string" && Array.isArray(source["statements"]) && "terminator" in source;
+    const isLoop = source["kind"] === "while" || source["kind"] === "doWhile" || source["kind"] === "counted" || source["kind"] === "each";
     const replaced: Record<string, unknown> = {};
-    for (const [name, entry] of Object.entries(node as Record<string, unknown>)) {
-      replaced[name] = replaceBlockIds(entry, blocks);
+    for (const [name, entry] of Object.entries(source)) {
+      // Values and signatures hold strings of their own — a global even has an
+      // `id` — so only the fields that name control-flow blocks are looked up.
+      const isBlockId = (name === "id" && isBlock) || ((name === "header" || name === "exit") && isLoop) || (name === "target" && kind === "jump");
+      replaced[name] = isBlockId && typeof entry === "string"
+        ? (blocks.get(entry) ?? entry)
+        : replaceBlockIds(entry, blocks);
     }
     return replaced as T;
   }
@@ -1511,7 +1529,14 @@ function substituteCall(call: SemanticCall, scope: Scope): SemanticCall {
  * one, and its own slot is written under a name of its own.
  */
 function substituteStatement(statement: SemanticStatement, scope: Scope): void {
-  const target = (name: string): string => (fieldOf(scope, "targets") as Map<string, string>).get(name) ?? name;
+  const target = (name: string): string => {
+    const written = (fieldOf(scope, "targets") as Map<string, string>).get(name);
+    if (written !== undefined) return written;
+    // A for-of names the array it reads as a bare string rather than a value.
+    // An unchanged parameter therefore has to follow its argument's local name.
+    const read = (fieldOf(scope, "reads") as Map<string, SemanticValue>).get(name);
+    return read?.k === "local" ? read.name : name;
+  };
   switch (statement.k) {
     case "let":
       setField(statement, "value", substituteValue(statement.value, scope));
@@ -1540,6 +1565,7 @@ function substituteStatement(statement: SemanticStatement, scope: Scope): void {
         const step = fieldOf(loop, "step") as SemanticValue | null;
         if (step !== null) setField(loop, "step", substituteValue(step, scope));
       } else if (kind === "each") {
+        setField(loop, "of", target(String(fieldOf(loop, "of"))));
         setField(loop, "length", substituteValue(fieldOf(loop, "length") as SemanticValue, scope));
       } else {
         setField(loop, "condition", substituteValue(fieldOf(loop, "condition") as SemanticValue, scope));
@@ -1851,19 +1877,6 @@ function inlineOnce(fn: SemanticFunction, context: RepairContext): SemanticFunct
       // argv, carry effects or call other functions. Judge the callee before
       // cloning the whole caller for an attempt that can only be refused.
       if (body === undefined || inlineRefusal(body) !== null) continue;
-      const site = callsInBlock(block, callee)[0];
-      const args = site === undefined ? [] : fieldOf(site, "call") as SemanticCall;
-      const callArgs = fieldOf(args, "args") as readonly SemanticValue[];
-      const params = fieldOf(body, "params") as readonly SemanticSlot[];
-      let sameTypes = true;
-      for (let at = 0; at < params.length; at += 1) {
-        const argument = callArgs[at];
-        if (argument === undefined || !typeEquals(slotType(params[at] as SemanticSlot), argument.type)) sameTypes = false;
-      }
-      // A real call converts a dynamic argument to the parameter's text or
-      // number. Splicing the body bypasses that conversion, so a mismatched
-      // site stays a call rather than becoming C that reads a handle as text.
-      if (!sameTypes) continue;
       const attempt = structuredClone(fn);
       const outcome = inlineCall(attempt, String(fieldOf(block, "id")), callee, context);
       if ("applied" in outcome) return outcome.applied;
