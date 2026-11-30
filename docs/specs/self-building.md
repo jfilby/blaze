@@ -47,7 +47,7 @@ or one language capability that the rung below it does not need.
 
 ## Where the source stands
 
-The measured tree is 107 compiler sources, and the frontend reads all 107 whole:
+The measured tree is 108 compiler sources, and the frontend reads all 108 whole:
 `test/self-host.test.ts` reports **0 refusals**. The queue is empty, so the gate
 is no longer the frontend but what a native build does with the whole module
 graph (see "Where the self-build stands"). The sources are already written
@@ -180,44 +180,36 @@ the language or the value model, never to rewrite the source.
 
 ## The next slices
 
-In the order they block rung 4:
+The frontend and IR gates are clear. What remains is ordered by what has to run
+next for rung 4:
 
-1. **An object the file returns whole.** A compiled function cannot read a
-   module object by name; the literal at the name is the use, but inlining it
-   must not stop the constant tables (a membership question, a bracket read,
-   `Object.hasOwn`) reading the keys the declaration wrote. Module constants
-   now inline whole, including quoted keys and nested literals; a general
-   reading for an object a function returns is still open.
-2. **The remaining host services.** The native adapter carries the file,
-   process, clock, path, command, environment, random, hash and text
-   services, and `process.execPath` is among them now. What is left is the wasm
-   host's Node entry, and any service the compiler sources ask for that the
-   adapter does not yet answer.
-3. **The value-model residuals.** A function reference written directly in a
-   program body (a bare code address rather than a closure) is not a value a
-   field holds; an empty list in a field and a list stored in a dictionary
-   still have layout edges; and a value whose type is an intersection with a
-   union is still read as the whole union.
-4. **The self-build project.** `src/compiler/blaze.toml` names the entry
-   (`cli.ts`), the host mappings (`#host/model`, `#host/platform` and
-   `#host/toml`) and the machine output. It needs the toolchain services a
-   build uses (`cc`, `as`, `ld` and `nim` when asked), atomic writes to
-   `.blaze/`, and a decision on the fingerprint: read the installed sources at
-   run time, or embed the fingerprint at build time.
-5. **The fixed point test.** Node builds stage 1, stage 1 builds stage 2, and
-   stage 2 builds stage 3. Compare the three on the conformance corpus:
+1. **Finish stage 1 code generation.** The last recorded self-build resolved and
+   validated all 7,826 functions and then entered per-function code generation.
+   Each newly rejected candidate is a compiler bug, not a reason to rewrite the
+   source. Recent fixes cover dynamic handles at named-reference uses, typed
+   reads from dynamic arrays, JSON layout serialization, Promise settlement,
+   scoped C names, infinite-loop IR round trips, and closure ABI details. The
+   build is stopped deliberately until another self-build is requested.
+2. **Remove the C fallback for closures.** `consoleReporter` builds or reads a
+   closure, which the machine backend still refuses, so a self-build lowers the
+   whole program with the C backend. Machine closures would shorten stage 1, but
+   they are a performance slice rather than a correctness gate.
+3. **Verify the native fixed point.** Once stage 1 delivers a binary, stage 1
+   must build stage 2 and stage 2 stage 3. `test/fixed-point.test.ts` compares
+   the IR text of representative compiler functions across the three stages.
+4. **Extend the fixed-point corpus.** The test currently compares a handful of
+   compiler functions. The full slice is to compare exit status, stdout, stderr,
+   IR text, build records, selected candidates and delivered-program output for
+   a set of source fixtures, plus one deliberately refused source whose message
+   and detail all three stages answer identically.
+5. **Close the remaining host and value-model residuals.** The wasm host still
+   has no Node entry, and a bare function reference in a program body is not yet
+   a value a field can hold. Neither has blocked the recorded stage-1 IR phase,
+   so they follow fixed-point verification.
 
-   - exit status, stdout and stderr of every command;
-   - the IR text (`blaze ir`) for every function of every fixture;
-   - the build record, the selected candidate and the delivered program's
-     output;
-   - the program built from a fixture, run on its own toolchain.
-
-   Add a deliberate failure case too: a source the frontend refuses must be
-   refused by all three with the same message and detail.
-
-Exit criterion for rung 4: `blaze-1` builds a program, then the compiler, from
-a clean checkout; the fixed point test then compares stage 2 and stage 3.
+Exit criterion for rung 4: a Node-built `blaze-1` builds the compiler from a
+clean checkout, `blaze-1` and `blaze-2` build the next stages, and the fixed-point
+test agrees on stage 2 and stage 3.
 
 ## What is not in scope for the first fixed point
 
@@ -270,8 +262,9 @@ binary is made of.
   the lowerings already pass. The C, Nim and wasm hosts answer the same values.
 - **Module values cross by getter or by inlining.** A written constant is
   inlined; state and constructed values are read through a getter; a re-export
-  follows the chain to the declaring module. An object returned whole is still
-  open (slice 2).
+  follows the chain to the declaring module. A whole object returned by a
+  function keeps its declared fields and layout, including constant keys and
+  `Object.hasOwn`.
 - **Whole numbers are fixed-width.** `bigint` is a 64-bit whole until a file's
   literals pass it, then a 256-bit one; the contract evaluator holds it as a
   sign-and-magnitude value so the wraps, shifts and comparisons keep the sign
@@ -290,7 +283,7 @@ binary is made of.
 
 ## Where the self-build stands
 
-The gap report reads all 107 compiler sources whole with zero refusals, so
+The gap report reads all 108 compiler sources whole with zero refusals, so
 `test/self-host.test.ts` passes; the tests and benchmarks are outside the
 binary. The contract and IR phases read the functions
 that used to stop a self-build — `verifyCandidate` and the wasm backend's `Body`
@@ -409,11 +402,11 @@ shapes, calls, callbacks and request records through keyed reads, and the
 verifier reads its run results the same way. Inside `toolchain/ir-wasm.ts` the
 module's function lookup, the body's scopes, parameters, program calls, locals
 and carrier facts build, and the next local gate is the body's value emitter.
-The frontend gate is clear: `test/self-host.test.ts` passes with 107 sources
+The frontend gate is clear: `test/self-host.test.ts` passes with 108 sources
 and zero refusals, and `test/self-host-ir.test.ts` resolves every compiler
-contract into IR. The **validation gate is clear too**: all 7735 contracts
-of the self-build resolve into IR and pass `semanticFunctionProblems` with no
-problems. Every mismatch found along the way has a regression in
+contract into IR. The **validation gate is clear too**: all 7,826 contracts of
+the recorded self-build resolved into IR and passed `semanticFunctionProblems`
+with no problems. Every mismatch found along the way has a regression in
 `test/self-build-regressions.test.ts`, `test/ir-c.test.ts` or
 `test/language-features.test.ts`.
 
@@ -428,13 +421,20 @@ is now about 79 MB of compact JSON (~1 GB in the pretty-printed store), down
 from 7.35 GB (21 GB in the store). `test/contract-store.test.ts` holds the disk
 form, the round trip, a function named `__proto__`, and backward compatibility.
 
-The build has not completed, and fixed point is not verified. What remains is
-scale in code generation: `consoleReporter` returns a closure, which the
-machine backend cannot carry, so the whole program falls back to the C backend;
-the C driver then compiles thousands of functions one at a time. Resolving and
-validating all functions also takes hours. The fixed-point test
-(`test/fixed-point.test.ts`) is in place and opt-in; its build timeout and the
-self-build project's single benchmark iteration are set for that long build.
-Closing rung 4 needs closures in the machine backend, or a way to generate the
-whole program without one C compilation per function — both compiler changes,
-not changes to the source the compiler reads.
+The build has not delivered a native compiler, and fixed point is not verified.
+The recorded self-build completed semantic IR and program IR for 7,826
+functions in about a minute and then entered per-function code generation; the
+run was stopped during that phase. Generation uses three worker processes,
+started one after another only after the preceding worker reports its first
+result (or exits), because four full compiler graphs exhaust memory. Workers
+write only their per-function artifacts and spools; the parent owns the shared
+runtime manifest, build records, linking and delivery. Candidate vectors,
+benchmarking and program verification are disabled for the self-build and
+retained for normal builds.
+
+`consoleReporter` still forces the C backend, so every function is compiled by
+`gcc` one at a time. Closing rung 4 is now a sequence of code-generation fixes
+until stage 1 delivers, followed by the three-stage fixed-point test. The
+fixed-point test (`test/fixed-point.test.ts`) is opt-in with an eight-hour build
+timeout; its fixture corpus and deliberate refusal case are the remaining
+verification slice.

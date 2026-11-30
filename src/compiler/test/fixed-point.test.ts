@@ -3,8 +3,9 @@
  *
  * A fixed point is three builds of the same tree: the Node compiler builds
  * stage 1, stage 1 builds stage 2, and stage 2 builds stage 3. The stages are
- * compared on what a build answers — the IR text of a function — not on the
- * bytes of the binaries, which a timestamp or a linker's own ordering changes.
+ * compared on what a build answers — IR text, command results and delivered
+ * program output — not on the bytes of the binaries, which a timestamp or a
+ * linker's own ordering changes.
  *
  * Three compiler builds take minutes each and need a C toolchain, so the test
  * runs only when BLAZE_FIXED_POINT is set. The unit suite stays fast; a release
@@ -12,10 +13,12 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { run } from "../core/process.ts";
+import { projectIdFor } from "../compiler.ts";
 
 const enabled = process.env["BLAZE_FIXED_POINT"] === "1";
 const root = resolve(import.meta.dirname ?? ".", "..");
@@ -27,13 +30,25 @@ interface BuildStatus {
   output?: string;
 }
 
-function inspect(compiler: string[]): BuildStatus {
-  const result = run(compiler[0] as string, [...compiler.slice(1), "inspect", "compiler"], {
-    cwd: root,
-    timeoutMs: 60 * 1000,
-  });
+interface CommandResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function command(compiler: string[], args: readonly string[], cwd: string, timeoutMs = 60 * 1000): CommandResult {
+  const result = run(compiler[0] as string, [...compiler.slice(1), ...args], { cwd, timeoutMs });
+  return { code: result.code, stdout: result.stdout, stderr: result.stderr };
+}
+
+function inspectIn(compiler: string[], name: string, cwd: string): BuildStatus {
+  const result = command(compiler, ["inspect", name], cwd);
   assert.equal(result.code, 0, `${compiler.join(" ")} inspect failed:\n${result.stderr}`);
   return JSON.parse(result.stdout) as BuildStatus;
+}
+
+function inspect(compiler: string[]): BuildStatus {
+  return inspectIn(compiler, "compiler", root);
 }
 
 /** The binary a stage delivered, which the next stage runs. */
@@ -47,25 +62,54 @@ function delivered(compiler: string[]): string {
 }
 
 function build(compiler: string[]): void {
-  // A recompile reviews every one of the compiler's ~7700 functions from the
+  // A recompile reviews every one of the compiler's ~7800 functions from the
   // semantic IR before any code is generated. That is a CPU-bound pass over the
-  // whole module graph and takes around ninety minutes, so the old half-hour
-  // limit killed a build that was still making progress rather than one that
-  // had failed.
-  const result = run(compiler[0] as string, [...compiler.slice(1), "build", project, "--recompile", "--verify", "none"], {
-    cwd: root,
-    timeoutMs: 8 * 60 * 60 * 1000,
-  });
+  // whole module graph and takes about a minute now; the old half-hour limit
+  // killed a build that was still making progress rather than one that had
+  // failed.
+  const result = command(compiler, ["build", project, "--recompile", "--verify", "none"], root, 8 * 60 * 60 * 1000);
   assert.equal(result.code, 0, `${compiler.join(" ")} failed:\n${result.stderr}\n${result.stdout}`);
 }
 
 function ir(compiler: string[], fn: string): string {
-  const result = run(compiler[0] as string, [...compiler.slice(1), "ir", project, "--function", fn], {
-    cwd: root,
-    timeoutMs: 10 * 60 * 1000,
-  });
+  const result = command(compiler, ["ir", project, "--function", fn], root, 10 * 60 * 1000);
   assert.equal(result.code, 0, `${compiler.join(" ")} ir ${fn} failed:\n${result.stderr}`);
   return result.stdout;
+}
+
+/** A source fixture and the project file that turns it into a build. */
+function fixture(directory: string, source: string): { cwd: string; name: string } {
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "main.ts"), source, "utf8");
+  writeFileSync(join(directory, "blaze.toml"), [
+    'language = "typescript"',
+    'sourceFile = "main.ts"',
+    'output = "machine"',
+    'backend = "machine"',
+    "verifyProgram = false",
+    "verifyCandidates = false",
+    "benchmarkCandidates = false",
+    "",
+  ].join("\n"), "utf8");
+  return { cwd: directory, name: projectIdFor(join(directory, "blaze.toml")) };
+}
+
+/**
+ * A build's answer for a fixture: the command itself, the IR of its function,
+ * and the output of the program the build delivered. A difference in any of
+ * them is a difference in what the compiler resolved from the same source.
+ */
+function fixtureAnswer(compiler: string[], at: { cwd: string; name: string }, fn: string): CommandResult & { ir: string; program: CommandResult } {
+  const built = command(compiler, ["build", "blaze.toml", "--recompile", "--verify", "none"], at.cwd, 10 * 60 * 1000);
+  assert.equal(built.code, 0, `fixture build failed:\n${built.stderr}\n${built.stdout}`);
+  const status = inspectIn(compiler, at.name, at.cwd);
+  assert.equal(status.status, "success", `the fixture did not build: ${JSON.stringify(status)}`);
+  assert.ok(status.output !== undefined, "the fixture has no output path");
+  const binary = resolve(at.cwd, ".blaze", status.output as string);
+  assert.ok(existsSync(binary), `the fixture did not deliver ${binary}`);
+  const printed = command(compiler, ["ir", "blaze.toml", "--function", fn], at.cwd);
+  const program = command([binary], [], at.cwd);
+  return { ...built, ir: printed.stdout, program };
 }
 
 test("the native compiler reaches a fixed point over the compiler tree", { skip: !enabled }, () => {
@@ -92,5 +136,33 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
     const fromThree = ir([stage3], fn);
     assert.equal(fromTwo, fromOne, `${fn} changed between stage 1 and stage 2`);
     assert.equal(fromThree, fromTwo, `${fn} changed between stage 2 and stage 3`);
+  }
+
+  // The same tree must answer the same thing for programs it is asked to build,
+  // and must refuse the same source with the same diagnostic.
+  const scratch = mkdtempSync(join(tmpdir(), "blaze-fixed-point-"));
+  try {
+    const program = fixture(join(scratch, "program"), [
+      "export function double(n: number): number { return n * 2; }",
+      "console.log(double(21));",
+      "",
+    ].join("\n"));
+    const compilers = [node, one, two, [stage3]];
+    const expected = fixtureAnswer(compilers[0] as string[], program, "double");
+    for (const compiler of compilers.slice(1)) {
+      assert.deepEqual(fixtureAnswer(compiler as string[], program, "double"), expected, "a fixture answer changed between stages");
+    }
+
+    const refusal = fixture(join(scratch, "refusal"), [
+      "export function unknown(n: number): number { return missing + n; }",
+      "",
+    ].join("\n"));
+    const refused = command(node, ["ir", "blaze.toml", "--function", "unknown"], refusal.cwd);
+    assert.notEqual(refused.code, 0, "the frontend refuses the fixture");
+    for (const compiler of compilers.slice(1)) {
+      assert.deepEqual(command(compiler as string[], ["ir", "blaze.toml", "--function", "unknown"], refusal.cwd), refused, "the refusal changed between stages");
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
