@@ -3713,6 +3713,8 @@ class TypeScriptParser {
    * is left by its break, not the loop around it.
    */
   private breakTargets: ("loop" | "switch")[] = [];
+  /** How many blocks are open now; the function's own body is the first. */
+  private blockDepth = 0;
   /** A `break` a switch case wrote below its own level, which the case-level
    * reader did not consume: that switch is lowered as a loop it leaves. */
   private switchInnerBreak = false;
@@ -8915,6 +8917,7 @@ class TypeScriptParser {
     this.narrowed = new Map(outer);
     this.narrowedShapes = new Map(outerShapes);
     const statements: Statement[] = [];
+    this.blockDepth += 1;
     try {
       while (!this.at("}") && this.peek().kind !== "end") {
         // An empty statement is not one the body does. A lone `;` read as a
@@ -8954,6 +8957,7 @@ class TypeScriptParser {
         this.hoistRewrites.length = hoistsBefore;
       }
     } finally {
+      this.blockDepth -= 1;
       this.narrowed = outer;
       this.narrowedShapes = outerShapes;
       this.scopeFrames.pop();
@@ -11275,7 +11279,71 @@ class TypeScriptParser {
     this.expect("}");
     const innerBreaks = this.switchInnerBreak;
     this.switchInnerBreak = outerInnerBreak;
-    return this.lowerSwitch((fieldOf(start, "line") as number), discriminant, cases, innerBreaks);
+    // A switch that is the whole tail of a non-void function and names every
+    // way out through its arms cannot fall past itself in the source: the
+    // language's checker proves the discriminant's type is covered, even where
+    // a cast to a union of literals is the only thing that says so. The IR has
+    // no such cast, so the last arm records the fallthrough as the raise it is.
+    const next = this.peek().text === ";" ? this.peek(1) : this.peek();
+    const textual = String(fieldOf(this.valueTypeOf(discriminant), "kind")) === "text";
+    const literalTests = cases.every((one) => {
+      const test = fieldOf(one, "test") as Expression | null;
+      return test === null || test.k === "text";
+    });
+    const tail = this.blockDepth === 1 && next.text === "}" && textual && literalTests &&
+      String(fieldOf(fieldOf(this, "returns"), "kind")) !== "void" &&
+      cases.some((one) => fieldOf(one, "test") !== null) &&
+      cases.every((one) => fieldOf(one, "test") === null || leavesEveryPath(fieldOf(one, "body") as Statement[]));
+    const exhaustive = tail || this.exhaustiveSwitch(discriminant, cases);
+    return this.lowerSwitch((fieldOf(start, "line") as number), discriminant, cases, innerBreaks, exhaustive);
+  }
+
+  /**
+   * Whether a switch names every literal its discriminant can hold.
+   *
+   * A union of records is told apart by a tag field, and a switch over that
+   * field with one arm per tag names every value the field can hold. The
+   * language checks such a switch without a default; the IR still writes an
+   * else arm for the value it cannot be, because a value that falls past an
+   * exhaustive switch is not one the source can produce.
+   */
+  private exhaustiveSwitch(
+    discriminant: Expression,
+    cases: readonly { test: Expression | null }[],
+  ): boolean {
+    if (cases.some((one) => fieldOf(one, "test") === null)) return false;
+    const covered = new Set<string>();
+    for (const one of cases) {
+      const test = fieldOf(one, "test") as Expression | null;
+      if (test === null || test.k !== "text") return false;
+      const parts = fieldOf(test, "parts") as readonly { k: string; value?: string }[];
+      if (parts.length !== 1 || parts[0]?.k !== "text" || parts[0]?.value === undefined) return false;
+      covered.add(String(parts[0].value));
+    }
+    const possible = this.tagLiterals(discriminant);
+    if (possible === null) return false;
+    for (const literal of possible) if (!covered.has(literal)) return false;
+    return true;
+  }
+
+  /** The literals a tag field of a union record is declared to hold. */
+  private tagLiterals(discriminant: Expression): readonly string[] | null {
+    if (discriminant.k !== "member") return null;
+    const base = this.shapeOf(fieldOf(discriminant, "base") as Expression);
+    if (base === null) return null;
+    const fieldName = String(fieldOf(discriminant, "field"));
+    const arms = fieldOf(base, "arms") as readonly ResolvedType[] | undefined;
+    const records = arms !== undefined && arms.length > 0 ? arms : [base];
+    const found = new Set<string>();
+    for (const record of records) {
+      const field = fieldOfType(this.typeTable, record, fieldName);
+      if (field === null) continue;
+      const literals = fieldOf(field, "literals") as readonly string[] | undefined;
+      if (literals !== undefined) for (const one of literals) found.add(one);
+      const literal = fieldOf(field, "literal") as string | undefined;
+      if (literal !== undefined) found.add(literal);
+    }
+    return found.size === 0 ? null : [...found];
   }
 
   /** The if-chain a switch is, with the fallthrough its cases write. */
@@ -11284,6 +11352,7 @@ class TypeScriptParser {
     discriminant: Expression,
     cases: { test: Expression | null; body: Statement[]; breaks: boolean; line: number }[],
     innerBreaks: boolean,
+    exhaustive: boolean,
   ): Statement {
     const executions: Statement[][] = [];
     for (let index = 0; index < cases.length; index += 1) {
@@ -11305,6 +11374,15 @@ class TypeScriptParser {
     let chain: Statement[] = [];
     if (defaultIndex >= 0) {
       for (const statement of executions[defaultIndex] as Statement[]) chain[chain.length] = statement;
+    } else if (exhaustive) {
+      // No source value reaches here: the switch names every tag its union
+      // declares. It still has to leave the body rather than fall past it, so
+      // the arms the other values take are written as the raise they are.
+      chain = [{
+        kind: "throw",
+        value: { k: "text", parts: [{ k: "text", value: "a value the switch does not name" }] },
+        line,
+      }];
     }
     const temporary = `__switch${this.switchCount}`;
     this.switchCount += 1;

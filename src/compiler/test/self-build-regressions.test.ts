@@ -984,6 +984,49 @@ test("an awaited record keeps the payload's named layout", () => {
   assert.match(printSemanticFunction(fn), /load_field\[f64\] local\[ref<Result/, "the field is read at its declared type");
 });
 
+test("an exhaustive switch over a tagged union leaves the function", () => {
+  // The compiler's own scanners switch on a union's tag and return from every
+  // arm. The frontend used to lower the chain without an else, so the IR
+  // validator saw a function that could fall past its last statement.
+  const source = [
+    "interface NumberItem { k: \"number\"; n: number }",
+    "interface TextItem { k: \"text\"; s: string }",
+    "type Item = NumberItem | TextItem;",
+    "function name(item: Item): string {",
+    "  switch (item.k) {",
+    "    case \"number\": return \"number\";",
+    "    case \"text\": return \"text\";",
+    "  }",
+    "}",
+  ].join("\n");
+  const { fn, contract } = resolved(source, "name");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), []);
+  assert.match(printSemanticFunction(fn), /a value the switch does not name/, "the impossible arm leaves");
+});
+
+test("an arm that calls a never-returning helper leaves the block", () => {
+  // `fail(...): never` is how the compiler's sources refuse. A body that ends
+  // in one of those calls does not fall out of its end, even though the IR
+  // writes an ordinary call statement.
+  const source = [
+    "function fail(message: string): never { throw message; }",
+    "function answer(ok: boolean): number {",
+    "  if (ok) return 1;",
+    "  fail(`no`);",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const semantics = semanticsOf(phase);
+  const fn = semantics["answer"];
+  const contract = phase.program.files[0].functions["answer"];
+  assert.ok(fn !== undefined && contract !== undefined, "answer is resolved");
+  assert.deepEqual(
+    semanticFunctionProblems(fn, contract, new Map(Object.entries(semantics))),
+    [],
+    "the never-returning call leaves the arm",
+  );
+});
+
 test("a void callback's concise body runs a value-returning call", () => {
   // The compiler's own frontend hands `(name) => called.add(name)` to a walk
   // that takes a void callback. The arrow is void, but the call its concise

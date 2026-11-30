@@ -97,9 +97,67 @@ const NON_RETURNING_BUILTINS: ReadonlySet<string> = new Set([
   "http.serveTls",
 ]);
 
-/** Whether a call is one of the compiler's known non-returning builtins. */
-function callNeverReturns(call: SemanticCall): boolean {
-  return fieldOf(call, "builtin") === true && NON_RETURNING_BUILTINS.has(String(fieldOf(call, "callee")));
+/**
+ * Whether a call never hands control back.
+ *
+ * The compiler's own non-returning builtins are the first kind. The second is
+ * a function of the program whose body only raises: `fail(...): never` and
+ * `uncontractable(...): never` are how the compiler's sources refuse, and the
+ * arm that calls one leaves exactly as an arm that throws does.
+ */
+function callNeverReturns(call: SemanticCall, context: Context): boolean {
+  const callee = String(fieldOf(call, "callee"));
+  if (fieldOf(call, "builtin") === true) return NON_RETURNING_BUILTINS.has(callee);
+  return calleeRaisesOnly(callee, context);
+}
+
+/** Whether the function a name calls never returns, proved once per body. */
+function calleeRaisesOnly(name: string, context: Context): boolean {
+  if (context.neverReturns.has(name)) return true;
+  if (context.neverReturnsRefused.has(name)) return false;
+  const fn = context.callees.get(name);
+  if (fn === undefined) return false;
+  // A cycle proves nothing on its own: the caller waits for a function that
+  // waits for it, and answering true would let an ordinary recursive call
+  // stand in for a raise.
+  if (context.neverReturnsPending.has(name)) return false;
+  context.neverReturnsPending.add(name);
+  const raises = blockRaisesOnly(fieldOf(fn, "entry") as SemanticBlock, context);
+  context.neverReturnsPending.delete(name);
+  if (raises) context.neverReturns.add(name);
+  else context.neverReturnsRefused.add(name);
+  return raises;
+}
+
+/**
+ * Whether every path through a block raises rather than returning.
+ *
+ * This is stronger than `endsByLeaving`: an `if` whose arms return is a block
+ * nothing continues past, but its caller does continue after the call. Only a
+ * raise, a call to something that raises, or a loop that never ends makes the
+ * function itself never answer.
+ */
+function blockRaisesOnly(block: SemanticBlock, context: Context): boolean {
+  const statements = fieldOf(block, "statements") as readonly SemanticStatement[];
+  const last = statements[statements.length - 1];
+  if (last === undefined) return false;
+  if (last.k === "raise") return true;
+  if (last.k === "call") return callNeverReturns(fieldOf(last, "call") as SemanticCall, context);
+  if (last.k === "loop") {
+    const loop = fieldOf(last, "loop") as SemanticLoop;
+    return loop.kind === "while" && fieldOf(loop, "neverExits") === true && literalTrue(loop.condition);
+  }
+  if (last.k !== "if") return false;
+  const otherwise = fieldOf(last, "otherwise") as SemanticBlock | null;
+  if (otherwise === null) return false;
+  return branchRaisesOnly(fieldOf(last, "then") as SemanticBlock, context) && branchRaisesOnly(otherwise, context);
+}
+
+/** Whether a branch of an `if` raises on every path it leaves by. */
+function branchRaisesOnly(block: SemanticBlock, context: Context): boolean {
+  const kind = String(fieldOf(fieldOf(block, "terminator"), "k"));
+  if (kind === "return" || kind === "jump") return false;
+  return blockRaisesOnly(block, context);
 }
 
 /** Whether a value is the literal truth `true` or the literal number `1`. */
@@ -117,12 +175,12 @@ function literalTrue(value: SemanticValue): boolean {
  * is the proof a block ending where nothing arrives has to carry, so that the
  * claim is checked here rather than trusted from the text that made it.
  */
-function endsByLeaving(block: SemanticBlock): boolean {
+function endsByLeaving(block: SemanticBlock, context: Context): boolean {
   const statements = fieldOf(block, "statements") as readonly SemanticStatement[];
   const last = statements[statements.length - 1];
   if (last === undefined) return false;
   if (last.k === "raise") return true;
-  if (last.k === "call") return callNeverReturns(fieldOf(last, "call") as SemanticCall);
+  if (last.k === "call") return callNeverReturns(fieldOf(last, "call") as SemanticCall, context);
   if (last.k === "loop") {
     const loop = fieldOf(last, "loop") as SemanticLoop;
     return loop.kind === "while" && fieldOf(loop, "neverExits") === true && literalTrue(loop.condition);
@@ -132,13 +190,12 @@ function endsByLeaving(block: SemanticBlock): boolean {
   // A branch that falls through still leaves when its own last statement
   // leaves, so a chain of tests that each return or raise ends the whole block.
   const leaves = (branch: SemanticBlock): boolean =>
-    String(fieldOf(branch, "terminator")?.k) !== "next" || endsByLeaving(branch);
+    String(fieldOf(branch, "terminator")?.k) !== "next" || endsByLeaving(branch, context);
   if (!leaves(thenBlock)) return false;
   const otherwise = fieldOf(last, "otherwise") as SemanticBlock | null;
-  // Without an else, control can continue when the test is false. A source
-  // type checker may know a switch covered a literal union, but that fact is
-  // not in this IR; only a real else arm (or another leaving statement in it)
-  // proves the fallthrough path leaves as well.
+  // Without an else, control can continue when the test is false. The
+  // frontend writes an else arm for a switch it proved exhaustive, so a real
+  // arm is what proves the fallthrough path leaves as well.
   return otherwise !== null && leaves(otherwise);
 }
 
@@ -308,6 +365,10 @@ interface Context {
   contract?: ProgramContract;
   /** The names the body itself declares, which no other body declares. */
   declared: string[];
+  /** Callees already proved never to return, and the ones proved not to. */
+  neverReturns: Set<string>;
+  neverReturnsRefused: Set<string>;
+  neverReturnsPending: Set<string>;
 }
 
 /**
@@ -331,7 +392,7 @@ interface Body {
 
 /** What a program body is checked against: everything the program holds. */
 function programContext(program: SemanticProgram, callees: Callees, contract?: ProgramContract, cost?: CostModel): Context {
-  return { objects: fieldOf(program, "objects") as Record<string, ObjectLayout>, functions: fieldOf(program, "functions") as unknown as FunctionSignature[], callees, cost, contract, declared: [] };
+  return { objects: fieldOf(program, "objects") as Record<string, ObjectLayout>, functions: fieldOf(program, "functions") as unknown as FunctionSignature[], callees, cost, contract, declared: [], neverReturns: new Set(), neverReturnsRefused: new Set(), neverReturnsPending: new Set() };
 }
 
 /** What a function body is checked against: what the function itself holds. */
@@ -343,6 +404,9 @@ function functionContext(fn: SemanticFunction, callees: Callees, program?: Progr
     cost,
     contract: program,
     declared: [String(fieldOf(fn, "name")), String(fieldOf(fn, "symbol")), ...(fieldOf(fn, "params") as readonly { name: string }[]).map((param) => String(fieldOf(param, "name")))],
+    neverReturns: new Set(),
+    neverReturnsRefused: new Set(),
+    neverReturnsPending: new Set(),
   };
 }
 
@@ -659,7 +723,7 @@ function walked(value: SemanticValue, visit: (value: SemanticValue) => void): vo
  * for a program and for a function; what differs is the one end a program has
  * and a function does not, and the name of the body a message is written for.
  */
-function structureProblems(body: Body): string[] {
+function structureProblems(body: Body, context: Context): string[] {
   const problems: string[] = [];
   const ids = new Set<string>();
   const tree = fieldOf(body, "tree") as Tree;
@@ -703,7 +767,7 @@ function structureProblems(body: Body): string[] {
     if (terminatorKind === "return" && fieldOf(body, "single") === true && !isEntry) {
       problems.push(`${where}only the entry block ends ${String(fieldOf(body, "own"))}`);
     }
-    if (terminatorKind === "unreachable" && !endsByLeaving(block)) {
+    if (terminatorKind === "unreachable" && !endsByLeaving(block, context)) {
       // A block that ends where nothing arrives is a claim, and a claim a model
       // or a person writes into IR text is proved here rather than believed:
       // something in the block has to leave, or control does continue past it
@@ -2393,6 +2457,9 @@ export function semanticIrProblems(
       cost: model,
       contract,
       declared: [String(fieldOf(fn, "name")), String(fieldOf(fn, "symbol")), ...(fieldOf(fn, "params") as readonly { name: string }[]).map((param) => String(fieldOf(param, "name")))],
+      neverReturns: new Set(),
+      neverReturnsRefused: new Set(),
+      neverReturnsPending: new Set(),
     };
     for (const one of bodyProblems(ownContext, functionBody(entry, own), own)) problems.push(`${String(fieldOf(fn, "symbol"))}: ${one}`);
     for (const one of returnProblems(fn, ownContext, own)) problems.push(`${String(fieldOf(fn, "symbol"))}: ${one}`);
@@ -2407,7 +2474,7 @@ export function semanticIrProblems(
 /** Every rule a body of blocks is checked by, in the order they are stated. */
 function bodyProblems(context: Context, body: Body, tree: Tree): string[] {
   return [
-    ...structureProblems(body),
+    ...structureProblems(body, context),
     ...controlFlowProblems(tree),
     ...parallelProblems(context, tree),
     ...regionProblems(context, tree),
@@ -2467,7 +2534,7 @@ function returnProblems(fn: SemanticFunction, context: Context, tree: Tree): str
       // A lifted arrow's early returns hand back nothing even where its source
       // inferred a value from its last expression.
       const lifted = String(fieldOf(fn, "symbol")).startsWith("__closure_");
-      if (!boxedAnswer && !lifted && !endsByLeaving(block)) {
+      if (!boxedAnswer && !lifted && !endsByLeaving(block, context)) {
         problems.push(`${where}the body returns nothing and is declared to return a ${typeText(returns)}`);
       }
       continue;
