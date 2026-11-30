@@ -172,3 +172,194 @@ test("the runtime reads a document and writes it back as the same document", asy
   const ran = run(join(directory, "t"), [], { timeoutMs: 120_000 });
   assert.match(ran.stdout, /all agree/, `the runtime must agree on every document:\n${ran.stdout.trim()}`);
 });
+
+test("runtime JSON preserves dynamic shapes and refuses cycles", async () => {
+  const directory = await scratch("blaze-json-edges-");
+  await writeFile(join(directory, "blaze_rt.h"), runtimeHeaderSource());
+  await writeFile(join(directory, "blaze_rt.c"), runtimeSourceSource("danger"));
+  await writeFile(
+    join(directory, "edges.c"),
+    String.raw`#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "blaze_rt.h"
+
+static int failures = 0;
+
+static void expect(const char* what, const char* got, const char* wanted) {
+  if (got != NULL && strcmp(got, wanted) == 0) return;
+  printf("  %s\n    got      %s\n    expected %s\n", what, got == NULL ? "(null)" : got, wanted);
+  failures += 1;
+}
+
+static BlazeValue parse(const char* text) {
+  return blaze_rt_json_parse(blaze_value_c_text(text));
+}
+
+static double pointerWord(void* pointer) {
+  double word = 0.0;
+  memcpy(&word, &pointer, sizeof word);
+  return word;
+}
+
+static const char* stringify(BlazeValue value) {
+  return blaze_rt_to_text(blaze_rt_json_stringify_value(value));
+}
+
+static void expect_round_trip(const char* text, const char* wanted) {
+  expect(text, stringify(parse(text)), wanted);
+}
+
+int main(int argc, char** argv) {
+  blaze_rt_initialize();
+  if (argc == 3 && strcmp(argv[1], "parse") == 0) {
+    (void)parse(argv[2]);
+    return 0;
+  }
+  if (argc == 2 && strcmp(argv[1], "array-cycle") == 0) {
+    BlazeValue array = blaze_rt_dyn_array_new();
+    array = blaze_rt_array_push(array, array);
+    (void)stringify(array);
+    return 0;
+  }
+  if (argc == 2 && strcmp(argv[1], "record-cycle") == 0) {
+    void* node = blaze_rt_object_new(sizeof(void*), _Alignof(void*));
+    blaze_rt_object_describe(node, "next\0 0\0ref<any>\0\0");
+    BlazeValue held = blaze_value_from_dynamic(pointerWord(node));
+    blaze_rt_object_set_ref(held, "next", held);
+    (void)blaze_rt_json_object(pointerWord(node), 0.0);
+    return 0;
+  }
+  if (argc == 2 && strcmp(argv[1], "deep") == 0) {
+    BlazeValue root = blaze_rt_dyn_array_new();
+    BlazeValue current = root;
+    for (int at = 0; at < 1100; at += 1) {
+      BlazeValue next = blaze_rt_dyn_array_new();
+      current = blaze_rt_array_push(current, next);
+      current = next;
+    }
+    (void)stringify(root);
+    return 0;
+  }
+
+  expect_round_trip("{\"a\":1,\"b\":2,\"a\":3}", "{\"a\":3,\"b\":2}");
+  expect_round_trip("{\"a\":1,\"\\u0061\":2}", "{\"a\":2}");
+  expect_round_trip("{\"a\\u0000b\":1,\"a\\u0000b\":2}", "{\"a\\u0000b\":2}");
+  expect_round_trip("\"a\\u0000b\"", "\"a\\u0000b\"");
+  expect_round_trip("{\"a\\u0000b\":\"c\\u0000d\"}", "{\"a\\u0000b\":\"c\\u0000d\"}");
+
+  BlazeValue values = blaze_rt_dyn_array_new();
+  values = blaze_rt_array_push(values, blaze_value_null());
+  values = blaze_rt_array_push(values, blaze_value_number(0.0));
+  values = blaze_rt_array_push(values, blaze_value_from_dynamic(blaze_rt_box_bool(0)));
+  values = blaze_rt_array_push(values, blaze_value_from_dynamic(blaze_rt_box_bool(1)));
+  values = blaze_rt_array_push(values, blaze_value_number(NAN));
+  values = blaze_rt_array_push(values, blaze_value_number(INFINITY));
+  values = blaze_rt_array_push(values, blaze_value_number(-INFINITY));
+  expect("dynamic null, zero, booleans and non-finite numbers", stringify(values),
+         "[null,null,false,true,null,null,null]");
+  expect("a non-finite top-level number", stringify(blaze_value_number(NAN)), "null");
+
+  void* child = blaze_rt_object_new(8, 8);
+  blaze_rt_object_describe(child, "n\0 0\0f64\0\0");
+  BlazeValue childValue = blaze_value_from_dynamic(pointerWord(child));
+  blaze_rt_object_set_number(childValue, "n", 7.0);
+  expect("a record handle", stringify(childValue), "{\"n\":7}");
+  BlazeValue records = blaze_rt_dyn_array_new();
+  records = blaze_rt_array_push(records, childValue);
+  expect("a record in a dynamic array", stringify(records), "[{\"n\":7}]");
+
+  void* outer = blaze_rt_object_new(sizeof(void*), _Alignof(void*));
+  blaze_rt_object_describe(outer, "child\0 0\0ref<any>\0\0");
+  BlazeValue outerValue = blaze_value_from_dynamic(pointerWord(outer));
+  expect("a zero ref<any> field", blaze_rt_json_object(pointerWord(outer), 0.0),
+         "{\"child\":null}");
+  blaze_rt_object_set_ref(outerValue, "child", childValue);
+  expect("ref<any> follows a record layout", blaze_rt_json_object(pointerWord(outer), 0.0),
+         "{\"child\":{\"n\":7}}");
+  BlazeValue document = parse("{\"x\":1}");
+  const double documentHandle = blaze_dynamic_from_value(document);
+  memcpy(outer, &documentHandle, sizeof documentHandle);
+  expect("ref<any> follows a dynamic object", blaze_rt_json_object(pointerWord(outer), 0.0),
+         "{\"child\":{\"x\":1}}");
+
+  void* numbers = blaze_rt_object_new(16, 8);
+  blaze_rt_object_describe(numbers, "n\0 0\0f64\0flag\0 8\0bool\0\0");
+  BlazeValue numbersValue = blaze_value_from_dynamic(pointerWord(numbers));
+  blaze_rt_object_set_number(numbersValue, "n", INFINITY);
+  blaze_rt_object_set_number(numbersValue, "flag", 0.0);
+  expect("record numbers and booleans", blaze_rt_json_object(pointerWord(numbers), 0.0),
+         "{\"n\":null,\"flag\":false}");
+
+  const unsigned char nulBytes[] = { 'a', 0, 'b' };
+  const char* nulText = blaze_rt_string_new(nulBytes, sizeof nulBytes);
+  expect("a managed text with an embedded NUL", stringify(blaze_value_from_text(nulText)),
+         "\"a\\u0000b\"");
+  void* textRecord = blaze_rt_object_new(sizeof(char*), _Alignof(char*));
+  blaze_rt_object_describe(textRecord, "text\0 0\0text\0\0");
+  blaze_rt_object_set_text(blaze_value_from_dynamic(pointerWord(textRecord)), "text", nulText);
+  expect("a record text with an embedded NUL", blaze_rt_json_object(pointerWord(textRecord), 0.0),
+         "{\"text\":\"a\\u0000b\"}");
+
+  document = parse("{\"a\":[1,{\"b\":2}],\"empty\":[]}");
+  const double prettyValue = blaze_dynamic_from_value(document);
+  const char* compact = blaze_rt_json_object(prettyValue, 0.0);
+  const char* atTwo = blaze_rt_json_object(prettyValue, 2.0);
+  expect("pretty dynamic objects and arrays", atTwo,
+         "{\n"
+         "  \"a\": [\n"
+         "    1,\n"
+         "    {\n"
+         "      \"b\": 2\n"
+         "    }\n"
+         "  ],\n"
+         "  \"empty\": []\n"
+         "}");
+  expect("indent clamps at ten", blaze_rt_json_object(prettyValue, 100.0),
+         blaze_rt_json_object(prettyValue, 10.0));
+  expect("fractional indent truncates", blaze_rt_json_object(prettyValue, 2.9), atTwo);
+  expect("negative indent is compact", blaze_rt_json_object(prettyValue, -2.0), compact);
+  expect("NaN indent is compact", blaze_rt_json_object(prettyValue, NAN), compact);
+  expect("infinite indent clamps at ten", blaze_rt_json_object(prettyValue, INFINITY),
+         blaze_rt_json_object(prettyValue, 10.0));
+
+  BlazeValue shared = blaze_rt_dyn_array_new();
+  shared = blaze_rt_array_push(shared, blaze_value_number(1.0));
+  BlazeValue parent = blaze_rt_dyn_array_new();
+  parent = blaze_rt_array_push(parent, shared);
+  parent = blaze_rt_array_push(parent, shared);
+  expect("shared acyclic values are written at each position", stringify(parent), "[[1],[1]]");
+
+  blaze_rt_finalize();
+  printf(failures == 0 ? "all agree\n" : "%d disagreements\n", failures);
+  return failures != 0;
+}
+`,
+    "utf8",
+  );
+  const built = run(
+    "gcc",
+    ["-std=c11", "-O1", "-o", join(directory, "edges"), join(directory, "edges.c"), join(directory, "blaze_rt.c"), "-I", directory, "-lm", "-pthread"],
+    { timeoutMs: 120_000 },
+  );
+  assert.equal(built.code, 0, `the edge check must build:\n${built.stderr}`);
+  const binary = join(directory, "edges");
+  const ran = run(binary, [], { timeoutMs: 120_000 });
+  assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stdout, /all agree/, ran.stdout.trim());
+
+  for (const invalid of ["+1", "01", "-01", "[01]", "{\"a\":+1}"]) {
+    const result = run(binary, ["parse", invalid], { timeoutMs: 30_000 });
+    assert.equal(result.code, 2, `${invalid} must be refused`);
+    assert.match(result.stderr, /invalid JSON/);
+  }
+  for (const mode of ["array-cycle", "record-cycle"]) {
+    const result = run(binary, [mode], { timeoutMs: 30_000 });
+    assert.equal(result.code, 2, `${mode} must be refused`);
+    assert.match(result.stderr, /cyclic value cannot be written as JSON/);
+  }
+  const deep = run(binary, ["deep"], { timeoutMs: 30_000 });
+  assert.equal(deep.code, 2, "excessive nesting must be refused before the stack is exhausted");
+  assert.match(deep.stderr, /nested too deeply/);
+});

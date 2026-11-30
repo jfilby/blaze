@@ -329,3 +329,31 @@ test("globals grow on demand and a slot past the table is an error", async () =>
   assert.equal(result.code, 2, "an out-of-range slot is refused");
   assert.match(result.stderr, /global slot 9999 out of range/);
 });
+
+test("boxed booleans are dynamic boolean handles, including false", async () => {
+  const directory = await scratch("blaze-bool-abi-");
+  const binary = await compileRuntimeProbe(
+    directory,
+    "bool",
+    `  const double falseHandle = blaze_rt_box_bool(0);
+     const double trueHandle = blaze_rt_box_bool(7);
+     BlazeValue falseValue = blaze_value_from_dynamic(falseHandle);
+     BlazeValue trueValue = blaze_value_from_dynamic(trueHandle);
+     if (falseHandle == 0.0 || trueHandle == 0.0 || falseHandle == trueHandle) return 1;
+     if (!blaze_value_is_handle(&falseValue, BLAZE_HANDLE_BOOLEAN)) return 2;
+     if (!blaze_value_is_handle(&trueValue, BLAZE_HANDLE_BOOLEAN)) return 3;
+     blaze_dyn* falseBox = blaze_dyn_lookup(falseHandle);
+     blaze_dyn* trueBox = blaze_dyn_lookup(trueHandle);
+     if (falseBox == NULL || falseBox->kind != BLAZE_DYN_BOOL || falseBox->number != 0.0) return 4;
+     if (trueBox == NULL || trueBox->kind != BLAZE_DYN_BOOL || trueBox->number != 1.0) return 5;
+     if (strcmp(blaze_rt_to_text(blaze_rt_json_stringify_value(falseValue)), "false") != 0) return 6;
+     if (strcmp(blaze_rt_to_text(blaze_rt_json_stringify_value(trueValue)), "true") != 0) return 7;
+     BlazeValue array = blaze_rt_dyn_array_new();
+     array = blaze_rt_array_push(array, falseValue);
+     array = blaze_rt_array_push(array, trueValue);
+     if (strcmp(blaze_rt_to_text(blaze_rt_json_stringify_value(array)), "[false,true]") != 0) return 8;
+     return 0;`,
+  );
+  const result = run(binary, [], { timeoutMs: 30_000 });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+});

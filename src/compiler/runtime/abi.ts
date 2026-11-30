@@ -1357,6 +1357,7 @@ entry(
     { tags: ["object"] },
   ),
   entry("blaze_rt_box_number", "double", [["value", "double"]], "Boxes a number as a dynamic value.", "Returns a managed handle.", { tags: ["object"] }),
+  entry("blaze_rt_box_bool", "double", [["truth", "int"]], "Boxes a boolean as a dynamic value.", "Returns a managed handle of kind BLAZE_HANDLE_BOOLEAN.", { tags: ["object"] }),
   entry("blaze_rt_box_string", "double", [["value", "const char*"]], "Boxes a string as a dynamic value.", "Returns a managed handle.", { tags: ["object"] }),
   entry("blaze_rt_box_null", "double", [], "Boxes null as a dynamic value.", "Returns a managed handle.", { tags: ["object"] }),
   entry(
@@ -3994,6 +3995,9 @@ typedef struct {
   void* pointer;
   const char* descriptor;
   uint32_t external;
+  /* The pointer is a blaze_dyn from the boxed-value pool, rather than a raw
+     string or block that happens to carry the same handle kind. */
+  uint32_t dynamic;
 } blaze_rt_entry;
 
 static blaze_rt_entry* blaze_rt_registry = NULL;
@@ -4051,6 +4055,7 @@ static BlazeValue blaze_registry_register(uint32_t kind, void* pointer, uint64_t
   entry->pointer = pointer;
   entry->descriptor = NULL;
   entry->external = 0;
+  entry->dynamic = 0;
   return blaze_value_handle(kind, index, entry->generation);
 }
 
@@ -5385,6 +5390,7 @@ static int blaze_rt_dict_dynamic(double handle, blaze_dyn** out) {
 }
 
 double blaze_rt_box_number(double value);
+double blaze_rt_box_bool(int truth);
 double blaze_rt_box_string(const char* value);
 
 /* The layout a compiled record carries, or NULL where the handle is not one.
@@ -5452,18 +5458,25 @@ static double blaze_rt_record_value(const unsigned char* at, const char* type) {
   }
   if (strcmp(type, "f32") == 0) { float small = 0; memcpy(&small, at, sizeof small); return blaze_rt_box_number((double)small); }
   if (strcmp(type, "f64") == 0) { double number = 0; memcpy(&number, at, sizeof number); return blaze_rt_box_number(number); }
-  if (strcmp(type, "bool") == 0) return blaze_rt_box_number(at[0] != 0 ? 1.0 : 0.0);
+  if (strcmp(type, "bool") == 0) return blaze_rt_box_bool(at[0] != 0);
   return blaze_rt_box_number(0.0);
 }
 
-/* The position of a field of a dynamic object, or -1 where it holds none. */
-static int blaze_rt_dynamic_field(blaze_dyn* d, const char* key) {
+/* The position of a field of a dynamic object, or -1 where it holds none.
+   Parsed keys carry their byte length, so an embedded NUL is part of the name
+   rather than the end of it. */
+static int blaze_rt_dynamic_field_n(blaze_dyn* d, const char* key, size_t length) {
   if (d == NULL || d->items == NULL || key == NULL) return -1;
   for (size_t at = 0; at < d->count; at += 1) {
     blaze_dyn* kd = blaze_dyn_lookup(((double*)d->items)[at * 2]);
-    if (kd != NULL && kd->kind == BLAZE_DYN_TEXT && kd->text != NULL && strcmp(kd->text, key) == 0) return (int)at;
+    if (kd != NULL && kd->kind == BLAZE_DYN_TEXT && kd->text != NULL &&
+        kd->count == length && memcmp(kd->text, key, length) == 0) return (int)at;
   }
   return -1;
+}
+
+static int blaze_rt_dynamic_field(blaze_dyn* d, const char* key) {
+  return blaze_rt_dynamic_field_n(d, key, key == NULL ? 0 : strlen(key));
 }
 
 /* A block of elements copied, and two blocks joined.
@@ -6621,6 +6634,7 @@ static double blaze_dyn_register(void* p) {
   /* The pool owns the value and never gives it back, so a registry release
      must not free a pointer to it. Handle 0 stays the invalid handle. */
   BlazeValue handle = blaze_registry_register(blaze_dyn_kind_of(d), p, d->count, BLAZE_ENTRY_EXTERNAL);
+  blaze_rt_registry[blaze_value_index(&handle) - 1].dynamic = 1;
   double number = 0.0;
   memcpy(&number, &handle.payload, sizeof number);
   return number;
@@ -6655,7 +6669,17 @@ BlazeValue blaze_value_from_dynamic(double value) {
      address itself. The pointer registry names such a value without reading
      anything before it; a handle payload names a boxed value; otherwise it is
      a number. */
-  BlazeValue byPointer = blaze_pointer_value((const void*)(uintptr_t)value);
+  BlazeValue byPointer = blaze_value_null();
+  /* Older generated C carried a reference as the numeric value of its
+     address. Preserve that form while also accepting the bit-preserved word
+     the machine backend and ref<any> fields carry. */
+  if (isfinite(value) && value >= 0.0 && (long double)value <= (long double)UINTPTR_MAX) {
+    byPointer = blaze_pointer_value((const void*)(uintptr_t)value);
+    if (byPointer.tag == BLAZE_VALUE_HANDLE) return byPointer;
+  }
+  uint64_t pointerBits = 0;
+  memcpy(&pointerBits, &value, sizeof pointerBits);
+  byPointer = blaze_pointer_value((const void*)(uintptr_t)pointerBits);
   if (byPointer.tag == BLAZE_VALUE_HANDLE) return byPointer;
   BlazeValue tagged = blaze_dyn_tagged(value);
   if (tagged.kind == 0) return blaze_value_number(value);
@@ -6700,7 +6724,7 @@ static blaze_dyn* blaze_dyn_lookup(double h) {
   uint64_t payload = 0;
   memcpy(&payload, &h, sizeof payload);
   blaze_rt_entry* entry = blaze_registry_entry_of_payload(payload);
-  if (entry == NULL) return NULL;
+  if (entry == NULL || entry->dynamic == 0) return NULL;
   const uint32_t kind = entry->kind;
   if (kind != BLAZE_HANDLE_NUMBER && kind != BLAZE_HANDLE_BOOLEAN && kind != BLAZE_HANDLE_NIL &&
       kind != BLAZE_HANDLE_STRING && kind != BLAZE_HANDLE_ARRAY && kind != BLAZE_HANDLE_OBJECT &&
@@ -6799,6 +6823,11 @@ static double blaze_dyn_text_handle(char* text, size_t length) {
 double blaze_rt_box_number(double value) {
   blaze_dyn* d = blaze_dyn_new(BLAZE_DYN_NUMBER);
   d->number = value;
+  return blaze_dyn_register(d);
+}
+double blaze_rt_box_bool(int truth) {
+  blaze_dyn* d = blaze_dyn_new(BLAZE_DYN_BOOL);
+  d->number = truth != 0 ? 1.0 : 0.0;
   return blaze_dyn_register(d);
 }
 double blaze_rt_box_string(const char* value) {
@@ -6965,9 +6994,7 @@ double blaze_rt_box_sequence(const void* block, size_t elementSize, int64_t kind
         else if (size == 2) { uint16_t small = 0; memcpy(&small, element, sizeof small); number = (double)small; }
         else { number = element[0] != 0 ? 1.0 : 0.0; }
         if (kind == 2) {
-          blaze_dyn* flag = blaze_dyn_new(BLAZE_DYN_BOOL);
-          flag->number = number != 0.0 ? 1.0 : 0.0;
-          boxed = blaze_dyn_register(flag);
+          boxed = blaze_rt_box_bool(number != 0.0);
         } else {
           boxed = blaze_rt_box_number(number);
         }
@@ -7992,16 +8019,25 @@ static int json_parse_number(const char** p, double* out) {
   const char* start = *p;
   const char* at = start;
   const int negative = *at == '-';
-  if (*at == '-' || *at == '+') at += 1;
+  if (negative) at += 1;
   unsigned long long mantissa = 0;
   int digits = 0;
   int exponent = 0;
   int overlong = 0;
-  while (*at >= '0' && *at <= '9') {
-    if (digits == 19) { overlong = 1; break; }
-    mantissa = mantissa * 10ULL + (unsigned long long)(*at - '0');
-    digits += 1;
+  /* JSON has no leading plus and no leading zeroes. A single zero is the whole
+     integer part; anything after it must be a point or an exponent. */
+  if (*at == '0') {
     at += 1;
+    digits = 1;
+    if (*at >= '0' && *at <= '9') return 0;
+  } else {
+    if (*at < '1' || *at > '9') return 0;
+    while (*at >= '0' && *at <= '9') {
+      if (digits == 19) { overlong = 1; break; }
+      mantissa = mantissa * 10ULL + (unsigned long long)(*at - '0');
+      digits += 1;
+      at += 1;
+    }
   }
   if (*at == '.') {
     at += 1;
@@ -8094,13 +8130,20 @@ static int json_parse_object(const char** p, double* out) {
     json_skip_ws(p);
     double val;
     if (!json_parse_value(p, &val)) return 0;
-    if (od->count == od->capacity) {
-      od->capacity = od->capacity ? od->capacity * 2 : 8;
-      od->items = realloc(od->items, od->capacity * 2 * sizeof(double));
+    /* JSON.parse keeps the first position of a repeated name and the last
+       value written there. Compare the parsed bytes, including any NUL. */
+    const int existing = blaze_rt_dynamic_field_n(od, key, key_length);
+    if (existing >= 0) {
+      ((double*)od->items)[existing * 2 + 1] = val;
+    } else {
+      if (od->count == od->capacity) {
+        od->capacity = od->capacity ? od->capacity * 2 : 8;
+        od->items = realloc(od->items, od->capacity * 2 * sizeof(double));
+      }
+      ((double*)od->items)[od->count*2] = blaze_dyn_text_handle(key, key_length);
+      ((double*)od->items)[od->count*2+1] = val;
+      od->count++;
     }
-    ((double*)od->items)[od->count*2] = blaze_dyn_text_handle(key, key_length);
-    ((double*)od->items)[od->count*2+1] = val;
-    od->count++;
     json_skip_ws(p);
     if (**p == ',') { (*p)++; json_skip_ws(p); continue; }
     if (**p == '}') { (*p)++; break; }
@@ -8279,68 +8322,191 @@ static void blaze_build_json_text(blaze_build* build, const char* text, size_t l
   }
 }
 
-static void blaze_build_value(blaze_build* build, double value);
+typedef struct blaze_rt_layout_field {
+  const char* name;
+  size_t offset;
+  const char* type;
+} blaze_rt_layout_field;
+
+static int blaze_rt_layout_next(const char** cursor, blaze_rt_layout_field* field);
+
+/* A JSON walk keeps the objects on the current path, not every object it has
+   seen. A shared child is written once for each field that holds it, while an
+   object reached again through its own fields is a cycle and has no JSON text.
+   The bound also keeps a deeply nested acyclic value from exhausting the C
+   stack before the walk can report it. */
+#define BLAZE_RT_JSON_MAX_DEPTH 1024u
+
+typedef struct {
+  blaze_build build;
+  double indent;
+  const void* active[BLAZE_RT_JSON_MAX_DEPTH];
+  size_t depth;
+} blaze_rt_json_writer;
+
+static void blaze_rt_json_value_at(blaze_rt_json_writer* writer, const unsigned char* at, const char* type, size_t level);
+
+static void blaze_json_enter(blaze_rt_json_writer* writer, const void* object) {
+  if (writer->depth >= BLAZE_RT_JSON_MAX_DEPTH) blaze_rt_raise("JSON value is nested too deeply");
+  for (size_t at = 0; at < writer->depth; at += 1) {
+    if (writer->active[at] == object) blaze_rt_raise("cyclic value cannot be written as JSON");
+  }
+  writer->active[writer->depth++] = object;
+}
+
+static void blaze_json_leave(blaze_rt_json_writer* writer) {
+  writer->depth -= 1;
+}
+
+static double blaze_json_indent(double indent) {
+  if (!isfinite(indent)) return indent > 0.0 ? 10.0 : 0.0;
+  if (indent <= 0.0) return 0.0;
+  if (indent >= 10.0) return 10.0;
+  return floor(indent);
+}
+
+static void blaze_json_break(blaze_rt_json_writer* writer, size_t level) {
+  if (writer->indent <= 0.0) return;
+  blaze_build_char(&writer->build, '\\n');
+  const size_t count = (size_t)(writer->indent * (double)level);
+  for (size_t at = 0; at < count; at += 1) blaze_build_char(&writer->build, ' ');
+}
+
+static void blaze_json_number(blaze_rt_json_writer* writer, double value) {
+  if (!isfinite(value)) { blaze_build_bytes(&writer->build, "null", 4); return; }
+  char number[64];
+  const size_t written = blaze_rt_format_number(value, (unsigned char*)number, sizeof number);
+  blaze_build_bytes(&writer->build, number, written);
+}
+
+static void blaze_json_string(blaze_rt_json_writer* writer, const char* text, size_t length) {
+  blaze_build_char(&writer->build, '"');
+  if (text != NULL) blaze_build_json_text(&writer->build, text, length);
+  blaze_build_char(&writer->build, '"');
+}
+
+static void blaze_json_value(blaze_rt_json_writer* writer, BlazeValue value, size_t level);
+static void blaze_json_dynamic(blaze_rt_json_writer* writer, double value, size_t level);
 
 /* What an object writes between the quotes of a name: a name is text, and text
    is written as it is rather than as the JSON of itself. */
-static void blaze_build_name(blaze_build* build, double value) {
+static void blaze_json_name(blaze_rt_json_writer* writer, double value) {
   blaze_dyn* d = blaze_dyn_lookup(value);
   if (d != NULL && d->kind == BLAZE_DYN_TEXT) {
-    if (d->text != NULL) blaze_build_json_text(build, d->text, d->count);
+    if (d->text != NULL) blaze_build_json_text(&writer->build, d->text, d->count);
     return;
   }
-  blaze_build_value(build, value);
+  blaze_json_dynamic(writer, value, 0);
 }
 
-static void blaze_build_value(blaze_build* build, double value) {
-  blaze_dyn* d = blaze_dyn_lookup(value);
-  if (d == NULL) {
-    /* A number that was never boxed is carried as itself. */
-    char number[64];
-    const size_t written = blaze_rt_format_number(value, (unsigned char*)number, sizeof number);
-    blaze_build_bytes(build, number, written);
+static void blaze_json_value(blaze_rt_json_writer* writer, BlazeValue value, size_t level) {
+  if (value.tag == BLAZE_VALUE_NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
+  if (value.tag == BLAZE_VALUE_BOOLEAN) {
+    blaze_build_bytes(&writer->build, value.payload ? "true" : "false", value.payload ? 4 : 5);
     return;
   }
+  if (value.tag == BLAZE_VALUE_NUMBER) { blaze_json_number(writer, blaze_value_number_of(&value)); return; }
+  if (value.tag != BLAZE_VALUE_HANDLE) { blaze_build_bytes(&writer->build, "null", 4); return; }
+
+  if (value.kind == BLAZE_HANDLE_RECORD) {
+    const void* object = blaze_pointer_of_value(&value, BLAZE_HANDLE_RECORD, "blaze_rt_json_stringify_value");
+    const char* layout = object == NULL ? NULL : blaze_pointer_descriptor(object);
+    if (layout == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
+    blaze_rt_layout_field field;
+    if (!blaze_rt_layout_next(&layout, &field)) { blaze_build_bytes(&writer->build, "{}", 2); return; }
+    blaze_json_enter(writer, object);
+    blaze_build_char(&writer->build, '{');
+    int first = 1;
+    do {
+      if (!first) blaze_build_char(&writer->build, ',');
+      first = 0;
+      blaze_json_break(writer, level + 1);
+      blaze_json_string(writer, field.name, strlen(field.name));
+      blaze_build_char(&writer->build, ':');
+      if (writer->indent > 0.0) blaze_build_char(&writer->build, ' ');
+      blaze_rt_json_value_at(writer, (const unsigned char*)object + field.offset, field.type, level + 1);
+    } while (blaze_rt_layout_next(&layout, &field));
+    blaze_json_break(writer, level);
+    blaze_build_char(&writer->build, '}');
+    blaze_json_leave(writer);
+    return;
+  }
+
+  if (value.kind == BLAZE_HANDLE_STRING) {
+    blaze_rt_entry* held = blaze_registry_get(&value, BLAZE_HANDLE_STRING, "blaze_rt_json_stringify_value");
+    if (held == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
+    if (held->dynamic) {
+      blaze_dyn* text = (blaze_dyn*)held->pointer;
+      blaze_json_string(writer, text == NULL ? NULL : text->text, text == NULL ? 0 : text->count);
+    } else {
+      const size_t length = held->length == 0 ? 0 : (size_t)held->length - 1;
+      blaze_json_string(writer, (const char*)held->pointer, length);
+    }
+    return;
+  }
+
+  blaze_dyn* d = blaze_dyn_lookup(blaze_dyn_untagged(value));
+  if (d == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
   switch (d->kind) {
     case BLAZE_DYN_BOOL:
-      if (d->number != 0.0) blaze_build_bytes(build, "true", 4);
-      else blaze_build_bytes(build, "false", 5);
+      blaze_build_bytes(&writer->build, d->number != 0.0 ? "true" : "false", d->number != 0.0 ? 4 : 5);
       return;
-    case BLAZE_DYN_NUMBER: {
-      char number[64];
-      const size_t written = blaze_rt_format_number(d->number, (unsigned char*)number, sizeof number);
-      blaze_build_bytes(build, number, written);
+    case BLAZE_DYN_NUMBER:
+      blaze_json_number(writer, d->number);
       return;
-    }
     case BLAZE_DYN_TEXT:
-      blaze_build_char(build, '"');
-      if (d->text != NULL) blaze_build_json_text(build, d->text, d->count);
-      blaze_build_char(build, '"');
+      blaze_json_string(writer, d->text, d->count);
       return;
     case BLAZE_DYN_ARRAY:
-      blaze_build_char(build, '[');
-      for (size_t i = 0; i < d->count; i += 1) {
-        if (i > 0) blaze_build_char(build, ',');
-        blaze_build_value(build, ((double*)d->items)[i]);
+      blaze_json_enter(writer, d);
+      if (d->count == 0) {
+        blaze_json_leave(writer);
+        blaze_build_bytes(&writer->build, "[]", 2);
+        return;
       }
-      blaze_build_char(build, ']');
+      blaze_build_char(&writer->build, '[');
+      for (size_t index = 0; index < d->count; index += 1) {
+        if (index > 0) blaze_build_char(&writer->build, ',');
+        blaze_json_break(writer, level + 1);
+        blaze_json_dynamic(writer, ((double*)d->items)[index], level + 1);
+      }
+      blaze_json_break(writer, level);
+      blaze_build_char(&writer->build, ']');
+      blaze_json_leave(writer);
       return;
     case BLAZE_DYN_OBJECT:
-      blaze_build_char(build, '{');
-      for (size_t i = 0; i < d->count; i += 1) {
-        if (i > 0) blaze_build_char(build, ',');
-        blaze_build_char(build, '"');
-        blaze_build_name(build, ((double*)d->items)[i*2]);
-        blaze_build_char(build, '"');
-        blaze_build_char(build, ':');
-        blaze_build_value(build, ((double*)d->items)[i*2+1]);
+      blaze_json_enter(writer, d);
+      if (d->count == 0) {
+        blaze_json_leave(writer);
+        blaze_build_bytes(&writer->build, "{}", 2);
+        return;
       }
-      blaze_build_char(build, '}');
+      blaze_build_char(&writer->build, '{');
+      for (size_t index = 0; index < d->count; index += 1) {
+        if (index > 0) blaze_build_char(&writer->build, ',');
+        blaze_json_break(writer, level + 1);
+        blaze_build_char(&writer->build, '"');
+        blaze_json_name(writer, ((double*)d->items)[index * 2]);
+        blaze_build_char(&writer->build, '"');
+        blaze_build_char(&writer->build, ':');
+        if (writer->indent > 0.0) blaze_build_char(&writer->build, ' ');
+        blaze_json_dynamic(writer, ((double*)d->items)[index * 2 + 1], level + 1);
+      }
+      blaze_json_break(writer, level);
+      blaze_build_char(&writer->build, '}');
+      blaze_json_leave(writer);
       return;
     default:
-      blaze_build_bytes(build, "null", 4);
+      blaze_build_bytes(&writer->build, "null", 4);
       return;
   }
+}
+
+/* Values stored in a dynamic container are payloads. Zero is the null payload;
+   boxed numbers, including zero, keep their own handle and remain numbers. */
+static void blaze_json_dynamic(blaze_rt_json_writer* writer, double value, size_t level) {
+  if (value == 0.0) { blaze_build_bytes(&writer->build, "null", 4); return; }
+  blaze_json_value(writer, blaze_value_from_dynamic(value), level);
 }
 
 /* The JSON a dynamic value is written as.
@@ -8349,10 +8515,10 @@ static void blaze_build_value(blaze_build* build, double value) {
    the value: it is the length of the document, and copying it is the one cost
    of writing it that a walk could avoid. */
 BlazeValue blaze_rt_json_stringify_value(BlazeValue value) {
-  blaze_build build = { NULL, 0, 0 };
-  blaze_build_value(&build, blaze_dyn_untagged(value));
-  if (build.text == NULL) return blaze_dyn_tagged(blaze_rt_box_string(""));
-  return blaze_dyn_tagged(blaze_dyn_text_handle(build.text, build.length));
+  blaze_rt_json_writer writer = {0};
+  blaze_json_value(&writer, value, 0);
+  if (writer.build.text == NULL) return blaze_dyn_tagged(blaze_rt_box_string(""));
+  return blaze_dyn_tagged(blaze_dyn_text_handle(writer.build.text, writer.build.length));
 }
 
 double blaze_rt_json_stringify(double value) {
@@ -8368,12 +8534,6 @@ double blaze_rt_json_stringify(double value) {
    rather than a shape the compiler has to know where the call is written. A
    value that carries no layout is not a record laid out here, and it is written
    as the dynamic value it already is. */
-
-typedef struct blaze_rt_layout_field {
-  const char* name;
-  size_t offset;
-  const char* type;
-} blaze_rt_layout_field;
 
 /* The next field of a layout, or 0 at the end of it. */
 static int blaze_rt_layout_next(const char** cursor, blaze_rt_layout_field* field) {
@@ -8423,57 +8583,49 @@ static double blaze_rt_layout_number(const unsigned char* at, const char* type) 
   }
 }
 
-static void blaze_rt_json_value_at(blaze_build* build, const unsigned char* at, const char* type, double indent, int depth);
-
-/* The indentation of a level, and the line it starts. A document written with
-   no indent is the compact one the grammar allows. */
-static void blaze_rt_json_break(blaze_build* build, double indent, int depth) {
-  if (indent <= 0.0) return;
-  blaze_build_char(build, '\\n');
-  for (int count = (int)(indent * (double)depth); count > 0; count -= 1) blaze_build_char(build, ' ');
-}
-
 /* A reference as an object: the block's layout says its fields, and a block
    with no layout is not one this compiler wrote, so it is nothing. */
-static void blaze_rt_json_reference(blaze_build* build, const void* object, double indent, int depth) {
-  if (object == NULL) { blaze_build_bytes(build, "null", 4); return; }
-  const char* cursor = blaze_pointer_descriptor(object);
-  if (cursor == NULL) { blaze_build_bytes(build, "null", 4); return; }
+static void blaze_rt_json_reference(blaze_rt_json_writer* writer, const void* object, size_t level) {
+  if (object == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
+  const char* layout = blaze_pointer_descriptor(object);
+  if (layout == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
   blaze_rt_layout_field field;
-  if (!blaze_rt_layout_next(&cursor, &field)) { blaze_build_bytes(build, "{}", 2); return; }
-  blaze_build_char(build, '{');
+  if (!blaze_rt_layout_next(&layout, &field)) { blaze_build_bytes(&writer->build, "{}", 2); return; }
+  blaze_json_enter(writer, object);
+  blaze_build_char(&writer->build, '{');
   int first = 1;
   do {
-    if (!first) blaze_build_char(build, ',');
+    if (!first) blaze_build_char(&writer->build, ',');
     first = 0;
-    blaze_rt_json_break(build, indent, depth + 1);
-    blaze_build_char(build, '"');
-    blaze_build_json_text(build, field.name, strlen(field.name));
-    if (indent > 0.0) blaze_build_bytes(build, "\\": ", 3);
-    else blaze_build_bytes(build, "\\":", 2);
-    blaze_rt_json_value_at(build, (const unsigned char*)object + field.offset, field.type, indent, depth + 1);
-  } while (blaze_rt_layout_next(&cursor, &field));
-  blaze_rt_json_break(build, indent, depth);
-  blaze_build_char(build, '}');
+    blaze_json_break(writer, level + 1);
+    blaze_json_string(writer, field.name, strlen(field.name));
+    blaze_build_char(&writer->build, ':');
+    if (writer->indent > 0.0) blaze_build_char(&writer->build, ' ');
+    blaze_rt_json_value_at(writer, (const unsigned char*)object + field.offset, field.type, level + 1);
+  } while (blaze_rt_layout_next(&layout, &field));
+  blaze_json_break(writer, level);
+  blaze_build_char(&writer->build, '}');
+  blaze_json_leave(writer);
 }
 
-/* The element type a slice<T> names, copied out of the type text. */
+/* The element type a slice<T> or ref<T> names, copied out of the type text. */
 static void blaze_rt_layout_element(const char* type, char* out, size_t room) {
   const size_t length = strlen(type);
-  size_t inner = length > 7 && type[length - 1] == '>' ? length - 7 : 0;
-  if (inner >= room) inner = room - 1;
-  memcpy(out, type + 6, inner);
-  out[inner] = '\\0';
+  size_t open = 0;
+  while (open < length && type[open] != '<') open += 1;
+  const size_t close = length > 0 && type[length - 1] == '>' ? length - 1 : length;
+  size_t count = close > open + 1 ? close - open - 1 : 0;
+  if (count >= room) count = room - 1;
+  if (count > 0) memcpy(out, type + open + 1, count);
+  out[count] = '\\0';
 }
 
-static void blaze_rt_json_value_at(blaze_build* build, const unsigned char* at, const char* type, double indent, int depth) {
+static void blaze_rt_json_value_at(blaze_rt_json_writer* writer, const unsigned char* at, const char* type, size_t level) {
   if (strcmp(type, "text") == 0) {
     const char* text = NULL;
     memcpy(&text, at, sizeof text);
-    if (text == NULL) { blaze_build_bytes(build, "null", 4); return; }
-    blaze_build_char(build, '"');
-    blaze_build_json_text(build, text, blaze_rt_text_length(text));
-    blaze_build_char(build, '"');
+    if (text == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
+    blaze_json_string(writer, text, blaze_rt_text_length(text));
     return;
   }
   if (strncmp(type, "slice<", 6) == 0) {
@@ -8481,21 +8633,21 @@ static void blaze_rt_json_value_at(blaze_build* build, const unsigned char* at, 
     memcpy(&block, at, sizeof block);
     char element[64];
     blaze_rt_layout_element(type, element, sizeof element);
-    if (block == NULL) { blaze_build_bytes(build, "null", 4); return; }
+    if (block == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
     const BlazeValue heldBlock = blaze_pointer_value(block);
     const uint64_t bytes = blaze_value_is_handle(&heldBlock, BLAZE_HANDLE_ARRAY)
       ? blaze_registry_length(&heldBlock, BLAZE_HANDLE_ARRAY, "blaze_rt_json_value_at") : 0;
     const size_t size = blaze_rt_layout_size(element);
     const size_t count = size > 0 ? (size_t)(bytes / size) : 0;
-    if (count == 0) { blaze_build_bytes(build, "[]", 2); return; }
-    blaze_build_char(build, '[');
+    if (count == 0) { blaze_build_bytes(&writer->build, "[]", 2); return; }
+    blaze_build_char(&writer->build, '[');
     for (size_t index = 0; index < count; index += 1) {
-      if (index > 0) blaze_build_char(build, ',');
-      blaze_rt_json_break(build, indent, depth + 1);
-      blaze_rt_json_value_at(build, block + index * size, element, indent, depth + 1);
+      if (index > 0) blaze_build_char(&writer->build, ',');
+      blaze_json_break(writer, level + 1);
+      blaze_rt_json_value_at(writer, block + index * size, element, level + 1);
     }
-    blaze_rt_json_break(build, indent, depth);
-    blaze_build_char(build, ']');
+    blaze_json_break(writer, level);
+    blaze_build_char(&writer->build, ']');
     return;
   }
   if (strncmp(type, "ref<", 4) == 0) {
@@ -8504,42 +8656,27 @@ static void blaze_rt_json_value_at(blaze_build* build, const unsigned char* at, 
     if (strcmp(inner, "any") == 0) {
       double held = 0;
       memcpy(&held, at, sizeof held);
-      blaze_build_value(build, held);
+      blaze_json_dynamic(writer, held, level);
       return;
     }
     const void* reference = NULL;
     memcpy(&reference, at, sizeof reference);
-    blaze_rt_json_reference(build, reference, indent, depth);
+    blaze_rt_json_reference(writer, reference, level);
     return;
   }
   if (strcmp(type, "bool") == 0) {
-    if (at[0] != 0) blaze_build_bytes(build, "true", 4);
-    else blaze_build_bytes(build, "false", 5);
+    blaze_build_bytes(&writer->build, at[0] != 0 ? "true" : "false", at[0] != 0 ? 4 : 5);
     return;
   }
-  {
-    char number[64];
-    const size_t written = blaze_rt_format_number(blaze_rt_layout_number(at, type), (unsigned char*)number, sizeof number);
-    blaze_build_bytes(build, number, written);
-  }
+  blaze_json_number(writer, blaze_rt_layout_number(at, type));
 }
 
 const char* blaze_rt_json_object(double value, double indent) {
-  blaze_build build = { NULL, 0, 0 };
-  const void* object = (const void*)(uintptr_t)value;
-  // A value the compiler could not name arrives as the handle a managed
-  // pointer is held in; a record the body wrote directly arrives as the
-  // pointer itself. Resolve the handle before deciding the word is a number.
-  if (blaze_pointer_descriptor(object) == NULL) object = blaze_pointer_of_handle(value);
-  if (blaze_pointer_descriptor(object) != NULL) {
-    blaze_rt_json_reference(&build, object, indent, 0);
-    const char* written = blaze_rt_string_new((const unsigned char*)build.text, build.length);
-    free(build.text);
-    return written;
-  }
-  blaze_build_value(&build, value);
-  const char* written = blaze_rt_string_new((const unsigned char*)build.text, build.length);
-  free(build.text);
+  blaze_rt_json_writer writer = {0};
+  writer.indent = blaze_json_indent(indent);
+  blaze_json_dynamic(&writer, value, 0);
+  const char* written = blaze_rt_string_new((const unsigned char*)writer.build.text, writer.build.length);
+  free(writer.build.text);
   return written;
 }
 
