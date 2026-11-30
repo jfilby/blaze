@@ -2258,8 +2258,13 @@ class FunctionBody {
       const declaredReturns = fieldOfValue(expression, "returns") as SemanticType | undefined;
       // State cells hold dynamic values. The frontend's annotation says how a
       // getter's caller will read the cell, not what the runtime call returns.
+      // A wide number is the one exception: the cell keeps its decimal text and
+      // the read has to state the wide type so a backend can parse it back into
+      // limbs instead of handing a handle's bits to a `u256` return.
       const returns = callName === "blaze_rt_state_get"
-        ? fieldOfValue(builtin, "returns") as SemanticType
+        ? declaredReturns !== undefined && isWideType(declaredReturns)
+          ? declaredReturns
+          : fieldOfValue(builtin, "returns") as SemanticType
         : declaredReturns === undefined ? fieldOfValue(builtin, "returns") as SemanticType : declaredReturns;
       const extreme = EXTREMES[callName];
       if (extreme !== undefined) {

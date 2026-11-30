@@ -1238,11 +1238,10 @@ async function programFunctions(
   const functions: ModuleFunction[] = [];
   const known = new Set<string>();
   for (const entry of units) {
-    const fields = entry as unknown as Record<string, unknown>;
-    const result = fields["result"] as Record<string, unknown>;
+    const result = readUnitGeneration(entry);
     const selected = result["selected"];
     if (selected === null || selected === undefined) continue;
-    const unit = fields["unit"] as CompilationUnit;
+    const unit = entry.unit;
     const name = unitKey(unit);
     const text = await readFile(join(join(base, name), `${String(selected)}.ir`), "utf8");
     const fn = parseSemanticFunction(text, program);

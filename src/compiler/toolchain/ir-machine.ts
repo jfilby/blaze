@@ -11870,20 +11870,42 @@ class Machine {
     // A record copied, and a field of it written: the runtime copies the block
     // the handle names and sets the field the layout describes. Every argument
     // is a number the handle is carried in but the field's name, which is text.
-    if (callee === "object.copy" || callee.startsWith("object.set.")) {
-      const held: Held[] = [];
-      for (const [at, argument] of args.entries()) {
-        const type = argTypes[at] ?? (fieldOf(argument, "type") as SemanticType);
-        const carries = isTextType(type) || isSequence(type) ? POINTER : NUMBER;
-        // An unshaped reference is a double here, exactly as it is when a
-        // promise settles a value.
-        const target = String(fieldOf(type, "kind")) === "ref" && fieldOf(type, "of") === null && fieldOf(type, "name") === undefined ? NUMBER : type;
-        const slot = this.hold(carries, "blaze_spread");
-        this.at(argument, target);
-        this.store(slot);
-        held.push(slot);
+    if (callee === "object.copy") {
+      const value = this.dynamicArgument(args[0] as SemanticValue);
+      this.callSymbol("blaze_rt_object_copy_from_handle", [value], VOID_TYPE);
+      this.taggedAnswerToNumber();
+      this.dynamicResult();
+      return;
+    }
+    if (callee.startsWith("object.set.")) {
+      const object = this.dynamicArgument(args[0] as SemanticValue);
+      const field = this.hold(POINTER, "blaze_spread_field");
+      this.at(args[1] as SemanticValue, TEXT);
+      this.store(field);
+      let value: Held;
+      let symbol: string;
+      if (callee === "object.set.text") {
+        value = this.hold(POINTER, "blaze_spread");
+        this.at(args[2] as SemanticValue, TEXT);
+        this.store(value);
+        symbol = "blaze_rt_object_set_text_from_handle";
+      } else if (callee === "object.set.ref") {
+        value = this.dynamicArgument(args[2] as SemanticValue);
+        symbol = "blaze_rt_object_set_ref_from_handles";
+      } else if (callee === "object.set.list") {
+        value = this.hold(POINTER, "blaze_spread");
+        this.at(args[2] as SemanticValue, POINTER);
+        this.store(value);
+        symbol = "blaze_rt_object_set_list_from_handle";
+      } else {
+        value = this.hold(NUMBER, "blaze_spread");
+        this.at(args[2] as SemanticValue, argTypes[2] ?? NUMBER);
+        this.store(value);
+        symbol = "blaze_rt_object_set_number_from_handle";
       }
-      this.callSymbol(`blaze_rt_${callee.replace(/\./g, "_")}`, held, NUMBER);
+      this.callSymbol(symbol, [object, field, value], VOID_TYPE);
+      this.taggedAnswerToNumber();
+      this.dynamicResult();
       return;
     }
     if (callee === "JSON.stringify.pretty") {
@@ -13136,6 +13158,10 @@ class Machine {
     // keeps its bits. The returned slot is a double-shaped argument even though
     // this backend stores a handle's bits in a whole-number register.
     this.at(value, ANY_TYPE);
+    // The conversions that make a handle leave its bits in rax, and a local
+    // handle loads there too. The slot is float-typed so callSymbol reads it
+    // from xmm0 at the ABI boundary; move the bits before storing it.
+    this.code.movdXmm(XMM0, RAX);
     const handle = this.hold(NUMBER, "blaze_handle");
     this.store(handle);
     return handle;

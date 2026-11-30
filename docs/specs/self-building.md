@@ -202,10 +202,13 @@ next for rung 4:
    IR text, build records, selected candidates and delivered-program output for
    a set of source fixtures, plus one deliberately refused source whose message
    and detail all three stages answer identically.
-5. **Close the remaining host and value-model residuals.** The wasm host still
-   has no Node entry, and a bare function reference in a program body is not yet
-   a value a field can hold. Neither has blocked the recorded stage-1 IR phase,
-   so they follow fixed-point verification.
+5. **Close the remaining value-model residuals.** A bare function reference in
+   a program body (a code address rather than a closure) is not yet a value a
+   field can hold, and a value whose type is an intersection with a union is
+   still read as the whole union. The wasm host's Node entry is not one of
+   them: `test/wasm-host.test.ts` runs it and all 17 host tests pass. Neither
+   residual has blocked the recorded stage-1 IR phase, so they follow
+   fixed-point verification.
 
 Exit criterion for rung 4: a Node-built `blaze-1` builds the compiler from a
 clean checkout, `blaze-1` and `blaze-2` build the next stages, and the fixed-point

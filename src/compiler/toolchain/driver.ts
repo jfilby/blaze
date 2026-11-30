@@ -1713,7 +1713,8 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       }
       case "resolve":
       case "onFulfilled":
-      case "__promise_resolve": {
+      case "__promise_resolve":
+      case ".promise.resolve": {
         const arg = callArgs[0] as { type?: SemanticType; k?: string } | undefined;
         const argType = arg === undefined ? null : fieldOf(arg,"type") as SemanticType;
         const argKind = arg === undefined ? "" : String(fieldOf(arg,"k"));
@@ -1732,7 +1733,8 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       }
       case "reject":
       case "onRejected":
-      case "__promise_reject": {
+      case "__promise_reject":
+      case ".promise.reject": {
         const arg = callArgs[0] as { type?: SemanticType; k?: string } | undefined;
         const argType = arg === undefined ? null : fieldOf(arg,"type") as SemanticType;
         const argKind = arg === undefined ? "" : String(fieldOf(arg,"k"));

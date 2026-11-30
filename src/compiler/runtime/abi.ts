@@ -2325,6 +2325,7 @@ export const HANDLE_WRAPPER_SYMBOLS: readonly string[] = [
   "blaze_rt_object_set_list_from_handle",
   "blaze_rt_object_set_number_from_handle",
   "blaze_rt_object_set_ref_from_handle",
+  "blaze_rt_object_set_ref_from_handles",
   "blaze_rt_object_set_text_from_handle",
   "blaze_rt_to_text_from_handle",
   "blaze_rt_type_of_from_handle",
@@ -9858,6 +9859,9 @@ BlazeValue blaze_rt_object_set_text_from_handle(double handle, const char* field
 }
 BlazeValue blaze_rt_object_set_ref_from_handle(double handle, const char* field, BlazeValue value) {
   return blaze_rt_object_set_ref(blaze_value_from_dynamic(handle), field, value);
+}
+BlazeValue blaze_rt_object_set_ref_from_handles(double handle, const char* field, double value) {
+  return blaze_rt_object_set_ref(blaze_value_from_dynamic(handle), field, blaze_value_from_dynamic(value));
 }
 BlazeValue blaze_rt_object_set_list_from_handle(double handle, const char* field, const void* value) {
   return blaze_rt_object_set_list(blaze_value_from_dynamic(handle), field, value);

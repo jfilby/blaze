@@ -5709,11 +5709,14 @@ test("promise executors settle through their source-impossible names", async () 
     "function __promise_reject(value: number): number { return value + 2; }",
     "async function demo(): Promise<number> { return new Promise((resolve) => { resolve(__promise_resolve(3)); }); }",
     "async function failed(): Promise<number> { return new Promise((resolve, reject) => { reject(__promise_reject(4)); }); }",
-    "console.log(await demo());",
-    "console.log(await failed().catch(() => 7));",
+    "export async function show(): Promise<void> {",
+    "  console.log(await demo());",
+    "  console.log(await failed().catch(() => 7));",
+    "}",
+    "show();",
     "",
   ].join("\n");
-  const output = await agreesWithNode(source, {}, "machine");
+  const output = await agreesWithNode(source, {}, "machine", false);
   assert.equal(output.trim(), "4\n7", "the machine backend handles .promise.resolve and .promise.reject");
 });
 

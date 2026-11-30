@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { cSymbolName } from "../toolchain/c-names.ts";
 import { buildObject, describeMachineObject } from "../toolchain/ir-machine.ts";
 import { buildStandaloneRuntime } from "../runtime/standalone.ts";
 import { optimizeSemanticFunction } from "../semantics/optimize-ir.ts";
@@ -211,17 +212,18 @@ async function runOver(
   const built = await buildObject({ fn, contract, target: TARGET, callable: new Set(), objectPath: object });
   const count = options.n ?? ELEMENTS;
   const check = options.check ?? true;
+  const symbol = cSymbolName(symbolOf(contract));
   await writeFile(
     join(directory, "driver.c"),
     [
       "#include <stdio.h>",
       "#include <stdlib.h>",
-      `extern void ${symbolOf(contract)}(double* out, size_t out_length, long long n);`,
+      `extern void ${symbol}(double* out, size_t out_length, long long n);`,
       "int main(void) {",
       `  long long n = ${count};`,
       "  double* out = (double*)malloc(n * 8);",
       "  for (long long i = 0; i < n; i++) out[i] = (double)i;",
-      `  ${symbolOf(contract)}(out, n, n);`,
+      `  ${symbol}(out, n, n);`,
       ...(check
         ? [
             "  for (long long i = 0; i < n; i++) {",

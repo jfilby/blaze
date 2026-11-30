@@ -26171,6 +26171,12 @@ function promiseResolveName(payload: TypeExpr): string {
  */
 function settledBody(statements: readonly Statement[], payload: TypeExpr): Statement[] {
   const name = promiseResolveName(payload);
+  // An async function that returns a promise adopts it: the executor of that
+  // promise settles it, and the function answers the very same handle. Wrapping
+  // the handle in Promise.settle would settle a second promise with the bits of
+  // the handle rather than with the value the executor wrote.
+  const adopts = (expression: Expression): boolean => expression.k === "call" &&
+    (expression.name === "Promise" || ["Promise.resolve", "Promise.reject", "Promise.all", "Promise.allSettled"].includes(expression.name));
   function settle(statement: Statement): Statement {
     switch (statement.kind) {
       case "result":
@@ -26179,6 +26185,7 @@ function settledBody(statements: readonly Statement[], payload: TypeExpr): State
         if (payload.kind === "void" || (fieldOf(statement, "value") as Expression) === null || (fieldOf(statement, "value") as Expression).k === "null") {
           return { kind: "result", value: { k: "call", name: "Promise.settle.nothing", args: [] }, line: Number(fieldOf(statement, "line")) };
         }
+        if (adopts(fieldOf(statement, "value") as Expression)) return statement;
         // The settle call is the value the function answers, not a side effect
         // it performs before falling through to the settle-nothing a body that
         // ends without a return gets: keeping it as an expression made every

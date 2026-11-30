@@ -1833,8 +1833,11 @@ function oneCallProblems(prefix: string, call: SemanticCall, context: Context): 
   // type the read fixed, and the service moves bytes.
   const listService = builtinFlag && (callee === "array.copy" || callee === "array.join");
   // A state cell holds whatever the module value is: the type the getter
-  // states, boxed or cast at the call.
+  // states, boxed or cast at the call. A wide number is kept as its decimal
+  // text, so its read states the wide type instead of the cell's dynamic word.
   const stateCell = builtinFlag && callee === "blaze_rt_state_set";
+  const wideStateRead = builtinFlag && callee === "blaze_rt_state_get" &&
+    isWideType(fieldOf(call, "returns") as SemanticType);
   // Variable-arity builtins may carry more types than arguments; that is expected.
   for (let index = 0; index < params.length; index += 1) {
     const parameter = contractType(params[index]);
@@ -1885,7 +1888,7 @@ function oneCallProblems(prefix: string, call: SemanticCall, context: Context): 
     isReference(fieldOf(call, "returns") as SemanticType);
   if (returned === null) {
     problems.push(`${prefix}${callee} declares a return type that is not a type`);
-  } else if (!carried && !anyValue && !typeEquals(returned, fieldOf(call, "returns") as SemanticType)) {
+  } else if (!carried && !anyValue && !wideStateRead && !typeEquals(returned, fieldOf(call, "returns") as SemanticType)) {
     // A settle function answers nothing, and a deep copy answers the type of
     // the value it copied: the builtin's untyped reference only says it takes
     // any value, not what it hands back.
