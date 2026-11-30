@@ -773,6 +773,9 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     return [
       `const size_t ${name}_length = (size_t)(${count});`,
       `${written}* ${name} = (${written}*)((unsigned char*)(${base}) + (size_t)(${offset}));`,
+      // A window borrows its bytes, but JSON counts the elements the view
+      // reaches rather than the whole block behind it.
+      `${RUNTIME_NAME}_array_view(${name}, ${name}_length * sizeof(${written}));`,
     ];
   }
 
