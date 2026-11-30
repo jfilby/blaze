@@ -88,10 +88,33 @@ function setFieldOn(value: unknown, key: string, next: unknown): void {
 /** The ways a block may end. A block that ends in none of them ends nowhere. */
 const TERMINATOR_KINDS: Record<string, true> = { next: true, return: true, jump: true, unreachable: true };
 
+/** The compiler-provided calls that do not hand control back to their caller. */
+const NON_RETURNING_BUILTINS: ReadonlySet<string> = new Set([
+  "process.exit",
+  "Bun.serve",
+  "http.serve",
+  "http.serveSettings",
+  "http.serveTls",
+]);
+
+/** Whether a call is one of the compiler's known non-returning builtins. */
+function callNeverReturns(call: SemanticCall): boolean {
+  return fieldOf(call, "builtin") === true && NON_RETURNING_BUILTINS.has(String(fieldOf(call, "callee")));
+}
+
+/** Whether a value is the literal truth `true` or the literal number `1`. */
+function literalTrue(value: SemanticValue): boolean {
+  if (value.k === "bool") return fieldOf(value, "value") === true;
+  return value.k === "const" &&
+    (isNumber(value.type) || isBoolean(value.type)) &&
+    String(fieldOf(value, "text")) === "1";
+}
+
 /**
  * Whether a block's last statement is one that leaves whatever its test says:
- * an `if` with an arm on each side and each arm leaving, or a `raise`. It is
- * the proof a block ending where nothing arrives has to carry, so that the
+ * an `if` with a real arm on each side and each arm leaving, a `raise`, a
+ * constant-true loop marked never-exits, or a known non-returning builtin. It
+ * is the proof a block ending where nothing arrives has to carry, so that the
  * claim is checked here rather than trusted from the text that made it.
  */
 function endsByLeaving(block: SemanticBlock): boolean {
@@ -99,11 +122,10 @@ function endsByLeaving(block: SemanticBlock): boolean {
   const last = statements[statements.length - 1];
   if (last === undefined) return false;
   if (last.k === "raise") return true;
-  // A call at the end of a value-returning body is one that never returns in a
-  // source that type checks: otherwise the body would have to return a value.
-  if (last.k === "call") return true;
-  if (last.k === "loop" && (fieldOf(last, "loop") as SemanticLoop).kind === "while" && fieldOf(fieldOf(last, "loop"), "neverExits") === true) {
-    return true;
+  if (last.k === "call") return callNeverReturns(fieldOf(last, "call") as SemanticCall);
+  if (last.k === "loop") {
+    const loop = fieldOf(last, "loop") as SemanticLoop;
+    return loop.kind === "while" && fieldOf(loop, "neverExits") === true && literalTrue(loop.condition);
   }
   if (last.k !== "if") return false;
   const thenBlock = fieldOf(last, "then") as SemanticBlock;
@@ -113,9 +135,11 @@ function endsByLeaving(block: SemanticBlock): boolean {
     String(fieldOf(branch, "terminator")?.k) !== "next" || endsByLeaving(branch);
   if (!leaves(thenBlock)) return false;
   const otherwise = fieldOf(last, "otherwise") as SemanticBlock | null;
-  // A test with no else that returns in its then is exhaustive in a source that
-  // type checks: the switch over a literal union it came from covers every arm.
-  return otherwise === null || leaves(otherwise);
+  // Without an else, control can continue when the test is false. A source
+  // type checker may know a switch covered a literal union, but that fact is
+  // not in this IR; only a real else arm (or another leaving statement in it)
+  // proves the fallthrough path leaves as well.
+  return otherwise !== null && leaves(otherwise);
 }
 
 /** The effects a call may say it has, as the contract language names them. */
@@ -2424,11 +2448,10 @@ function returnProblems(fn: SemanticFunction, context: Context, tree: Tree): str
       continue;
     }
     if (value === null) {
-      // A body whose last statement is a call declares a value but ends by
-      // raising: in a source that type checks, a call that falls through a
-      // value-returning function is one that never returns. The resolver wrote
-      // the bare return for a body with no `result`, so read the last call as
-      // the leaving it is rather than a missing value.
+      // A body whose last statement leaves needs no value after it. The resolver
+      // writes a bare return for a body with no `result`, so a known
+      // non-returning builtin (or another proved leaving statement) explains
+      // that return; an ordinary call that hands control back does not.
       const statements = fieldOf(block, "statements") as readonly SemanticStatement[];
       const last = statements[statements.length - 1];
       // A lifted arrow answers through its capture box: the value a branch
@@ -2441,7 +2464,7 @@ function returnProblems(fn: SemanticFunction, context: Context, tree: Tree): str
       // A lifted arrow's early returns hand back nothing even where its source
       // inferred a value from its last expression.
       const lifted = String(fieldOf(fn, "symbol")).startsWith("__closure_");
-      if (last?.k !== "call" && !boxedAnswer && !lifted && !endsByLeaving(block)) {
+      if (!boxedAnswer && !lifted && !endsByLeaving(block)) {
         problems.push(`${where}the body returns nothing and is declared to return a ${typeText(returns)}`);
       }
       continue;

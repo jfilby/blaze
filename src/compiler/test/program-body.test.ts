@@ -1388,11 +1388,10 @@ test("a pattern names the elements of a value", async () => {
   assert.equal(delivered.stdout, expected.stdout, "the built program names the elements node names");
 });
 
-test("a function that falls off the end of a path is given an empty return", () => {
-  // The other half of the rule: an `if` with one arm that returns is not a
-  // function that returns from every path. The path that falls off the end of
-  // the body is read as a return of nothing, rather than as a refusal or as an
-  // answer with a register's contents, and the verifier accepts it.
+test("a value-returning function may not fall off the end of a path", () => {
+  // An `if` with one arm that returns still has a falling-through path. A void
+  // function may return nothing there; a value-returning function is refused
+  // rather than handed an answer it never computed.
   const source = [
     "const reach = 8;",
     "function maybe(x: number): number {",
@@ -1406,15 +1405,26 @@ test("a function that falls off the end of a path is given an empty return", () 
   const phase = phaseOf("typescript", { "main.ts": source }, "main.ts");
   const functions = Object.fromEntries(phase.program.files.flatMap((file) => Object.entries(file.functions)));
   const context = { objectNames: phase.objectNames, functions, language: "typescript" };
-  // The function reads no value the program holds: it is the module's, and the
-  // path that falls off the end is the one its entry block returns nothing on.
   const maybe = resolveFunction(functions["maybe"] as FunctionContract, context);
-  assert.deepEqual(semanticFunctionProblems(maybe), []);
+  const problems = semanticFunctionProblems(maybe);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0] ?? "", /the body returns nothing and is declared to return a f64/);
   const branch = maybe.entry.statements[0];
   assert.equal(branch?.k, "if");
   if (branch?.k === "if") assert.equal(branch.then.terminator.k, "return");
   assert.equal(maybe.entry.terminator.k, "return");
   assert.equal(maybe.entry.terminator.k === "return" ? maybe.entry.terminator.value : "not a return", null);
+
+  const voidPhase = phaseOf("typescript", {
+    "main.ts": "function maybe(x: number): void { if (x > 0) return; }\nmaybe(1);\n",
+  }, "main.ts");
+  const voidFunctions = Object.fromEntries(voidPhase.program.files.flatMap((file) => Object.entries(file.functions)));
+  const voidMaybe = resolveFunction(voidFunctions["maybe"] as FunctionContract, {
+    objectNames: voidPhase.objectNames,
+    functions: voidFunctions,
+    language: "typescript",
+  });
+  assert.deepEqual(semanticFunctionProblems(voidMaybe), [], "the same falling path is valid when the function returns void");
 });
 
 test("a block that ends where nothing arrives is proved rather than believed", () => {

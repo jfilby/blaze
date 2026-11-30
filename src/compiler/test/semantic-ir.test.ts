@@ -23,6 +23,8 @@ import {
   typeText,
   valueKind,
   wholeOf,
+  type SemanticBlock,
+  type SemanticCall,
   type SemanticFunction,
   type SemanticProgram,
   type SemanticType,
@@ -31,7 +33,8 @@ import {
 import { resolveProgram } from "../semantics/ir-resolve.ts";
 import { resolveFunction } from "../semantics/ir-function.ts";
 import { semanticFunctionProblems, semanticIrProblems, validateSemanticProgram } from "../semantics/ir-validate.ts";
-import { parseType } from "../semantics/contract.ts";
+import { builtinFor } from "../semantics/builtins.ts";
+import { contractText, parseType } from "../semantics/contract.ts";
 import { generateFunctionC } from "../toolchain/ir-c.ts";
 import { markParallelLoops } from "../semantics/parallel.ts";
 import {
@@ -59,6 +62,7 @@ function resolved(files: Record<string, string>): { program: SemanticProgram; co
 const NUMBER = { kind: "primitive", name: "f64" } as const;
 const USIZE = { kind: "primitive", name: "usize" } as const;
 const I64 = { kind: "primitive", name: "i64" } as const;
+const BOOL = { kind: "primitive", name: "bool" } as const;
 
 /** The IR the compiler resolves for one function of a source. */
 function irOf(files: Record<string, string>, name: string): string {
@@ -68,6 +72,48 @@ function irOf(files: Record<string, string>, name: string): string {
   const contract = contracts.find(([, one]) => one.function.name === name);
   assert.ok(contract !== undefined, `${name} is a function of the program`);
   return printSemanticFunction(resolveFunction(contract[1], context));
+}
+
+/** A function whose body is supplied directly by a validator regression. */
+function functionOf(entry: SemanticBlock, returns: SemanticType, params: SemanticFunction["params"] = []): SemanticFunction {
+  return {
+    name: "subject",
+    symbol: "subject",
+    params,
+    returns,
+    requires: [],
+    ensures: [],
+    effects: [],
+    allocates: false,
+    prints: false,
+    readsArgv: false,
+    objects: {},
+    calls: [],
+    entry,
+  };
+}
+
+/** A call written the way the resolver writes one of the compiler's builtins. */
+function builtinCall(name: string, args: SemanticValue[]): SemanticCall {
+  const builtin = builtinFor(name);
+  assert.ok(builtin !== null, `${name} is a compiler builtin`);
+  const returns = builtin.returns;
+  return {
+    callee: name,
+    signature: {
+      name,
+      symbol: name,
+      params: builtin.params.map((type, at) => ({ name: `argument${at}`, type: contractText(type) })),
+      returns: contractText(returns),
+    },
+    args,
+    argTypes: [...builtin.params],
+    returns,
+    effects: [...(builtin.effects ?? [])],
+    ownership: returns.kind === "ref" || returns.kind === "slice" ? "owned" : "none",
+    retain: false,
+    builtin: true,
+  };
 }
 
 test("a local text field keeps its text shape when a pair layout is recovered", () => {
@@ -596,6 +642,157 @@ test("an infinite loop keeps its never-exits proof through IR text", () => {
   const read = parseSemanticFunction(printed, phase.program);
   assert.deepEqual(semanticFunctionProblems(read), [], "the unreachable entry still has its proof");
   assert.deepEqual(read.entry, fn.entry);
+});
+
+test("a never-exits marker requires a literal true condition", () => {
+  const conditions: { name: string; value: SemanticValue; leaves: boolean }[] = [
+    { name: "boolean true", value: { k: "bool", type: BOOL, value: true }, leaves: true },
+    { name: "literal true", value: { k: "const", type: BOOL, text: "1" }, leaves: true },
+    { name: "literal one", value: { k: "const", type: NUMBER, text: "1" }, leaves: true },
+    { name: "boolean false", value: { k: "bool", type: BOOL, value: false }, leaves: false },
+    { name: "literal false", value: { k: "const", type: BOOL, text: "0" }, leaves: false },
+    { name: "literal zero", value: { k: "const", type: NUMBER, text: "0" }, leaves: false },
+    { name: "literal two", value: { k: "const", type: NUMBER, text: "2" }, leaves: false },
+    { name: "dynamic truth", value: { k: "local", type: NUMBER, name: "n" }, leaves: false },
+  ];
+  for (const condition of conditions) {
+    const entry: SemanticBlock = {
+      id: "entry",
+      releases: [],
+      statements: [{
+        k: "loop",
+        line: 1,
+        loop: {
+          kind: "while",
+          condition: condition.value,
+          neverExits: true,
+          header: "b1",
+          exit: "entry",
+          body: { id: "b2", releases: [], statements: [], terminator: { k: "next" } },
+        },
+      }],
+      terminator: { k: "unreachable" },
+    };
+    const fn = functionOf(entry, { kind: "void" }, [{ kind: "value", name: "n", mutable: false, type: NUMBER }]);
+    assert.deepEqual(
+      semanticFunctionProblems(fn),
+      condition.leaves ? [] : ["subject: entry: the block ends where nothing arrives, but nothing in it leaves"],
+      condition.name,
+    );
+  }
+});
+
+test("only known non-returning builtins make a trailing call leave", () => {
+  const returning: SemanticCall = {
+    callee: "h",
+    signature: { name: "h", symbol: "h", params: [], returns: "f64" },
+    args: [],
+    argTypes: [],
+    returns: NUMBER,
+    effects: [],
+    ownership: "none",
+    retain: false,
+    builtin: false,
+  };
+  const calls: { name: string; call: SemanticCall; leaves: boolean }[] = [
+    { name: "ordinary function", call: returning, leaves: false },
+    { name: "returning builtin", call: builtinCall("Math.abs", [{ k: "const", type: NUMBER, text: "1" }]), leaves: false },
+    { name: "process.exit", call: builtinCall("process.exit", [{ k: "const", type: NUMBER, text: "0" }]), leaves: true },
+    { name: "http.serve", call: builtinCall("http.serve", [{ k: "const", type: USIZE, text: "8080" }]), leaves: true },
+  ];
+  for (const candidate of calls) {
+    for (const kind of ["return", "unreachable"] as const) {
+      const entry: SemanticBlock = {
+        id: "entry",
+        releases: [],
+        statements: [{ k: "call", call: candidate.call, line: 1 }],
+        terminator: kind === "return" ? { k: "return", value: null } : { k: "unreachable" },
+      };
+      const expected = candidate.leaves
+        ? []
+        : [kind === "return"
+          ? "subject: entry: the body returns nothing and is declared to return a f64"
+          : "subject: entry: the block ends where nothing arrives, but nothing in it leaves"];
+      assert.deepEqual(semanticFunctionProblems(functionOf(entry, NUMBER)), expected, `${candidate.name} with ${kind}`);
+    }
+  }
+});
+
+test("an if without an else does not prove that every path leaves", () => {
+  const branch: SemanticBlock = {
+    id: "b1",
+    releases: [],
+    statements: [],
+    terminator: { k: "return", value: { k: "const", type: NUMBER, text: "7" } },
+  };
+  for (const kind of ["return", "unreachable"] as const) {
+    const entry: SemanticBlock = {
+      id: "entry",
+      releases: [],
+      statements: [{ k: "if", condition: { k: "local", type: NUMBER, name: "n" }, then: branch, otherwise: null, line: 1 }],
+      terminator: kind === "return" ? { k: "return", value: null } : { k: "unreachable" },
+    };
+    const expected = kind === "return"
+      ? ["subject: entry: the body returns nothing and is declared to return a f64"]
+      : ["subject: entry: the block ends where nothing arrives, but nothing in it leaves"];
+    assert.deepEqual(
+      semanticFunctionProblems(functionOf(entry, NUMBER, [{ kind: "value", name: "n", mutable: false, type: NUMBER }])),
+      expected,
+    );
+  }
+
+  const exhaustive = structuredClone(branch);
+  exhaustive.id = "b2";
+  const entry: SemanticBlock = {
+    id: "entry",
+    releases: [],
+    statements: [{ k: "if", condition: { k: "local", type: NUMBER, name: "n" }, then: branch, otherwise: exhaustive, line: 1 }],
+    terminator: { k: "unreachable" },
+  };
+  assert.deepEqual(
+    semanticFunctionProblems(functionOf(entry, NUMBER, [{ kind: "value", name: "n", mutable: false, type: NUMBER }])),
+    [],
+    "a real else whose arm returns still proves the block leaves",
+  );
+});
+
+test("resolved bodies reject missing returns and keep real defaults and non-returning calls", () => {
+  const cases: { name: string; source: string; valid: boolean }[] = [
+    {
+      name: "trailing ordinary call",
+      source: "function h(): number { return 7; } function f(): number { h(); } f();",
+      valid: false,
+    },
+    {
+      name: "if without else",
+      source: "function f(x: number): number { if (x > 0) { return 7; } } f(1);",
+      valid: false,
+    },
+    {
+      name: "switch without default",
+      source: "function f(x: number): number { switch (x) { case 0: return 7; case 1: return 8; } } f(0);",
+      valid: false,
+    },
+    {
+      name: "switch with default",
+      source: "function f(x: number): number { switch (x) { case 0: return 7; default: return 8; } } f(0);",
+      valid: true,
+    },
+    {
+      name: "process.exit",
+      source: "function f(): number { process.exit(0); } f();",
+      valid: true,
+    },
+  ];
+  for (const candidate of cases) {
+    const phase = phaseOf("typescript", { "main.ts": candidate.source }, "main.ts");
+    const problems = semanticFunctionProblems(semanticsOf(phase).f as SemanticFunction);
+    if (candidate.valid) assert.deepEqual(problems, [], candidate.name);
+    else {
+      assert.equal(problems.length, 1, candidate.name);
+      assert.match(problems[0] ?? "", /the body returns nothing and is declared to return a f64/, candidate.name);
+    }
+  }
 });
 
 test("a kernel launch says the grid it is launched on, and reads it back", () => {
