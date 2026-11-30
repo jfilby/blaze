@@ -629,6 +629,7 @@ const TRUTH: SemanticType = { kind: "primitive", name: "bool" };
 
 /** The type a number is written in when the format reads it as a double. */
 const F64_TYPE: SemanticType = { kind: "primitive", name: "f64" };
+const I32_TYPE: SemanticType = { kind: "primitive", name: "i32" };
 
 /** The type a whole number is widened to when it is handed to the runtime. */
 const I64_TYPE: SemanticType = { kind: "primitive", name: "i64" };
@@ -3605,16 +3606,11 @@ class Body {
         return F64_TYPE;
         return F64_TYPE;
       case "JSON.parse": {
-        // The text is the offset of its bytes, which is what the service
-        // reads. The C ABI carries it as a double because everything on that
-        // side of the wall is a double; this ABI has a pointer of its own,
-        // and every other service of the table that takes a text takes it
-        // that way.
-        const text = argument(0);
-        if (!isTextType(fieldOf(text,"type") as SemanticType)) {
-          unreachable("parse JSON of something that is not a text", this.name, this.candidate);
-        }
-        this.value(text, TEXT);
+        // The service takes a tagged record, the way the C ABI takes a tagged
+        // value: a text is read as its bytes, and a number, a truth, a nothing
+        // or a boxed value is read as the text the language writes it as. The
+        // compiler knows the tag from the type and writes it into the record.
+        this.taggedValue(argument(0));
         this.callService("blaze_rt_json_parse");
         this.taggedResult();
         return DYNAMIC_TYPE;
@@ -3634,6 +3630,15 @@ class Body {
         } else if (isNumber(fieldOf(value,"type") as SemanticType)) {
           this.value(value, F64_TYPE);
           this.callService("blaze_rt_box_number");
+        } else if (String(fieldOf(fieldOf(value,"type"),"kind")) === "primitive" &&
+                   String(fieldOf(fieldOf(value,"type"),"name")) === "bool") {
+          // A truth is not a number: it is boxed under the boolean handle kind
+          // so the runtime writes true or false rather than one and zero.
+          this.value(value, I32_TYPE);
+          this.callService("blaze_rt_box_bool");
+        } else if (String(fieldOf(value,"k")) === "nothing") {
+          // Nothing is null, not a zero the runtime would write as a number.
+          this.callService("blaze_rt_box_null");
         } else {
           this.taggedValue(value);
         }

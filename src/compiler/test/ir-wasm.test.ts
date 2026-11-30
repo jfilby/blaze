@@ -11,6 +11,7 @@ import { test } from "node:test";
 
 import { join } from "node:path";
 import { buildModule, moduleBytes } from "../toolchain/ir-wasm.ts";
+import { moduleServices } from "../toolchain/wasm.ts";
 import { programWithSemantics } from "./phase.ts";
 import { run } from "../core/process.ts";
 import { encodeRunRequest, type TestVector } from "../toolchain/verifier.ts";
@@ -1225,6 +1226,34 @@ function wideShifted(type: SemanticType, op: "shl" | "shr", left: string, right:
     },
   };
 }
+
+test("stringify boxes a truth and a nothing with the runtime's own boxes", () => {
+  // A truth is not a number and a nothing is not a zero: the runtime has a box
+  // for each, and the module has to reach for those boxes rather than write a
+  // number tag the host would read back as a one and a zero.
+  const files = {
+    "main.ts":
+      'import { truth, falsehood, nothing } from "./lib.ts";\ntruth(); falsehood(); nothing();\n',
+    "lib.ts":
+      "export function truth(): string { return JSON.stringify(true); }\n" +
+      "export function falsehood(): string { return JSON.stringify(false); }\n" +
+      "export function nothing(): string { return JSON.stringify(null); }\n",
+  };
+  const { program, semantics } = programWithSemantics("typescript", files, "main.ts");
+  const functions = program.files.find((f) => f.path === "lib.ts")?.functions;
+  assert.ok(functions !== undefined, "the entry program imports the functions under test");
+  for (const [name, symbol] of [
+    ["truth", "blaze_rt_box_bool"],
+    ["falsehood", "blaze_rt_box_bool"],
+    ["nothing", "blaze_rt_box_null"],
+  ] as const) {
+    const contract = functions[name];
+    assert.ok(contract !== undefined, `${name} has a contract`);
+    const services = moduleServices(moduleBytes(semantics[name] as SemanticFunction, contract));
+    assert.ok(services.includes(symbol), `${name} reaches for ${symbol}: ${services.join(", ")}`);
+    assert.ok(services.includes("blaze_rt_json_stringify"), `${name} reaches the stringify service`);
+  }
+});
 
 test("a module imports the host's memory and nothing else", () => {
   // The whole of what a module can reach is its own arithmetic and the memory the

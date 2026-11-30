@@ -13,9 +13,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { writeFile } from "node:fs/promises";
 import { buildModule, describeModule, moduleBytes } from "../toolchain/ir-wasm.ts";
 import { boundaryProblems, moduleServices } from "../toolchain/wasm.ts";
-import { HOST_SERVICES } from "../toolchain/wasm-host-runtime.ts";
+import {
+  EXPOSED_SERVICES,
+  HOST_SERVICES,
+  IMPLEMENTED_SERVICES,
+  hostRuntimeSource,
+  hostServiceBySymbol,
+} from "../toolchain/wasm-host-runtime.ts";
+import { HANDLE_KINDS, VALUE_TAGS } from "../runtime/value-abi.ts";
 import { programWithSemantics } from "./phase.ts";
 import { run } from "../core/process.ts";
 import type { FunctionContract } from "../core/types.ts";
@@ -291,4 +300,83 @@ test("the listing names every instruction of the code section", async () => {  c
   assert.match(listing, /local\.get/, "the listing names an instruction of the body");
   assert.match(listing, /f64\.add/, "the listing names the arithmetic of the body");
   assert.ok(!listing.includes("unknown opcode"), "every instruction of the body is named");
+});
+
+/**
+ * The host as the module sees it: generated from the runtime, imported as a
+ * module, and handed a memory of its own. The cases below drive the services
+ * directly, because a tagged record is what crosses the wasm boundary.
+ */
+async function runtimeFor(services: readonly string[]): Promise<{ host: Record<string, any>; memory: { buffer: ArrayBuffer } }> {
+  const directory = await scratch("blaze-host-json-");
+  const path = join(directory, "host.mjs");
+  await writeFile(path, hostRuntimeSource(services), "utf8");
+  const host = (await import(pathToFileURL(path).href)) as Record<string, any>;
+  const engine = globalThis as unknown as { WebAssembly: { Memory: new (shape: { initial: number }) => { buffer: ArrayBuffer } } };
+  const memory = new engine.WebAssembly.Memory({ initial: 2 });
+  (host["setMemory"] as (value: unknown) => void)(memory);
+  return { host, memory };
+}
+
+test("blaze_rt_box_bool is named by every part of the wasm host ABI", () => {
+  assert.ok(EXPOSED_SERVICES.includes("blaze_rt_box_bool"), "the module may ask for the service");
+  assert.ok(IMPLEMENTED_SERVICES.includes("blaze_rt_box_bool"), "the host implements the service");
+  const service = hostServiceBySymbol("blaze_rt_box_bool");
+  assert.ok(service !== null, "the table names the service");
+  assert.deepEqual([...service.params], ["i32"], "the truth crosses as an int");
+  assert.equal(service.result, "i32", "the answer crosses as a tagged record");
+  const source = hostRuntimeSource(["blaze_rt_box_bool"]);
+  assert.match(source, /export function blaze_rt_box_bool\(truth\)/);
+  assert.match(source, new RegExp(`kind: "bool", number: truth !== 0 \\? 1 : 0 \\}\\), ${HANDLE_KINDS.boolean}\\)`));
+});
+
+test("json.parse reads tagged numbers, truths, nothings and boxed values as text", async () => {
+  const { host, memory } = await runtimeFor([
+    "blaze_rt_allocate",
+    "blaze_rt_json_parse",
+    "blaze_rt_box_number",
+    "blaze_rt_box_bool",
+    "blaze_rt_box_null",
+    "blaze_rt_box_string",
+  ]);
+  const bytes = new TextEncoder();
+  const decoder = new TextDecoder();
+  const textAt = (address: number): string => {
+    const raw = new Uint8Array(memory.buffer);
+    let end = address;
+    while (raw[end] !== 0) end += 1;
+    return decoder.decode(raw.subarray(address, end));
+  };
+  const allocate = (count: number): number => Number(host["blaze_rt_allocate"](BigInt(count)));
+  const text = (written: string): number => {
+    const encoded = bytes.encode(written);
+    const address = allocate(encoded.length + 1);
+    new Uint8Array(memory.buffer, address, encoded.length + 1).set(encoded);
+    return address;
+  };
+  const tagged = (payload: number, tag: number, kind: number): number => {
+    const address = allocate(16);
+    const data = new DataView(memory.buffer);
+    data.setFloat64(address, payload, true);
+    data.setInt32(address + 8, tag, true);
+    data.setInt32(address + 12, kind, true);
+    return address;
+  };
+  const parsedText = (address: number): string =>
+    textAt(Number(host["blaze_rt_to_text"](Number(host["blaze_rt_json_parse"](address)))));
+
+  assert.equal(
+    parsedText(tagged(text('{"a":1}'), VALUE_TAGS.handle, HANDLE_KINDS.string)),
+    '{"a":1}',
+    "a text keeps its bytes",
+  );
+  assert.equal(parsedText(tagged(16, VALUE_TAGS.number, 0)), "16", "a number is written in decimal");
+  assert.equal(parsedText(tagged(1, VALUE_TAGS.boolean, 0)), "true", "a truth is written as true");
+  assert.equal(parsedText(tagged(0, VALUE_TAGS.boolean, 0)), "false", "a falsehood is written as false");
+  assert.equal(parsedText(tagged(0, VALUE_TAGS.null, 0)), "null", "a nothing is written as null");
+  assert.equal(parsedText(Number(host["blaze_rt_box_number"](7))), "7", "a boxed number goes through to-text");
+  assert.equal(parsedText(Number(host["blaze_rt_box_bool"](1))), "true", "a boxed truth goes through to-text");
+  assert.equal(parsedText(Number(host["blaze_rt_box_bool"](0))), "false", "a boxed falsehood goes through to-text");
+  assert.equal(parsedText(Number(host["blaze_rt_box_null"]())), "null", "a boxed nothing goes through to-text");
+  assert.equal(parsedText(Number(host["blaze_rt_box_string"](text('"hi"')))), "hi", "a boxed text goes through to-text");
 });

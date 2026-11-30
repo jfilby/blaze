@@ -133,6 +133,7 @@ export const EXPOSED_SERVICES: readonly string[] = [
   "blaze_rt_dyn_array_new",
   "blaze_rt_is_array",
   "blaze_rt_box_number",
+  "blaze_rt_box_bool",
   "blaze_rt_box_string",
   "blaze_rt_box_null",
   "blaze_rt_array_push",
@@ -474,6 +475,13 @@ export const HOST_SERVICES: readonly HostService[] = [
     "symbol": "blaze_rt_box_number",
     "params": [
       "f64"
+    ],
+    "result": "i32"
+  },
+  {
+    "symbol": "blaze_rt_box_bool",
+    "params": [
+      "i32"
     ],
     "result": "i32"
   },
@@ -1934,8 +1942,25 @@ export function blaze_rt_argv(index) {
   {
     service: "blaze_rt_json_parse",
     source: `
-export function blaze_rt_json_parse(text) {
-  const source = new TextDecoder().decode(textBytes(text));
+export function blaze_rt_json_parse(address) {
+  /* The service takes a tagged value, as the C ABI does. A text keeps its
+     bytes; the other tags are read as the text JavaScript would parse: a
+     number in decimal, a truth as true or false, and a nothing as null. A
+     handle the runtime boxes is read through the runtime's own to-text, so a
+     boxed number, truth, text or null says what the language writes it as. */
+  const tagged = taggedValueAt(address);
+  let source;
+  if (tagged.tag === ${VALUE_TAGS.number}) source = formatNumber(tagged.payload);
+  else if (tagged.tag === ${VALUE_TAGS.boolean}) source = tagged.payload !== 0 ? "true" : "false";
+  else if (tagged.tag === ${VALUE_TAGS.null}) source = "null";
+  else if (tagged.kind === ${HANDLE_KINDS.string}) {
+    /* A text the compiler wrote holds the offset of its bytes, while a text
+       the runtime boxed holds the handle its entry was registered under. */
+    const boxed = dynLookup(tagged.payload);
+    source = boxed !== null && boxed.kind === "text"
+      ? boxed.text
+      : new TextDecoder().decode(textBytes(tagged.payload));
+  } else source = new TextDecoder().decode(textBytes(blaze_rt_to_text(address)));
   try {
     return writeTaggedHandle(dynRegister({ kind: "value", value: JSON.parse(source) }), ${HANDLE_KINDS.object});
   } catch (error) {
@@ -1997,6 +2022,16 @@ export function blaze_rt_is_array(value) {
     source: `
 export function blaze_rt_box_number(value) {
   return writeTaggedHandle(dynRegister({ kind: "number", number: value }), ${HANDLE_KINDS.number});
+}
+`,
+  },
+  {
+    /* A truth is boxed under BLAZE_HANDLE_BOOLEAN, the kind the value ABI gives
+       a boolean handle. Both the module and the host read the same entry. */
+    service: "blaze_rt_box_bool",
+    source: `
+export function blaze_rt_box_bool(truth) {
+  return writeTaggedHandle(dynRegister({ kind: "bool", number: truth !== 0 ? 1 : 0 }), ${HANDLE_KINDS.boolean});
 }
 `,
   },
@@ -3049,7 +3084,16 @@ export function hostRuntimeSource(services: readonly string[], config?: WasmHost
   if (hash.length > 0) parts.push(RUNTIME_HASH);
   for (const part of RUNTIME_SERVICES) {
     if (part.service === null) continue;
-    if (!wanted.has(part.service)) continue;
+    /* A parse reads a boxed value through to-text and reports bad input through
+       raise, both the runtime's own: the host needs those services even when
+       the module never imports them directly. */
+    if (
+      !wanted.has(part.service) &&
+      !(
+        wanted.has("blaze_rt_json_parse") &&
+        (part.service === "blaze_rt_to_text" || part.service === "blaze_rt_raise")
+      )
+    ) continue;
     parts.push(part.source);
   }
   return parts.join("\n");
@@ -3099,6 +3143,7 @@ export const IMPLEMENTED_SERVICES: readonly string[] = [
   "blaze_rt_dyn_array_new",
   "blaze_rt_is_array",
   "blaze_rt_box_number",
+  "blaze_rt_box_bool",
   "blaze_rt_box_string",
   "blaze_rt_box_null",
   "blaze_rt_array_push",
