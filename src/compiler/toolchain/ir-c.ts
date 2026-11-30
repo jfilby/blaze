@@ -2569,14 +2569,25 @@ class FunctionEmitter {
     if (fieldOf(value,"view") !== null) {
       const base = this.raw(fieldOf(fieldOf(value,"view"),"of"), depth);
       const offset = this.raw(fieldOf(fieldOf(value,"view"),"offset"), depth);
-      return `(((${element}*)((char*)(${base}) + (size_t)(${offset}) * sizeof(${element}))))`;
+      const count = fieldOf(value,"count");
+      const view = this.temporary(`${element}_view`);
+      // A window borrows the bytes of the block it looks into. Registering its
+      // exact length is what lets a layout serializer count its elements: the
+      // base pointer's own registration describes the whole array instead.
+      const register = count === null
+        ? ""
+        : ` blaze_rt_array_view(${view}, (size_t)(${this.raw(count, depth)}) * sizeof(${element}));`;
+      return (
+        `({ ${element}* ${view} = (${element}*)((char*)(${base}) + (size_t)(${offset}) * sizeof(${element}));` +
+        `${register} ${view}; })`
+      );
     }
     if (fieldOf(value,"count") !== null) {
       const count = this.raw(fieldOf(value,"count"), depth);
       const block = this.temporary(`${element}_block`);
       return (
         `({ const size_t ${block}_length = (size_t)(${count}); ` +
-        `${element}* ${block} = (${element}*)${RUNTIME_NAME}_allocate(${block}_length * sizeof(${element})); ` +
+        `${element}* ${block} = (${element}*)${RUNTIME_NAME}_array_new(${block}_length, sizeof(${element})); ` +
         `if (${block} == NULL) ${RUNTIME_NAME}_raise("out of memory"); ${block}; })`
       );
     }

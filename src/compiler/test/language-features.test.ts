@@ -3277,6 +3277,23 @@ test("JSON stringifies a shaped record held in a local", async () => {
   }
 });
 
+test("JSON serializes a typed-array view at the exact view length", async () => {
+  // A subarray borrows the base block, so the runtime must count the view's own
+  // elements rather than the whole block behind it.
+  const source = [
+    "interface Data { bytes: number[] }",
+    "export function demo(): string {",
+    "  const bytes = new Float64Array([1, 2, 3, 4, 5]);",
+    "  const data: Data = { bytes: Array.from(bytes.subarray(1, 3)) };",
+    "  return JSON.stringify(data);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), '{"bytes":[2,3]}');
+});
+
 test("JSON stringifies an awaited shaped record", async () => {
   const source = [
     "async function make(): Promise<{ n: number }> { return { n: 7 }; }",
