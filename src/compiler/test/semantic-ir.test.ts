@@ -515,6 +515,18 @@ test("a program round trips through the text a model may write it in", () => {
   assert.deepEqual(read.entry.releases, program.entry.releases);
 });
 
+test("an infinite loop keeps its never-exits proof through IR text", () => {
+  const phase = phaseOf("typescript", {
+    "main.ts": "function spin(): void { for (;;) {} }\nspin();\n",
+  }, "main.ts");
+  const fn = semanticsOf(phase).spin as SemanticFunction;
+  const printed = printSemanticFunction(fn);
+  assert.match(printed, /while .* never header/);
+  const read = parseSemanticFunction(printed, phase.program);
+  assert.deepEqual(semanticFunctionProblems(read), [], "the unreachable entry still has its proof");
+  assert.deepEqual(read.entry, fn.entry);
+});
+
 test("a kernel launch says the grid it is launched on, and reads it back", () => {
   const { program, contract } = resolved({
     "main.ts": ['import { sum } from "./sum.ts";', "sum(1, 2);", ""].join("\n"),

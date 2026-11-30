@@ -61,7 +61,7 @@
  *   set_element <buffer> <index> <op> <value>
  *   step <name> ++|-- pre|post
  *   if <condition>
- *   while <condition> header <id> exit <id>
+ *   while <condition> [never] header <id> exit <id>
  *   do_while <condition> header <id> exit <id>
  *   for <type> <variable> from <value> to <value> inclusive|exclusive up|down step <value|default> header <id> exit <id>
  *   for_of <type> <element> of <name> index <name> length <value> header <id> exit <id>
@@ -550,7 +550,7 @@ function loopLines(loop: SemanticLoop, indent: number, line: number): string[] {
   const mark = ` header ${String(fieldOf(loop, "header"))} exit ${String(fieldOf(loop, "exit"))} @${line}`;
   let head = "";
   if (loop.kind === "while") {
-    head = `${pad}while ${printSemanticValue(fieldOf(loop, "condition") as SemanticValue)}`;
+    head = `${pad}while ${printSemanticValue(fieldOf(loop, "condition") as SemanticValue)}${fieldOf(loop, "neverExits") === true ? " never" : ""}`;
   } else if (loop.kind === "doWhile") {
     head = `${pad}do_while ${printSemanticValue(fieldOf(loop, "condition") as SemanticValue)}`;
   } else if (loop.kind === "counted") {
@@ -1948,10 +1948,12 @@ class BlockReader {
       case "while":
       case "do_while": {
         const condition = scanner.value();
+        const neverExits = head === "while" && scanner.peekWord() === "never";
+        if (neverExits) scanner.keyword("never");
         const { header, exit, at } = this.loopTail(scanner);
         const body = this.block(indent + 2, false).body;
         const kind = head === "while" ? "while" : "doWhile";
-        return { k: "loop", loop: { kind, condition, header, exit, body }, line: at };
+        return { k: "loop", loop: { kind, condition, ...(neverExits ? { neverExits: true } : {}), header, exit, body }, line: at };
       }
       case "for": {
         const type = scanner.typed();
