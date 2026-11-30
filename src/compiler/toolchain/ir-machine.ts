@@ -13150,7 +13150,7 @@ class Machine {
     // The wrapper answers a tagged BlazeValue. Its RAX payload is already the
     // handle bits this backend carries, so no float-to-integer reinterpretation
     // is needed on the way back.
-    this.callSymbol("blaze_rt_array_get_from_handle", [heldArray, heldIndex], POINTER);
+    this.callSymbol("blaze_rt_array_get_from_handle", [heldArray, heldIndex], ANY_TYPE);
   }
 
   /** One dynamic-array write, evaluated as array, index and then value. */
