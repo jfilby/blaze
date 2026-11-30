@@ -62,7 +62,7 @@
  */
 
 import { isBufferType, parseType, typeToString } from "./contract.ts";
-import { ARGV, ARGV_LENGTH, builtinFor } from "./builtins.ts";
+import { ARGV, ARGV_LENGTH, PROMISE_REJECT, PROMISE_RESOLVE, builtinFor } from "./builtins.ts";
 
 export { ARGV, ARGV_LENGTH };
 import { assembleContract, type AccessRange } from "./contract-build.ts";
@@ -13333,7 +13333,7 @@ class TypeScriptParser {
         if (target.k === "ident" && this.settleNames.has(target.name)) {
           const settle = this.settleNames.get(target.name) as "resolve" | "reject";
           const args = this.readCallArguments();
-          replace({ k: "call", name: `__promise_${settle}`, args });
+          replace({ k: "call", name: settle === "resolve" ? PROMISE_RESOLVE : PROMISE_REJECT, args });
           continue;
         }
         // An arrow written where it is called: `((a) => a + 1)(x)`. The call is

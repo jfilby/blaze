@@ -68,6 +68,10 @@ export const ARGV_LENGTH = "argvLength";
 /** The name the nth argument a program was given is read under. */
 export const ARGV = "argv";
 
+/** Collision-proof internal calls that settle a promise executor. */
+export const PROMISE_RESOLVE = ".promise.resolve";
+export const PROMISE_REJECT = ".promise.reject";
+
 function builtinTable(): Map<string, BuiltinSignature> {
   const table: Map<string, BuiltinSignature> = new Map();
 
@@ -87,7 +91,7 @@ function builtinTable(): Map<string, BuiltinSignature> {
 
   table.set("process.execPath", { params: [], returns: TEXT, arity: 0 });
 
-  table.set("blaze_rt_state_get", { params: [TEXT], returns: F64, arity: 1 });
+  table.set("blaze_rt_state_get", { params: [TEXT], returns: ANY, arity: 1 });
 
   table.set("blaze_rt_state_set", { params: [TEXT, ANY], returns: F64, arity: 2 });
 
@@ -182,7 +186,7 @@ function builtinTable(): Map<string, BuiltinSignature> {
   "blaze_rt_array_push", { params: [F64, ANY], returns: ANY, arity: 2 });
 
   table.set(/** Reads one element of a dynamic array. */
-  "blaze_rt_array_get", { params: [F64, F64], returns: F64, arity: 2 });
+  "blaze_rt_array_get", { params: [F64, F64], returns: ANY, arity: 2 });
 
   table.set("blaze_rt_array_set", { params: [F64, F64, ANY], returns: { kind: "void" }, arity: 3 });
 
@@ -196,6 +200,7 @@ function builtinTable(): Map<string, BuiltinSignature> {
 
   table.set("blaze_rt_object_has_field_from_handle", { params: [F64, TEXT], returns: F64, arity: 2 });
   table.set("blaze_rt_number_of_ref", { params: [{ kind: "ref", of: null }], returns: F64, arity: 1 });
+  table.set("blaze_rt_to_number", { params: [ANY], returns: F64, arity: 1 });
   table.set("blaze_rt_dict_values_from_handle", { params: [F64], returns: { kind: "ref", of: null }, arity: 1 });
   table.set("blaze_rt_object_get_from_handle", { params: [F64, TEXT], returns: { kind: "ref", of: null }, arity: 2 });
   table.set("blaze_rt_object_set_from_handle", { params: [F64, TEXT, F64], returns: { kind: "ref", of: null }, arity: 3 });
@@ -891,8 +896,8 @@ function builtinTable(): Map<string, BuiltinSignature> {
   // Collision-proof names for an executor's settle calls. The source parameter
   // can shadow a module function, and lifted-body rewrites must not lose that
   // distinction before the resolver sees the call.
-  table.set("__promise_resolve", { params: [ANY], returns: ANY, arity: 1 });
-  table.set("__promise_reject", { params: [ANY], returns: ANY, arity: 1 });
+  table.set(PROMISE_RESOLVE, { params: [ANY], returns: ANY, arity: 1 });
+  table.set(PROMISE_REJECT, { params: [ANY], returns: ANY, arity: 1 });
 
   table.set(/** The longer names a Promise executor is written with for the same pair:
    * the parameters `onFulfilled` and `onRejected` resolve the promise the

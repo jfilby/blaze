@@ -57,7 +57,7 @@
 
 import { contractText, parseType } from "./contract.ts";
 import { CompilerError } from "../core/errors.ts";
-import { ARGV, ARGV_LENGTH, builtinFor, type BuiltinSignature } from "./builtins.ts";
+import { ARGV, ARGV_LENGTH, PROMISE_REJECT, PROMISE_RESOLVE, builtinFor, type BuiltinSignature } from "./builtins.ts";
 import { rulesFor } from "./language.ts";
 import { ANY_REF, BOOL, F64, I64, USIZE, asField, bodyIgnoresCounter, bodyIndexesCounter, bodyIsWhole, coalesce, countsWholeNumber, describe, elementOf, numeric, saysNothing } from "./objects.ts";
 import { isInteger, isNumber, isWhole, isWide, isWideType, wholeOf } from "../core/semantic-ir.ts";
@@ -893,17 +893,10 @@ class FunctionBody {
         if (answerType.kind === "primitive" && answerType.name === "f64" && isWideType(value.type)) {
           value = fieldOfValue(this.runtimeCall("Number", [value], F64), "value") as SemanticValue;
         }
-        // A call or name that answers a dynamic handle can be returned at a
-        // named record type. Cross through the pointer the handle names, just as
-        // a declaration read at that type does; relabeling the double alone
-        // would hand the backend a number where the return signature wants a
-        // pointer.
-        if ((expression.k === "call" || expression.k === "ident") && answerType.kind === "ref" && answerType.name !== undefined && (
-          (value.type.kind === "primitive" && value.type.name === "f64") ||
-          (value.type.kind === "ref" && value.type.name === undefined)
-        )) {
-          value = fieldOfValue(this.runtimeCall("blaze_pointer_of_handle", [value], ANY_REF), "value") as SemanticValue;
-        }
+        // The typed value, not the source syntax that produced it, says whether
+        // this is still a dynamic handle. An element, choice, coalesce or field
+        // can carry one just as a call or name can.
+        value = this.readAs(value, answerType);
         // A function declared to return nothing cannot hand back a value,
         // whatever type the value it was written with has. A concise arrow
         // passed where a void callback is expected keeps the value its body
@@ -1135,25 +1128,10 @@ class FunctionBody {
     const value = this.typed(init, annotation, line);
     const slot = this.slot(declaredName, value, annotation, line);
     let writtenValue = fieldOfValue(value, "value") as SemanticValue;
-    // A call or a name that answers a dictionary handle can be viewed as a
-    // named record: cross through the pointer the handle names. An unshaped
-    // reference is such a handle too, stored in the number the runtime holds;
-    // only a reference that already names a layout must not cross again.
-    if ((init.k === "call" || init.k === "ident") && declaredType !== null && declaredType.kind === "ref" && declaredType.name !== undefined && (
-      (writtenValue.type.kind === "primitive" && writtenValue.type.name === "f64") ||
-      (writtenValue.type.kind === "ref" && fieldOfValue(writtenValue.type, "name") === undefined)
-    )) {
-      writtenValue = fieldOfValue(this.runtimeCall("blaze_pointer_of_handle", [writtenValue], ANY_REF), "value") as SemanticValue;
-    }
-    // A dynamic value asserted as a list is the block the runtime lays down
-    // for its entries: `fieldOf(x, "requires") as string[]` is that list.
-    if (declaredType !== null && (declaredType.kind === "slice" || declaredType.kind === "array") && (writtenValue.type.kind === "ref" || writtenValue.type.kind === "primitive")) {
-      const handle = writtenValue.type.kind === "ref"
-        ? fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [writtenValue], F64), "value") as SemanticValue
-        : writtenValue;
-      const listed = fieldOfValue(this.runtimeCall("blaze_rt_dict_values_from_handle", [handle], ANY_REF), "value") as SemanticValue;
-      writtenValue = { ...listed, type: parseType(contractText(declaredType)) } as SemanticValue;
-    }
+    // A declaration reads its initializer at the annotation's type. The value
+    // may be an element, choice, coalesce or field rather than a call or name;
+    // all of them can still carry the runtime's dynamic handle.
+    if (declaredType !== null) writtenValue = this.readAs(writtenValue, declaredType);
     this.bind(declaredName, { name: declaredName, inferred: bound(fieldOfValue(value, "inferred") as Inferred, annotation), slot });
     if (init.k === "member") {
       const base = fieldOfValue(init, "base") as Expression;
@@ -1659,8 +1637,8 @@ class FunctionBody {
             k: "select",
             type,
             condition,
-            then: thenValue,
-            otherwise: otherwiseValue,
+            then: this.readAs(thenValue, type),
+            otherwise: this.readAs(otherwiseValue, type),
           },
           // Both arms are walked so both objects are laid out, but a choice is
           // whichever arm it takes: two arms that name the same thing, or a
@@ -1768,7 +1746,7 @@ class FunctionBody {
         line,
       );
     }
-    const args = argumentExpressions.map((argument, at) => fieldOfValue(this.typed(argument, asType(params[at]), line), "value") as SemanticValue);
+    const args = argumentExpressions.map((argument, at) => this.readAs(fieldOfValue(this.typed(argument, asType(params[at]), line), "value") as SemanticValue, params[at]));
     const returns = fieldOfValue(expression, "returns") as SemanticType;
     // The type each argument is handed over as is the one the call site states,
     // not the one the value happens to be: a loop counter handed to a parameter
@@ -2195,19 +2173,10 @@ class FunctionBody {
         const paramType = parseType(String(fieldOfValue(signatureParams[at], "type")));
         const typed = this.typed(argument, asType(paramType), line);
         let value = fieldOfValue(typed, "value") as SemanticValue;
-        // A record reference is the handle the runtime names for the object:
-        // a service that takes a number reads it through the handle service.
-        if (paramType.kind === "primitive" && paramType.name === "f64" && value.type.kind === "ref") {
-          value = fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue;
-        }
-        // A dynamic handle read at a named record type is the pointer that
-        // handle names. The field or union that carried it may erase to f64,
-        // so cross back through the runtime instead of passing the handle's
-        // double where the callee expects a pointer.
-        if (paramType.kind === "ref" && paramType.name !== undefined &&
-            value.type.kind === "primitive" && value.type.name === "f64") {
-          value = fieldOfValue(this.runtimeCall("blaze_pointer_of_handle", [value], ANY_REF), "value") as SemanticValue;
-        }
+        // Arguments are read at the callee's declared type regardless of the
+        // source expression's shape. In particular, a dynamic element or field
+        // passed at a record type must cross through its handle first.
+        value = this.readAs(value, paramType);
         // A dynamic value at a wide-number parameter is read as the whole its
         // text or number says, the same conversion `BigInt(value)` makes.
         if (paramType.kind === "primitive" && paramType.name === "u256" && value.type.kind === "ref") {
@@ -2281,13 +2250,17 @@ class FunctionBody {
       // text as ref<any> before the backend can settle it as text.
       const settles = callName === "resolve" || callName === "onFulfilled" ||
         callName === "reject" || callName === "onRejected" ||
-        callName === "__promise_resolve" || callName === "__promise_reject";
+        callName === PROMISE_RESOLVE || callName === PROMISE_REJECT;
       const args = callArgs.map((argument, at) => this.typed(argument, settles ? null : asType(builtinParams[at]), line));
       // What the read of the call knows it answers, where the builtin's own
       // result is the opaque value the ABI carries: a map of lists answers the
       // list it holds, and the call that lowers to the block is typed as one.
       const declaredReturns = fieldOfValue(expression, "returns") as SemanticType | undefined;
-      const returns = declaredReturns === undefined ? fieldOfValue(builtin, "returns") as SemanticType : declaredReturns;
+      // State cells hold dynamic values. The frontend's annotation says how a
+      // getter's caller will read the cell, not what the runtime call returns.
+      const returns = callName === "blaze_rt_state_get"
+        ? fieldOfValue(builtin, "returns") as SemanticType
+        : declaredReturns === undefined ? fieldOfValue(builtin, "returns") as SemanticType : declaredReturns;
       const extreme = EXTREMES[callName];
       if (extreme !== undefined) {
         // A min or max compares numbers: a value the read could not type is
@@ -2454,16 +2427,14 @@ class FunctionBody {
       const type = isText((fieldOfValue(left, "value") as SemanticValue).type) || (unshaped && isText((fieldOfValue(right, "value") as SemanticValue).type))
         ? TEXT
         : this.typeOf(held, line);
-      // An unshaped left arm is the runtime value the assertion on the source
-      // names at the right arm's type: `fieldOf(x, "extra") ?? []` reads that
-      // field as the list the fallback states.
-      const leftValue = fieldOfValue(left, "value") as SemanticValue;
-      const rightValue = fieldOfValue(right, "value") as SemanticValue;
-      const readLeft = leftValue.type.kind === "ref" && leftValue.type.of === null && leftValue.type.name === undefined && !isNumber(type) && !isBoolean(type)
-        ? { ...leftValue, type } as SemanticValue
-        : leftValue;
+      // The fallback fixes how the left handle is read. Convert the typed value
+      // rather than relabeling it: text, number, truth, record and sequence all
+      // have different runtime representations.
+      let leftValue = this.readAs(fieldOfValue(left, "value") as SemanticValue, type);
+      const rightValue = this.readAs(fieldOfValue(right, "value") as SemanticValue, type);
+      if (hasCall(leftValue)) leftValue = this.hoist(leftValue, line);
       return {
-        value: { k: "coalesce", type, left: readLeft, right: rightValue },
+        value: { k: "coalesce", type, left: leftValue, right: rightValue },
         inferred: held,
       };
     }
@@ -2835,7 +2806,7 @@ class FunctionBody {
     let returns: SemanticType;
     if (!textKey) {
       name = "blaze_rt_array_get";
-      returns = F64;
+      returns = ANY_REF;
     } else if (expected !== null && expected.kind === "text") {
       name = "blaze_rt_dict_get_text";
       returns = TEXT;
@@ -3514,6 +3485,41 @@ class FunctionBody {
     return { value: this.hoist(mapped, line), inferred: fieldOfValue(value, "inferred") as Inferred };
   }
 
+  /** A typed value read at the representation its use requires. */
+  private readAs(value: SemanticValue, type: SemanticType): SemanticValue {
+    const from = fieldOfValue(value, "type") as SemanticType;
+    if (typeEquals(from, type)) return value;
+    const dynamic = from.kind === "ref" && from.of === null && from.name === undefined;
+    if (type.kind === "ref" && type.name !== undefined) {
+      if (!dynamic && !(from.kind === "primitive" && from.name === "f64")) return value;
+      const pointer = fieldOfValue(this.runtimeCall("blaze_pointer_of_handle", [value], ANY_REF), "value") as SemanticValue;
+      return { ...pointer, type } as SemanticValue;
+    }
+    if (type.kind === "text") return dynamic || (from.kind === "primitive" && from.name === "f64") ? this.asText(value) : value;
+    if (type.kind === "primitive" && type.name === "bool") {
+      if (isBoolean(from)) return value;
+      if (!dynamic && !(from.kind === "primitive" && from.name === "f64")) return value;
+      const number = this.asNumber(value);
+      return {
+        k: "select",
+        type,
+        condition: number,
+        then: { k: "bool", type, value: true },
+        otherwise: { k: "bool", type, value: false },
+      };
+    }
+    if (type.kind === "slice" || type.kind === "array") {
+      if (!dynamic && !(from.kind === "primitive" && from.name === "f64")) return value;
+      const handle = dynamic
+        ? fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue
+        : value;
+      const listed = fieldOfValue(this.runtimeCall("blaze_rt_dict_values_from_handle", [handle], ANY_REF), "value") as SemanticValue;
+      return { ...listed, type } as SemanticValue;
+    }
+    if (isNumber(type) && !isWideType(type) && !isNumber(from)) return this.asNumber(value);
+    return value;
+  }
+
   /** A value as the text a string carries it as. */
   private asText(value: SemanticValue): SemanticValue {
     return isText(fieldOfValue(value, "type") as SemanticType) ? value : { k: "toText", type: TEXT, of: value, digits: null };
@@ -3521,9 +3527,10 @@ class FunctionBody {
 
   /** A dynamic value read at the number the runtime holds in it. */
   private asNumber(value: SemanticValue): SemanticValue {
-    return isNumber(fieldOfValue(value, "type") as SemanticType)
-      ? value
-      : fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue;
+    const type = fieldOfValue(value, "type") as SemanticType;
+    if (isNumber(type)) return value;
+    const dynamic = type.kind === "ref" && type.of === null && type.name === undefined;
+    return fieldOfValue(this.runtimeCall(dynamic ? "blaze_rt_to_number" : "blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue;
   }
 
   /* ---------------------------------------------------------------------- */

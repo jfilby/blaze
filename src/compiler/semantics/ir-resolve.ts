@@ -84,7 +84,7 @@ import type {
 import type { CallEdge, Effect, FunctionSignature, ObjectLayout, PrimitiveTypeName, ProgramContract, TypeExpr } from "../core/types.ts";
 import { expandedFields } from "./program-objects.ts";
 import type { Expression, Statement } from "../core/ir.ts";
-import { ARGV, ARGV_LENGTH, SHARED, builtinFor, type BuiltinSignature } from "./builtins.ts";
+import { ARGV, ARGV_LENGTH, PROMISE_REJECT, PROMISE_RESOLVE, SHARED, builtinFor, type BuiltinSignature } from "./builtins.ts";
 import { rulesFor, type LanguageRules } from "./language.ts";
 import {
   BOOLEAN,
@@ -918,7 +918,7 @@ function notePayload(value: DraftValue, walk: PayloadWalk): void {
       const call = fieldOf(value, "call") as DraftCall;
       const callName = String(fieldOf(call, "name"));
       const callArgs = fieldOf(call, "args") as readonly DraftValue[];
-      const settled = callName === "resolve" || callName === "onFulfilled" || callName === "__promise_resolve";
+      const settled = callName === "resolve" || callName === "onFulfilled" || callName === PROMISE_RESOLVE;
       if (settled && callArgs[0] !== undefined) found.push(payloadTypeOf(callArgs[0]));
       for (const argument of callArgs) {
         notePayload(argument, walk);
@@ -4932,7 +4932,7 @@ class ProgramResolver {
       }
       const settleCall = functionName === "resolve" || functionName === "onFulfilled" ||
         functionName === "reject" || functionName === "onRejected" ||
-        functionName === "__promise_resolve" || functionName === "__promise_reject";
+        functionName === PROMISE_RESOLVE || functionName === PROMISE_REJECT;
       const args = callArgs.map((argument, position) =>
         this.value(argument, settleCall ? null : (fieldOf(builtin, "params") as readonly SemanticType[])[position].kind === "text" ? null : (fieldOf(builtin, "params") as readonly SemanticType[])[position], line),
       );

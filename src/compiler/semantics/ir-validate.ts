@@ -65,7 +65,7 @@ import type {
   SemanticType,
   SemanticValue,
 } from "../core/semantic-ir.ts";
-import { builtinFor } from "./builtins.ts";
+import { PROMISE_REJECT, PROMISE_RESOLVE, builtinFor } from "./builtins.ts";
 import { cMemberName } from "../toolchain/c-names.ts";
 import { contractText, parseType } from "./contract.ts";
 import { reductionsFor, refusalFor, type Callees } from "./parallel.ts";
@@ -1827,7 +1827,7 @@ function oneCallProblems(prefix: string, call: SemanticCall, context: Context): 
   // no one type for all of them; the call itself carries the real type.
   const anyValue = builtinFlag && (callee === "resolve" || callee === "onFulfilled" ||
     callee === "reject" || callee === "onRejected" ||
-    callee === "__promise_resolve" || callee === "__promise_reject" || callee === "structuredClone");
+    callee === PROMISE_RESOLVE || callee === PROMISE_REJECT || callee === "structuredClone");
   // A list service takes a block as the pointer it is whatever the elements the
   // block holds: the two sides of `[...a, ...b]` are lists of the one element
   // type the read fixed, and the service moves bytes.
