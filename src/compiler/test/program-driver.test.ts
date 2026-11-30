@@ -561,11 +561,11 @@ test("a name the driver's own headers define is declared under another one", asy
   // either of them is C the compiler turns away.
   const source = ["let bool = true;", "let ok = false;", "let size_t = 7;", "console.log(bool, ok, size_t);", ""].join("\n");
   const written = driver(source);
-  assert.match(written, /\bbool bool_ = true;/);
+  assert.match(written, /\bbool blaze_c_[0-9a-f]+ = true;/);
   // The declaration is written at the type the source infers, and a number in
   // a program is a double, so only the name is pinned here: what matters is
   // that it is not the `size_t` <stdlib.h> already defines.
-  assert.match(written, /\bsize_t_ = 7\b/);
+  assert.match(written, /\bblaze_c_[0-9a-f]+ = 7\b/);
   const { binary, original } = await deliver(source);
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(delivered.code, 0, delivered.stderr);
@@ -612,9 +612,10 @@ test("a name the driver declares for itself is not given to a program name", () 
       "",
     ].join("\n"),
   );
-  assert.match(written, /\bprogram_string_ = 1\b/);
-  assert.match(written, /\bblaze_rt_allocate_ = 2\b/);
-  assert.match(written, /\bmain_ = 3\b/);
+  assert.match(written, /\bblaze_c_[0-9a-f]+ = 1\b/);
+  assert.match(written, /\bblaze_c_[0-9a-f]+ = 2\b/);
+  assert.match(written, /\bblaze_c_[0-9a-f]+ = 3\b/);
+  assert.doesNotMatch(written, /\b(?:program_string|blaze_rt_allocate|main) =/);
 });
 
 test("an alias of an array is the array, at the element type the call reads it at", () => {
