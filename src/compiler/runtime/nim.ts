@@ -840,6 +840,13 @@ proc blaze_rt_array_new*(count, elementSize: csize_t): pointer {.exportc, cdecl.
   ## check to answer it with: the IR holds no length for an element access.
   blaze_rt_allocate(arrayBytes(count, elementSize, "blaze_rt_array_new"))
 
+proc blaze_rt_array_view*(pointer: pointer, bytes: csize_t): pointer {.exportc, cdecl.} =
+  ## The Nim backend carries a slice's length beside its pointer and does not
+  ## use the C runtime's pointer-keyed JSON registry. The view borrows the
+  ## caller's storage, so the ABI call only hands the same address back.
+  discard bytes
+  pointer
+
 proc blaze_rt_array_resize*(pointer: pointer, count, elementSize: csize_t): pointer {.exportc, cdecl.} =
   blaze_rt_reallocate(pointer, arrayBytes(count, elementSize, "blaze_rt_array_resize"))
 
@@ -1234,6 +1241,9 @@ proc blazeNumberText(value: float64): cstring =
 
 proc blaze_rt_box_number*(value: float64): float64 {.exportc, cdecl.} =
   blazeDynRegister BlazeDyn(kind: dynNumber, number: value)
+
+proc blaze_rt_box_bool*(truth: cint): float64 {.exportc, cdecl.} =
+  blazeDynRegister BlazeDyn(kind: dynBool, number: (if truth != 0: 1.0 else: 0.0))
 
 proc blaze_rt_box_string*(value: cstring): float64 {.exportc, cdecl.} =
   ## The text is copied into a block of its own, so the block the program

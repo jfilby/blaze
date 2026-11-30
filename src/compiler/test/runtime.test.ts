@@ -752,7 +752,7 @@ test("an object alignment that leaves the allocator no budget is refused, not wr
       ].join("\n"),
       "utf8",
     );
-    const built = run("gcc", ["-std=c11", "-O2", "-I", directory, "-o", join(directory, name), path, runtime.objectPath]);
+    const built = run("gcc", ["-std=c11", "-O2", "-I", directory, "-o", join(directory, name), path, runtime.objectPath, "-lm"]);
     assert.equal(built.code, 0, built.stderr);
     return join(directory, name);
   };

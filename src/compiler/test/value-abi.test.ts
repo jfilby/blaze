@@ -199,6 +199,37 @@ test("the registry answers a typed handle with its own length", async () => {
   assert.equal(result.code, 0, result.stdout + result.stderr);
 });
 
+test("array views borrow their storage and carry an exact byte length", async () => {
+  const directory = await scratch("blaze-array-view-");
+  const binary = await compileRuntimeProbe(
+    directory,
+    "view",
+    `  double* base = (double*)blaze_rt_array_new(3, sizeof(double));
+     if (base == NULL) return 1;
+     base[0] = 1.0;
+     base[1] = 2.0;
+     base[2] = 3.0;
+     BlazeValue baseValue = blaze_value_from_dynamic((double)(uintptr_t)base);
+     blaze_rt_entry* baseEntry = blaze_registry_get(&baseValue, BLAZE_HANDLE_ARRAY, "test");
+     if (baseEntry == NULL || baseEntry->ownership != BLAZE_ENTRY_OWNED) return 2;
+
+     double* shifted = base + 1;
+     if (blaze_rt_array_view(shifted, sizeof(double)) != shifted) return 3;
+     BlazeValue viewValue = blaze_value_from_dynamic((double)(uintptr_t)shifted);
+     blaze_rt_entry* viewEntry = blaze_registry_get(&viewValue, BLAZE_HANDLE_ARRAY, "test");
+     if (viewEntry == NULL || viewEntry->pointer != shifted) return 4;
+     if (viewEntry->length != sizeof(double) || viewEntry->ownership != BLAZE_ENTRY_EXTERNAL) return 5;
+
+     if (blaze_rt_array_view(base, 2 * sizeof(double)) != base) return 6;
+     if (blaze_registry_length(&baseValue, BLAZE_HANDLE_ARRAY, "test") != 2 * sizeof(double)) return 7;
+     if (base[0] != 1.0 || base[1] != 2.0 || base[2] != 3.0) return 8;
+     blaze_rt_release(base);
+     return 0;`,
+  );
+  const result = run(binary, [], { timeoutMs: 30_000 });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+});
+
 test("a released handle cannot name the object that reuses its slot", async () => {
   const directory = await scratch("blaze-stale-");
   const binary = await compileRuntimeProbe(

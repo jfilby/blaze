@@ -1566,6 +1566,17 @@ entry(
     { tags: ["memory"] },
   ),
   entry(
+    "blaze_rt_array_view",
+    "void*",
+    [
+      ["pointer", "void*"],
+      ["bytes", "size_t"],
+    ],
+    "Registers an array view with its exact byte length for JSON serialization.",
+    "Returns the same pointer without copying or taking ownership; the caller keeps the storage alive.",
+    { tags: ["object"] },
+  ),
+  entry(
     "blaze_rt_array_resize",
     "void*",
     [
@@ -4236,10 +4247,20 @@ static void* blaze_pointer_of_value(const BlazeValue* value, uint32_t kind, cons
 
 /* Registers a block of elements with the length it was allocated for. The
    length is the one a JSON writer counts elements with, so no header is read
-   to find out how many elements a slice holds. */
-static void blaze_pointer_array(void* pointer, uint64_t bytes) {
-  if (pointer == NULL || blaze_pointer_find(pointer) != 0) return;
-  BlazeValue handle = blaze_registry_register(BLAZE_HANDLE_ARRAY, pointer, bytes, BLAZE_ENTRY_OWNED);
+   to find out how many elements a slice holds. A view may name an address that
+   already has a full-block entry; its exact length replaces that metadata. */
+static void blaze_pointer_array(void* pointer, uint64_t bytes, uint32_t ownership) {
+  if (pointer == NULL) return;
+  const uint32_t slot = blaze_pointer_find(pointer);
+  if (slot != 0) {
+    blaze_rt_entry* entry = &blaze_rt_registry[slot - 1];
+    if (entry->kind == BLAZE_HANDLE_ARRAY) {
+      entry->length = bytes;
+      entry->capacity = bytes;
+    }
+    return;
+  }
+  BlazeValue handle = blaze_registry_register(BLAZE_HANDLE_ARRAY, pointer, bytes, ownership);
   blaze_pointer_remember(pointer, blaze_value_index(&handle));
 }
 
@@ -5244,15 +5265,24 @@ void* blaze_rt_array_new(size_t count, size_t elementSize) {
      read as nothing, so zeroing is what agrees with it, and there is no bounds
      check to answer it with: the IR holds no length for an element access. */
   void* made = blaze_rt_allocate(blaze_rt_array_bytes(count, elementSize${guarded ? ', "blaze_rt_array_new"' : ""}));
-  blaze_pointer_array(made, (uint64_t)count * (uint64_t)elementSize);
+  blaze_pointer_array(made, (uint64_t)count * (uint64_t)elementSize, BLAZE_ENTRY_OWNED);
   return made;
+}
+
+/* A slice is a window into storage its caller already owns. Register the
+   address and the exact number of bytes the window covers, without copying the
+   elements or retaining the allocation. JSON reads this length instead of the
+   header of the base allocation, which an interior pointer does not have. */
+void* blaze_rt_array_view(void* pointer, size_t bytes) {
+  blaze_pointer_array(pointer, (uint64_t)bytes, BLAZE_ENTRY_EXTERNAL);
+  return pointer;
 }
 
 void* blaze_rt_array_resize(void* pointer, size_t count, size_t elementSize) {
   const size_t bytes = blaze_rt_array_bytes(count, elementSize${guarded ? ', "blaze_rt_array_resize"' : ""});
   blaze_pointer_forget(pointer);
   void* made = blaze_rt_reallocate(pointer, bytes);
-  blaze_pointer_array(made, bytes);
+  blaze_pointer_array(made, bytes, BLAZE_ENTRY_OWNED);
   return made;
 }
 
@@ -5500,7 +5530,7 @@ void* blaze_rt_array_copy(void* block) {
   void* copy = blaze_rt_allocate(bytes);
   if (copy == NULL) blaze_rt_raise("out of memory");
   if (bytes > 0) memcpy(copy, block, bytes);
-  blaze_pointer_array(copy, bytes);
+  blaze_pointer_array(copy, bytes, BLAZE_ENTRY_OWNED);
   return copy;
 }
 
@@ -5511,7 +5541,7 @@ void* blaze_rt_array_join(void* left, void* right) {
   if (joined == NULL) blaze_rt_raise("out of memory");
   if (leftBytes > 0) memcpy(joined, left, leftBytes);
   if (rightBytes > 0) memcpy((char*)joined + leftBytes, right, rightBytes);
-  blaze_pointer_array(joined, leftBytes + rightBytes);
+  blaze_pointer_array(joined, leftBytes + rightBytes, BLAZE_ENTRY_OWNED);
   return joined;
 }
 
@@ -5526,7 +5556,7 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
   double* values = (double*)blaze_rt_allocate(count * sizeof(double));
   if (values == NULL) blaze_rt_raise("out of memory");
   for (size_t at = 0; at < count; at += 1) values[at] = d->entries[at].value;
-  blaze_pointer_array(values, count * sizeof(double));
+  blaze_pointer_array(values, count * sizeof(double), BLAZE_ENTRY_OWNED);
   return values;
 }
 

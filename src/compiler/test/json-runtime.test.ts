@@ -363,3 +363,80 @@ int main(int argc, char** argv) {
   assert.equal(deep.code, 2, "excessive nesting must be refused before the stack is exhausted");
   assert.match(deep.stderr, /nested too deeply/);
 });
+
+test("runtime JSON uses the exact length of zero-offset and interior array views", async () => {
+  const directory = await scratch("blaze-json-views-");
+  await writeFile(join(directory, "blaze_rt.h"), runtimeHeaderSource());
+  await writeFile(join(directory, "blaze_rt.c"), runtimeSourceSource("danger"));
+  await writeFile(
+    join(directory, "views.c"),
+    String.raw`#include <stdio.h>
+#include <string.h>
+#include "blaze_rt.h"
+
+static int failures = 0;
+
+static void expect(const char* what, const char* got, const char* wanted) {
+  if (got != NULL && strcmp(got, wanted) == 0) return;
+  printf("  %s\n    got      %s\n    expected %s\n", what, got == NULL ? "(null)" : got, wanted);
+  failures += 1;
+}
+
+static const char* stringify_record(void* record) {
+  return blaze_rt_json_object((double)(uintptr_t)record, 0.0);
+}
+
+int main(void) {
+  blaze_rt_initialize();
+
+  double* base = (double*)blaze_rt_array_new(4, sizeof(double));
+  if (base == NULL) return 1;
+  base[0] = 1.0;
+  base[1] = 2.0;
+  base[2] = 3.0;
+  base[3] = 4.0;
+
+  /* The zero-offset view aliases an address already registered for the full
+     allocation, so its shorter length must replace that metadata. */
+  void* zero = blaze_rt_array_view(base, 2 * sizeof(double));
+  if (zero != base) return 2;
+
+  /* The shifted view has no header of its own. Its registered byte length is
+     the only way the JSON walk can know where this view stops. */
+  double* shifted = base + 2;
+  void* interior = blaze_rt_array_view(shifted, 2 * sizeof(double));
+  if (interior != shifted) return 3;
+
+  void* zeroRecord = blaze_rt_object_new(sizeof(void*), _Alignof(void*));
+  blaze_rt_object_describe(zeroRecord, "items\0 0\0slice<f64>\0\0");
+  memcpy(zeroRecord, &zero, sizeof zero);
+  expect("zero-offset view", stringify_record(zeroRecord), "{\"items\":[1,2]}");
+
+  void* shiftedRecord = blaze_rt_object_new(sizeof(void*), _Alignof(void*));
+  blaze_rt_object_describe(shiftedRecord, "items\0 0\0slice<f64>\0\0");
+  memcpy(shiftedRecord, &interior, sizeof interior);
+  expect("nonzero-offset view", stringify_record(shiftedRecord), "{\"items\":[3,4]}");
+
+  /* Registration did not copy or rewrite the caller's elements. */
+  if (base[0] != 1.0 || base[1] != 2.0 || base[2] != 3.0 || base[3] != 4.0) return 4;
+
+  blaze_rt_release(zeroRecord);
+  blaze_rt_release(shiftedRecord);
+  blaze_rt_release(base);
+  blaze_rt_finalize();
+  printf(failures == 0 ? "all agree\n" : "%d disagreements\n", failures);
+  return failures != 0;
+}
+`,
+    "utf8",
+  );
+  const built = run(
+    "gcc",
+    ["-std=c11", "-O1", "-o", join(directory, "views"), join(directory, "views.c"), join(directory, "blaze_rt.c"), "-I", directory, "-lm", "-pthread"],
+    { timeoutMs: 120_000 },
+  );
+  assert.equal(built.code, 0, `the view check must build:\n${built.stderr}`);
+  const ran = run(join(directory, "views"), [], { timeoutMs: 120_000 });
+  assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stdout, /all agree/, ran.stdout.trim());
+});
