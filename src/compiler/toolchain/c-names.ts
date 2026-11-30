@@ -84,6 +84,25 @@ export function cHeaderNames(): Record<string, true> {
   take(["BUFSIZ", "FILENAME_MAX", "FOPEN_MAX", "TMP_MAX", "L_tmpnam"]);
   take(["SEEK_SET", "SEEK_CUR", "SEEK_END", "_IOFBF", "_IOLBF", "_IONBF"]);
   take(["EXIT_SUCCESS", "EXIT_FAILURE", "RAND_MAX", "MB_CUR_MAX"]);
+  // Functions declared by the standard headers included in generated C. A
+  // program function called rename must not redeclare libc's rename with a
+  // different return type.
+  take([
+    "remove", "rename", "tmpfile", "tmpnam", "fclose", "fflush", "fopen", "freopen", "setbuf", "setvbuf",
+    "fprintf", "fscanf", "printf", "scanf", "snprintf", "sprintf", "sscanf", "vfprintf", "vfscanf", "vprintf", "vscanf", "vsnprintf", "vsprintf", "vsscanf",
+    "fgetc", "fgets", "fputc", "fputs", "getc", "getchar", "putc", "putchar", "puts", "ungetc", "fread", "fwrite",
+    "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror", "perror",
+    "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll", "strtoul", "strtoull",
+    "rand", "srand", "calloc", "free", "malloc", "realloc", "abort", "atexit", "exit", "_Exit", "getenv", "system",
+    "bsearch", "qsort", "abs", "labs", "llabs", "div", "ldiv", "lldiv", "mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs",
+    "memcpy", "memmove", "strcpy", "strncpy", "strcat", "strncat", "memcmp", "strcmp", "strcoll", "strncmp", "strxfrm",
+    "memchr", "strchr", "strcspn", "strpbrk", "strrchr", "strspn", "strstr", "strtok", "memset", "strerror", "strlen",
+    "acos", "asin", "atan", "atan2", "cos", "sin", "tan", "acosh", "asinh", "atanh", "cosh", "sinh", "tanh",
+    "exp", "exp2", "expm1", "frexp", "ilogb", "ldexp", "log", "log10", "log1p", "log2", "logb", "modf", "scalbn", "scalbln",
+    "ceil", "fabs", "floor", "fmod", "trunc", "round", "lround", "llround", "nearbyint", "rint", "lrint", "llrint",
+    "copysign", "nan", "nextafter", "nexttoward", "fdim", "fmax", "fmin", "fma", "pow", "sqrt", "cbrt", "hypot",
+    "erf", "erfc", "lgamma", "tgamma", "isgreater", "isgreaterequal", "isless", "islessequal", "islessgreater", "isunordered",
+  ]);
   // <math.h>.
   take(["M_E", "M_LOG2E", "M_LOG10E", "M_LN2", "M_LN10", "M_PI", "M_PI_2", "M_PI_4"]);
   take(["M_1_PI", "M_2_PI", "M_2_SQRTPI", "M_SQRT2", "M_SQRT1_2"]);
@@ -196,7 +215,7 @@ export function cMacroNames(): Record<string, true> {
  * text of a declaration is byte for byte what it was.
  */
 export function cSymbolName(symbol: string): string {
-  return cEscape(symbol, C_KEYWORDS);
+  return cEscape(symbol, { ...C_KEYWORDS, ...cHeaderNames() });
 }
 
 /** The label binding a spelled symbol to the symbol itself, or nothing. */

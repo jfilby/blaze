@@ -813,7 +813,13 @@ class FunctionEmitter {
     }
     this.block(fieldOf(this.fn,"entry"), 1);
     const layouts = cObjectDeclarations(fieldOf(this.fn,"objects"));
-    const signature = `${declaredType(fieldOf(this.fn,"returns"))} ${fieldOf(this.fn,"symbol")}(${parameters.join(", ") || "void"})`;
+    const symbol = String(fieldOf(this.fn,"symbol"));
+    const spelled = cSymbolName(symbol);
+    const label = cSymbolLabel(symbol);
+    const returns = declaredType(fieldOf(this.fn,"returns"));
+    const parametersText = parameters.join(", ") || "void";
+    const asmDeclaration = label === "" ? "" : `${returns} ${spelled}(${parametersText})${label};`;
+    const signature = `${returns} ${spelled}(${parametersText})`;
     return [
       `/* ${fieldOf(this.fn,"name")}, as the compiler resolved it, lowered from the semantic IR. Do not edit. */`,
       "#include <stdbool.h>",
@@ -831,6 +837,7 @@ class FunctionEmitter {
       ...(this.usesClosures ? ["", CLOSURE_TYPES] : []),
       ...(this.externs.size === 0 ? [] : ["", ...this.foreignStructs(), ...this.externs.values()]),
       ...(this.wholeNumbers ? ["", WHOLE_NUMBER_HELPER] : []),
+      ...(asmDeclaration === "" ? [] : ["", asmDeclaration]),
       "",
       `${signature} {`,
       ...this.body,
@@ -1418,7 +1425,8 @@ class FunctionEmitter {
     });
     if (!fieldOf(call,"builtin")) {
       this.declareCallee(call);
-      return `${fieldOf(fieldOf(call,"signature"),"symbol")}(${args.join(", ")})`;
+      const symbol = String(fieldOf(fieldOf(call,"signature"),"symbol"));
+      return `${cSymbolName(symbol)}(${args.join(", ")})`;
     }
     if (String(fieldOf(call,"callee")) === "blaze_rt_state_get") {
       // A named cell holds the bits of the value the module keeps: a pointer,

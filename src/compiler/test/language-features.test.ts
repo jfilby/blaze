@@ -27,6 +27,7 @@ async function build(
   backend?: "c" | "machine",
   files: Record<string, string> = {},
   verifyProgram = true,
+  reviewed = true,
 ): Promise<{ directory: string; binary: string; status: { backend: string; reason?: string } }> {
   const directory = await scratch("blaze-language-feature-");
   for (const [name, text] of Object.entries(files)) await writeFile(join(directory, name), text, "utf8");
@@ -34,14 +35,14 @@ async function build(
   await writeProject(join(directory, "blaze.toml"), {
     language: "typescript",
     sourceFile: "main.ts",
-    model: { provider: "replay", file: REPLAY },
+    ...(reviewed ? { model: { provider: "replay", file: REPLAY } } : {}),
     output: "machine",
     ...(verifyProgram ? {} : { verifyProgram: false }),
     ...(backend === undefined ? {} : { backend }),
   });
   const outcome = await runBuild(
     "blaze.toml",
-    { cwd: directory, reuse: false, model: `replay:${REPLAY}` },
+    { cwd: directory, reuse: false, ...(reviewed ? { model: `replay:${REPLAY}` } : {}) },
     QUIET,
     "build",
   );
@@ -58,8 +59,9 @@ async function agreesWithNode(
   source: string,
   files: Record<string, string> = {},
   backend?: "c" | "machine",
+  reviewed = true,
 ): Promise<string> {
-  const { directory, binary } = await build(source, backend, files);
+  const { directory, binary } = await build(source, backend, files, true, reviewed);
   const original = run("node", ["--experimental-strip-types", "main.ts"], { cwd: directory, timeoutMs: 60_000 });
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(original.code, 0, original.stderr);
@@ -157,6 +159,18 @@ test("an executor's settle call stays a builtin when a module shadows its name",
   for (const backend of ["c", "machine"] as const) {
     const output = await agreesWithNode(source, {}, backend);
     assert.equal(output.trim(), "7", `the ${backend} backend settles the executor's promise`);
+  }
+});
+
+test("a function named after a C library symbol keeps its own link name", async () => {
+  const source = [
+    "function rename(value: string): string { return `${value}!`; }",
+    "console.log(rename(`ok`));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend, false);
+    assert.equal(output.trim(), "ok!", `the ${backend} backend escapes the libc name`);
   }
 });
 
