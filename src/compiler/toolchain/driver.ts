@@ -2059,10 +2059,11 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
   }
 
   handle(expression: string): string {
-    // The machine backend holds every reference in a register as the pointer
-    // it is; the C backend holds a reference the source left unshaped in the
-    // double the ABI carries a value in, and a pointer is not one by itself.
-    return this.lowering === "machine" ? expression : `blaze_value_ref((void*)(${expression}))`;
+    // Both backends carry an unshaped reference as the double handle the ABI
+    // uses. The machine backend keeps those bits in a general register inside
+    // its own functions, but at the C boundary they arrive in XMM0 as a double,
+    // exactly as they do for a C-lowered function.
+    return `blaze_value_ref((void*)(${expression}))`;
   }
 
   functionReference(expression: string): string {

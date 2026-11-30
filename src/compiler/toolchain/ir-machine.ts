@@ -2648,6 +2648,10 @@ class Machine {
 
   private readonly names = new NameScope((name) => name);
   private readonly slots = new Map<string, Held>();
+  // Text that another function writes is kept in a shared cell by the C
+  // backend. This backend refuses closures, so every text it lowers is the
+  // pointer itself; the set stays empty and the checks below keep the two
+  // conventions apart rather than silently dereferencing a plain text pointer.
   private readonly boxedTexts = new Set<string>();
   /**
    * How many elements each buffer name holds, as the name was bound with.
@@ -2869,11 +2873,6 @@ class Machine {
     // states is the contract's, and both are the same struct to every reader.
     const stated = contract === undefined ? {} : (fieldOf(fieldOf(contract, "definition"), "objects") as Record<string, ObjectLayout>);
     this.layouts = { ...stated, ...(fieldOf(fn, "objects") as Record<string, ObjectLayout>) };
-    for (const parameter of params) {
-      if (String(fieldOf(parameter, "kind")) === "text" && String(fieldOf(parameter, "boxed")) === "true") {
-        this.boxedTexts.add(String(fieldOf(parameter, "name")));
-      }
-    }
     // A bound label is a place control reaches from somewhere other than the
     // instruction in front of it, so what the accumulator held before one is a
     // fact about the path that fell through and about no other. That is what
@@ -4907,28 +4906,6 @@ class Machine {
         const value = fieldOf(statement, "value") as SemanticValue;
         const name = String(fieldOf(slot, "name"));
         const type = slotType(slot);
-        const boxed = String(fieldOf(slot, "kind")) === "text" && String(fieldOf(slot, "boxed")) === "true";
-        if (boxed) this.boxedTexts.add(name);
-        if (boxed) {
-          // Allocate a shared cell holding the text pointer, store the initial
-          // value into it, and bind the local to the cell pointer.
-          this.at(value, type);
-          const valueSlot = this.hold(type, "blaze_boxed_value");
-          this.store(valueSlot);
-          this.code.movRegImm(RDI, 8n);
-          this.runtime("_allocate");
-          const cellSlot = this.hold(POINTER, "blaze_boxed_cell");
-          this.store(cellSlot);
-          this.load(valueSlot);
-          this.code.movRegMem(RCX, frame(fieldOf(cellSlot, "offset") as number));
-          this.code.movMemRegSized(mem(RCX, 0), RAX, 8);
-          const held = this.bind(name, type);
-          this.load(cellSlot);
-          this.store(held);
-          this.freeSlot(valueSlot);
-          this.freeSlot(cellSlot);
-          return;
-        }
         if (String(fieldOf(slot, "kind")) === "buffer") {
           // The count a name holds is read out of the value the name is bound
           // with, before the pointer is: a fill of the name is written over
@@ -5543,7 +5520,7 @@ class Machine {
     const held = String(fieldOf(object, "k")) === "local" ? this.slot(String(fieldOf(object, "name"))) : null;
     const heldRegister = held === null ? null : fieldOf(held, "register") as number | null;
     const heldType = held === null ? null : fieldOf(held, "type") as SemanticType;
-    const register = held !== null && String(heldRegister) !== "null" && heldType !== null && isReference(heldType)
+    const register = held !== null && String(heldRegister) !== "null" && heldType !== null && isReference(heldType) && !isDynamicType(heldType)
       ? heldRegister as number
       : null;
     if (register !== null && this.keepsScratch(value)) {
@@ -5562,6 +5539,11 @@ class Machine {
       // value to the frame and read it back, because taking the address of the
       // object is what takes the scratch.
       this.value(object);
+      if (isDynamicType(fieldOf(object, "type") as SemanticType)) {
+        this.code.movdXmm(XMM0, RAX);
+        this.external("blaze_pointer_of_handle");
+        this.callForeign("blaze_pointer_of_handle");
+      }
       this.code.lea(RCX, mem(RAX, foundOffset));
       this.at(value, type);
       this.storeInto(type, RCX);
@@ -5576,6 +5558,11 @@ class Machine {
     // The object is read here and not before the value was written, because a
     // value that calls something may have taken the register it was in.
     this.value(object);
+    if (isDynamicType(fieldOf(object, "type") as SemanticType)) {
+      this.code.movdXmm(XMM0, RAX);
+      this.external("blaze_pointer_of_handle");
+      this.callForeign("blaze_pointer_of_handle");
+    }
     this.code.lea(RCX, mem(RAX, foundOffset));
     this.load(written);
     this.storeInto(fieldOf(written, "type") as SemanticType, RCX);
@@ -8140,7 +8127,7 @@ class Machine {
         const object = fieldOf(value, "object") as SemanticValue;
         if (String(fieldOf(object, "k")) === "local") {
           const held = this.slot(String(fieldOf(object, "name")));
-          if (String(fieldOf(held, "register")) !== "null" && isReference(fieldOf(held, "type") as SemanticType)) {
+          if (String(fieldOf(held, "register")) !== "null" && isReference(fieldOf(held, "type") as SemanticType) && !isDynamicType(fieldOf(held, "type") as SemanticType)) {
             this.readFrom(fieldOf(value, "type") as SemanticType, mem(fieldOf(held, "register") as number, offset));
             return;
           }
@@ -11480,7 +11467,11 @@ class Machine {
       // anyway, and the general form copies it into a slot of its own first.
       if (String(fieldOf(argument, "k")) === "local") {
         const held = this.slot(String(fieldOf(argument, "name")));
-        if (typeEquals(fieldOf(held, "type") as SemanticType, type)) return held;
+        // A boxed text local is held in a cell. A callee that takes plain text
+        // must be given the bytes the cell holds, so the slot itself is not the
+        // argument; reading it through `at` dereferences the cell.
+        const boxed = isTextType(fieldOf(held, "type") as SemanticType) && this.boxedTexts.has(String(fieldOf(argument, "name")));
+        if (!boxed && typeEquals(fieldOf(held, "type") as SemanticType, type)) return held;
         // Two named references are the same pointer word. A dynamic handle is
         // also a reference in the IR, but it crosses the ABI as a double and
         // must be converted rather than forwarded as a pointer.
@@ -12096,7 +12087,10 @@ class Machine {
       return;
     }
     if (callee === "Promise.await" || callee === "Promise.await.whole" || callee === "Promise.await.text" || callee === "Promise.await.bool" || callee === "Promise.await.value" || callee === "Promise.await.nothing") {
-      this.at(args[0], NUMBER);
+      // The promise is passed as the handle it is, not as the number the handle
+      // would name. Converting it would unbox the promise's address and ask the
+      // runtime to await a number instead of the promise.
+      this.value(args[0]);
       // The handle is the number the promise's address is, and the runtime
       // reads the promise that address points at.
       this.numberToTaggedArgs();
@@ -12124,6 +12118,15 @@ class Machine {
         this.callForeign("blaze_promise_await_value");
         this.taggedAnswerToNumber();
         this.dynamicResult();
+        // The service answers a dynamic handle even when the awaited payload
+        // names a record. A named-reference use needs the address the handle
+        // names; an unshaped reference keeps the handle itself.
+        const returns = fieldOf(call, "returns") as SemanticType;
+        if (isReference(returns) && fieldOf(returns, "name") !== undefined) {
+          this.code.movdXmm(XMM0, RAX);
+          this.external("blaze_pointer_of_handle");
+          this.callForeign("blaze_pointer_of_handle");
+        }
         return;
       }
       if (callee === "Promise.await.nothing") {
@@ -12787,6 +12790,15 @@ class Machine {
         // this backend keeps a value of that kind as the bits of the double in
         // the accumulator.
         this.dynamicResult();
+        // A reference-valued service still answers a dynamic handle. Resolve it
+        // when the IR names the record, so a field read reaches the object
+        // rather than the registry slot.
+        const answered = fieldOf(call, "returns") as SemanticType;
+        if (isReference(answered) && fieldOf(answered, "name") !== undefined) {
+          this.code.movdXmm(XMM0, RAX);
+          this.external("blaze_pointer_of_handle");
+          this.callForeign("blaze_pointer_of_handle");
+        }
       }
     }
     return true;

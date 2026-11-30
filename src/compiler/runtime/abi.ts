@@ -8392,7 +8392,9 @@ static double blaze_json_indent(double indent) {
   if (!isfinite(indent)) return indent > 0.0 ? 10.0 : 0.0;
   if (indent <= 0.0) return 0.0;
   if (indent >= 10.0) return 10.0;
-  return floor(indent);
+  /* The indent is positive and finite here, so a cast is a floor without
+     pulling libm into every program that links the runtime. */
+  return (double)(size_t)indent;
 }
 
 static void blaze_json_break(blaze_rt_json_writer* writer, size_t level) {
