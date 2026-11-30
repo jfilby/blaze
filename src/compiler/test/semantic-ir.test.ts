@@ -515,6 +515,77 @@ test("a program round trips through the text a model may write it in", () => {
   assert.deepEqual(read.entry.releases, program.entry.releases);
 });
 
+test("a boxed text slot keeps its storage through IR text", () => {
+  const { contract } = resolved({ "main.ts": "console.log(1);\n" });
+  const literal = (value: string): SemanticValue => ({ k: "text", type: { kind: "text" }, parts: [{ k: "text", value }] });
+  const program: SemanticProgram = {
+    file: "main.ts",
+    functions: [],
+    bodies: [],
+    objects: {},
+    entry: {
+      id: "entry",
+      releases: [],
+      statements: [
+        { k: "let", slot: { kind: "text", name: "plain", mutable: false }, value: literal("plain"), line: 1 },
+        { k: "let", slot: { kind: "text", name: "shared", mutable: true, boxed: true }, value: literal("shared"), line: 2 },
+      ],
+      terminator: { k: "return", value: null },
+    },
+  };
+
+  const printed = printSemanticProgram(program);
+  assert.equal(
+    printed,
+    [
+      "ir 1",
+      'file "main.ts"',
+      "",
+      "block entry: releases[]",
+      '  let text plain immutable = [text "plain"] @1',
+      '  let text shared mutable boxed = [text "shared"] @2',
+      "return",
+      "",
+    ].join("\n"),
+  );
+  const read = parseSemanticProgram(printed, contract);
+  assert.deepEqual(read.entry, program.entry);
+  assert.equal(printSemanticProgram(read), printed);
+});
+
+test("function reference capture names are quoted only when they are not identifiers", () => {
+  const { contract } = resolved({ "main.ts": "console.log(1);\n" });
+  const escaped = 'quote"\\\n';
+  const value: SemanticValue = {
+    k: "functionRef",
+    type: { kind: "void" },
+    name: "callback",
+    captures: [
+      { name: "ordinary", type: NUMBER },
+      { name: "$ordinary", type: NUMBER },
+      { name: "-1", type: NUMBER },
+      { name: "1e+21", type: NUMBER },
+      { name: escaped, type: NUMBER },
+    ],
+  };
+  const program: SemanticProgram = {
+    file: "main.ts",
+    functions: [],
+    bodies: [],
+    objects: {},
+    entry: { id: "entry", releases: [], statements: [], terminator: { k: "return", value } },
+  };
+
+  const printed = printSemanticProgram(program);
+  assert.equal(
+    printed.split("\n").find((line) => line.startsWith("return ")),
+    `return functionRef[callback:ordinary[f64],$ordinary[f64],"-1"[f64],"1e+21"[f64],${JSON.stringify(escaped)}[f64]]`,
+  );
+  const read = parseSemanticProgram(printed, contract);
+  assert.deepEqual(read.entry, program.entry);
+  assert.equal(printSemanticProgram(read), printed);
+});
+
 test("an infinite loop keeps its never-exits proof through IR text", () => {
   const phase = phaseOf("typescript", {
     "main.ts": "function spin(): void { for (;;) {} }\nspin();\n",
@@ -545,6 +616,29 @@ test("a kernel launch says the grid it is launched on, and reads it back", () =>
   assert.match(printed, /grid\[const\[u64\] 1\]/);
   const read = parseSemanticProgram(printed, contract);
   assert.deepEqual(read.entry.statements, program.entry.statements);
+});
+
+test("a call through a closure keeps its launch grid through IR text", () => {
+  const source = [
+    "function stop(fn: (n: number) => void, n: number): void { fn(n); }",
+    "export function work(n: number): void { stop(() => {}, n); }",
+    "main();",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "main.ts": source }, "main.ts");
+  const fn = structuredClone(semanticsOf(phase).stop as SemanticFunction);
+  const call = fn.entry.statements.find((statement) => statement.k === "call");
+  assert.ok(call?.k === "call", "the function calls its closure parameter");
+  assert.ok(call.call.through !== undefined, "the call is made through a value");
+  call.call.grid = { k: "const", type: { kind: "primitive", name: "u64" }, text: "1" };
+  const contract = phase.program.files.flatMap((file) => Object.values(file.functions)).find((one) => one.function.name === "stop");
+  assert.ok(contract !== undefined, "the program declares the function");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the closure launch is valid IR");
+
+  const printed = printSemanticFunction(fn);
+  assert.match(printed, /through .* ownership=(?:none|borrowed|owned) retain=(?:yes|no) grid\[const\[u64\] 1\]/);
+  const read = parseSemanticFunction(printed, phase.program);
+  assert.deepEqual(read.entry, fn.entry);
+  assert.equal(printSemanticFunction(read), printed);
 });
 
 test("a function the program declares is read back with the module values it reads", () => {

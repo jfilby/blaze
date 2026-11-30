@@ -78,7 +78,7 @@
  * A slot says what the name holds and whether the program may change it.
  *
  *   value[<type>] <name> mutable|immutable
- *   text <name> mutable|immutable
+ *   text <name> mutable|immutable [boxed]
  *   buffer <name> mutable|immutable element[<type>] <length>
  *   object[<type>] <name> mutable|immutable
  *
@@ -360,8 +360,10 @@ function slotText(slot: SemanticSlot): string {
   switch (slot.kind) {
     case "value":
       return `value[${typeText(fieldOf(slot, "type") as SemanticType)}] ${name} ${state}`;
-    case "text":
-      return `text ${name} ${state}`;
+    case "text": {
+      const boxed = fieldOf(slot, "boxed") === true ? " boxed" : "";
+      return `text ${name} ${state}${boxed}`;
+    }
     case "buffer": {
       const length = fieldOf(slot, "length") as number | null;
       return `buffer ${name} ${state} element[${typeText(fieldOf(slot, "element") as SemanticType)}] ${length === null ? "runtime" : String(length)}`;
@@ -382,7 +384,9 @@ function partText(part: SemanticTextPart): string {
  * what decides how the value is carried to the callback.
  */
 function captureText(capture: CaptureRef): string {
-  return `${String(fieldOf(capture, "name"))}[${typeText(fieldOf(capture, "type") as SemanticType)}]`;
+  const name = String(fieldOf(capture, "name"));
+  const written = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : stringLiteral(name);
+  return `${written}[${typeText(fieldOf(capture, "type") as SemanticType)}]`;
 }
 
 /**
@@ -1037,6 +1041,12 @@ class IrScanner {
     return this.text.slice(start, this.at);
   }
 
+  /** A capture name, bare when it is an identifier and quoted when it is not. */
+  name(): string {
+    this.skip();
+    return this.peek() === '"' ? this.string() : this.word();
+  }
+
   /** A symbol word, as an operator or a number is written. */
   token(): string {
     this.skip();
@@ -1366,7 +1376,7 @@ class IrScanner {
           this.at += 1;
           // captures are comma-separated names until "]"
           while (this.peek() !== "]") {
-            const captured = this.word();
+            const captured = this.name();
             // The type of a capture is what tells a number from a reference,
             // and it is written in the brackets a type is written in. A capture
             // written without one is read as a number, which is what a capture
@@ -1583,6 +1593,7 @@ class IrScanner {
       this.expect("=");
       const retainWord = this.word();
       this.oneOf(retainWord, FLAGS);
+      const grid = this.grid();
       const signature: FunctionSignature = {
         name: "(closure)",
         symbol: "(closure)",
@@ -1600,6 +1611,7 @@ class IrScanner {
         ownership,
         retain: retainWord === "yes",
         builtin: false,
+        ...(grid === undefined ? {} : { grid }),
       };
     }
     const callee = this.word();
@@ -1643,13 +1655,7 @@ class IrScanner {
     // A grid launch is written after the ownership flags, and an ordinary call
     // says nothing more: the grid is what the kernel is launched on, and a call
     // without one is a call.
-    let grid: SemanticValue | undefined;
-    if (this.peekWord() === "grid") {
-      this.keyword("grid");
-      this.expect("[");
-      grid = this.value();
-      this.expect("]");
-    }
+    const grid = this.grid();
     return {
       callee,
       signature: fieldOf(bound, "signature") as FunctionSignature,
@@ -1664,7 +1670,16 @@ class IrScanner {
     };
   }
 
-  /** Whether a bracketed list still holds a value, which is how a list ends. */
+  /** The grid a kernel launch names, or nothing for an ordinary call. */
+  private grid(): SemanticValue | undefined {
+    if (this.peekWord() !== "grid") return undefined;
+    this.keyword("grid");
+    this.expect("[");
+    const value = this.value();
+    this.expect("]");
+    return value;
+  }
+
   /** Whether the `through` at the cursor names a callee rather than a close. */
   private namesCalleeThrough(): boolean {
     const start = this.at;
@@ -1675,6 +1690,7 @@ class IrScanner {
     return named;
   }
 
+  /** Whether a bracketed list still holds a value, which is how a list ends. */
   private more(): boolean {
     this.skip();
     return this.peek() !== "" && this.peek() !== "]";
@@ -2118,7 +2134,10 @@ class BlockReader {
     }
     if (kind === "text") {
       const name = scanner.word();
-      return { kind, name, mutable: this.mutable(scanner) };
+      const mutable = this.mutable(scanner);
+      const boxed = scanner.peekWord() === "boxed";
+      if (boxed) scanner.keyword("boxed");
+      return { kind, name, mutable, ...(boxed ? { boxed: true } : {}) };
     }
     const type = scanner.typed();
     const name = scanner.word();
