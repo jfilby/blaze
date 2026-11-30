@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { assertMachineTarget, buildObject, machineRefusal } from "../toolchain/ir-machine.ts";
 import { buildStandaloneRuntime } from "../runtime/standalone.ts";
 import { cDeclarationType } from "../toolchain/linker.ts";
+import { cSymbolName } from "../toolchain/c-names.ts";
 import { parseType, symbolOf } from "../semantics/contract.ts";
 import { optimizeSemanticFunction } from "../semantics/optimize-ir.ts";
 import { run } from "../core/process.ts";
@@ -76,8 +77,10 @@ function contracted(fn: SemanticFunction): FunctionContract {
       symbol: fn.symbol,
       params: fn.params.flatMap((param) => {
       const type = typeTextOf(param);
-      const slot = param.kind === "value" || param.kind === "object" ? param : null;
-      const semanticType = slot === null ? null : slot.type;
+      const semanticType = param.kind === "value" || param.kind === "object"
+        ? param.type
+        : param.kind === "buffer" ? { kind: "array" as const, of: param.element, length: param.length }
+          : null;
       const isSeq = semanticType !== null && (semanticType.kind === "array" || semanticType.kind === "slice" || semanticType.kind === "ptr" || semanticType.kind === "mask");
       if (isSeq) return [{ name: param.name, type }, { name: `${param.name}_length`, type: "usize" }];
       return [{ name: param.name, type }];
@@ -95,7 +98,10 @@ function contracted(fn: SemanticFunction): FunctionContract {
 }
 
 function typeTextOf(slot: SemanticSlot): string {
-  const type = slot.kind === "value" || slot.kind === "object" ? slot.type : slot.kind === "text" ? TEXT : F64;
+  const type = slot.kind === "value" || slot.kind === "object" ? slot.type
+    : slot.kind === "text" ? TEXT
+      : slot.kind === "buffer" ? { kind: "array" as const, of: slot.element, length: slot.length }
+        : F64;
   // The contract type language has no string, and a string is a C string: a
   // pointer to the bytes of one.
   if (type.kind === "text") return "ptr<u8>";
@@ -105,6 +111,37 @@ function typeTextOf(slot: SemanticSlot): string {
   if (type.kind === "ptr" || type.kind === "slice" || type.kind === "array") return `ptr<${typeTextOf({ kind: "value", name: "", mutable: false, type: type.of })}>`;
   if (type.kind === "primitive") return type.name;
   return "f64";
+}
+
+/** A compiler-provided call, with the argument and result types its IR carries. */
+function runtimeCall(name: string, args: readonly SemanticValue[], returns: SemanticType, argTypes: readonly SemanticType[] = args.map((arg) => arg.type)): SemanticValue {
+  return {
+    k: "call",
+    type: returns,
+    call: {
+      callee: name,
+      builtin: true,
+      signature: {
+        name,
+        symbol: name,
+        params: argTypes.map((type, at) => ({ name: `argument${at}`, type: typeTextOf({ kind: "value", name: "", mutable: false, type }) })),
+        returns: typeTextOf({ kind: "value", name: "", mutable: false, type: returns }),
+      },
+      args: [...args],
+      argTypes: [...argTypes],
+      returns,
+      effects: [],
+      ownership: "none",
+      retain: false,
+    },
+  };
+}
+
+/** A call of this test's own C callee rather than a compiler builtin. */
+function foreignCall(name: string, args: readonly SemanticValue[], returns: SemanticType, argTypes: readonly SemanticType[] = args.map((arg) => arg.type)): SemanticValue {
+  const value = runtimeCall(name, args, returns, argTypes);
+  if (value.k !== "call") throw new Error("a runtime call must be a call");
+  return { ...value, call: { ...value.call, builtin: false } };
 }
 
 /** A body that hands one value back. */
@@ -220,8 +257,9 @@ async function lowered(fn: SemanticFunction, driver: (name: string) => string, t
       "#include \"blaze_rt.h\"",
       "struct Point { double x; double y; };",
       "int calls = 0;",
-      "double f(double v) { calls++; return v + 1.0; }",
-      "double g(struct Point* p) { calls++; return p->x + p->y; }",
+      "double f(double v) { calls++; return blaze_rt_to_number(v) + 1.0; }",
+      "double order(void) { calls++; return (double)calls; }",
+      "double g(double p) { calls++; struct Point* point = blaze_pointer_of_handle(p); return point->x + point->y; }",
       // A function of two wide numbers, which is thirty-two bytes each and no
       // register file's business: the convention hands them over on the stack
       // and answers through a pointer the caller sets aside, which is the shape
@@ -268,10 +306,10 @@ async function lowered(fn: SemanticFunction, driver: (name: string) => string, t
     fn,
     contract,
     target,
-    callable: new Set(["f", "g", "h9", "two", "mix", "wideAdd", "dirty"]),
+    callable: new Set(["f", "order", "g", "h9", "two", "mix", "wideAdd", "dirty"]),
     // They are this test's own C, not objects this backend built, so a call to
     // one of them is a call a vector register does not survive.
-    foreign: new Set(["f", "g", "h9", "two", "mix", "wideAdd", "dirty"]),
+    foreign: new Set(["f", "order", "g", "h9", "two", "mix", "wideAdd", "dirty"]),
     objectPath: object,
   });
   assert.ok(built.textSizeBytes > 0, "the object carries the code the function is");
@@ -4709,6 +4747,144 @@ test("a promise handle is the number its address is, where the runtime reads it 
   const result = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(result.code, 0, `the machine code must run:\n${result.stderr}`);
   assert.equal(result.stdout.trim(), "6.0");
+});
+
+test("dynamic handles use the C double ABI while named references remain pointers", async () => {
+  const handle = local("h", ANY_REF);
+  const number = runtimeCall("blaze_rt_to_number", [handle], F64, [ANY_REF]);
+  const read = subject(
+    F64,
+    handsBack({ k: "arith", type: F64, op: "add", left: number, right: { k: "loadField", type: F64, object: local("p", POINT), layout: "Point", field: "x" } }),
+    [
+      { kind: "value", name: "h", mutable: false, type: ANY_REF },
+      { kind: "value", name: "p", mutable: false, type: POINT },
+    ],
+    { Point: POINT_LAYOUT },
+  );
+  assert.equal(
+    await lowered(read, (name) => `struct Point p = {3.0, 4.0}; double h = blaze_rt_box_number(7.0); printf("%.1f", ${name}(h, &p));`),
+    "10.0",
+    "the handle arrives in XMM0 and the record pointer in RDI",
+  );
+
+  const call: SemanticValue = {
+    k: "call",
+    type: F64,
+    call: {
+      callee: "f",
+      builtin: false,
+      signature: { name: "f", symbol: "f", params: [{ name: "value", type: "ref<any>" }], returns: "f64" },
+      args: [handle],
+      argTypes: [ANY_REF],
+      returns: F64,
+      effects: [],
+      ownership: "none",
+      retain: false,
+    },
+  };
+  const caller = subject(F64, handsBack(call), [{ kind: "value", name: "h", mutable: false, type: ANY_REF }]);
+  assert.equal(
+    await lowered(caller, (name) => `double h = blaze_rt_box_number(7.0); printf("%.1f", ${name}(h));`),
+    "8.0",
+    await emitted(caller, ["f"]),
+  );
+
+  const identity = subject(ANY_REF, handsBack(handle), [{ kind: "value", name: "h", mutable: false, type: ANY_REF }]);
+  assert.equal(
+    await lowered(identity, (name) => `double h = blaze_rt_box_number(9.0); printf("%.1f", blaze_rt_to_number(${name}(h)));`),
+    "9.0",
+    "a machine function returns its dynamic handle in XMM0",
+  );
+});
+
+test("a text element compound assignment appends once in JavaScript order", async () => {
+  const textPointer: SemanticType = { kind: "ptr", of: TEXT };
+  const index = foreignCall("order", [], F64, []);
+  const value = foreignCall("order", [], F64, []);
+  const fn = subject(
+    TEXT,
+    {
+      id: "entry",
+      statements: [{ k: "setElement", line: 1, buffer: "a", index, op: "+=", value }],
+      releases: [],
+      terminator: { k: "return", value: { k: "element", type: TEXT, of: local("a", textPointer), index: number("1", USIZE) } },
+    },
+    [{ kind: "value", name: "a", mutable: false, type: textPointer }],
+  );
+  assert.equal(
+    await lowered(fn, (name) => `uint8_t* a[] = {(uint8_t*)"a", (uint8_t*)"b"}; printf("%s", ${name}(a, 2));`),
+    "b2",
+    "the index is evaluated before the right side and neither is evaluated twice",
+  );
+  assert.match(await emitted(fn, ["order"]), /blaze_rt_string_append/, "text concatenation is the runtime append, not pointer addition");
+});
+
+test("a wide element compound assignment carries through every limb", async () => {
+  const array: SemanticType = { kind: "array", of: U256, length: 1 };
+  const fn = subject(
+    U256,
+    {
+      id: "entry",
+      statements: [{ k: "setElement", line: 1, buffer: "a", index: number("0", USIZE), op: "+=", value: wideOf(1n) }],
+      releases: [],
+      terminator: { k: "return", value: { k: "element", type: U256, of: local("a", array), index: number("0", USIZE) } },
+    },
+    [{ kind: "buffer", name: "a", mutable: false, element: U256, length: 1 }],
+  );
+  assert.equal(
+    await lowered(fn, (name) => `blaze_u256 a[1] = {{UINT64_MAX, 0, 0, 0}}; blaze_u256 answer = ${name}(a, 1); printf("%llx,%llx,%llx,%llx", (unsigned long long)answer.limbs[3], (unsigned long long)answer.limbs[2], (unsigned long long)answer.limbs[1], (unsigned long long)answer.limbs[0]);`),
+    wideLimbs(1n << 64n),
+    "the low limb carries into the second limb and the other limbs are stored",
+  );
+});
+
+test("a record descriptor lists only the fields its literal wrote, in source order", async () => {
+  const layout: ObjectLayout = {
+    name: "DescriptorPoint",
+    size: 24,
+    align: 8,
+    fields: [
+      { name: "a", type: "f64", offset: 0 },
+      { name: "b", type: "f64", offset: 8 },
+      { name: "synthetic", type: "u64", offset: 16 },
+    ],
+  };
+  const type: SemanticType = { kind: "ref", of: null, name: "DescriptorPoint" };
+  const record: SemanticValue = {
+    k: "newObject",
+    type,
+    layout: "DescriptorPoint",
+    fields: [{ name: "b", value: number("2") }, { name: "a", value: number("1") }],
+  };
+  const fn = subject(TEXT, handsBack(runtimeCall("JSON.stringify", [record], TEXT, [type])), [], { DescriptorPoint: layout });
+  assert.equal(await lowered(fn, (name) => `printf("%s", ${name}());`), '{"b":2,"a":1}');
+});
+
+test("machine ELF definitions and relocations use the escaped C symbol names", async () => {
+  const directory = await scratch("blaze-machine-escaped-");
+  const objectPath = join(directory, "short.o");
+  const call: SemanticValue = {
+    k: "call",
+    type: F64,
+    call: {
+      callee: "rename",
+      builtin: false,
+      signature: { name: "rename", symbol: "rename", params: [], returns: "f64" },
+      args: [],
+      argTypes: [],
+      returns: F64,
+      effects: [],
+      ownership: "none",
+      retain: false,
+    },
+  };
+  const fn = { ...subject(F64, handsBack(call)), name: "short", symbol: "short" };
+  await buildObject({ fn, contract: contracted(fn), target: TARGET, callable: new Set(["rename"]), objectPath });
+  const defined = run("nm", ["--defined-only", "--extern-only", objectPath], { timeoutMs: 30_000 });
+  assert.deepEqual(defined.stdout.trim().split("\n").map((line) => line.trim().split(/\s+/).pop()), [cSymbolName("short")]);
+  const undefined = run("nm", ["--undefined-only", objectPath], { timeoutMs: 30_000 });
+  assert.ok(undefined.stdout.includes(cSymbolName("rename")), `the relocation names ${cSymbolName("rename")}`);
+  assert.ok(!undefined.stdout.includes(" rename\n"), "the raw libc name is not referenced");
 });
 
 test("the secp256k1 multiplication answers the points the source reaches, a window at a time", async () => {

@@ -3310,6 +3310,20 @@ test("JSON stringifies an awaited shaped record", async () => {
   }
 });
 
+test("JSON boxes booleans and null and moves pretty dynamic handles to XMM0", async () => {
+  const source = [
+    "export function demo(): void {",
+    "  console.log(JSON.stringify(true));",
+    "  console.log(JSON.stringify(null));",
+    "  console.log(JSON.stringify.pretty(JSON.parse(`{\"a\":1}`) as any, 2));",
+    "}",
+    "demo();",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "machine");
+  assert.equal(output.trim(), ['true', 'null', '{\n  "a": 1\n}'].join("\n"));
+});
+
 test("a dynamic handle passed at a record type crosses through its pointer", async () => {
   const source = [
     "interface Item { n: number }",
@@ -3341,6 +3355,41 @@ test("a dynamic array element is read at the type its use declares", async () =>
   for (const backend of ["c", "machine"] as const) {
     const output = await agreesWithNode(source, {}, backend);
     assert.equal(output.trim(), "b", `the ${backend} backend unboxes the text element`);
+  }
+});
+
+test("dynamic array elements cross through number, boolean, text, record and sequence conversions", async () => {
+  const source = [
+    "interface Item { n: number }",
+    "function list(value: any): number[] { return value as number[]; }",
+    "export function demo(): string {",
+    "  const values = JSON.parse(`[2,false,\"ok\",{\"n\":7}]`) as any;",
+    "  const map = new Map<string, number>();",
+    "  map.set(`a`, 8);",
+    "  map.set(`b`, 9);",
+    "  const numbers = list(map);",
+    '  return `${values[0] as number}:${values[1] as boolean}:${values[2] as string}:${(values[3] as Item).n}:${numbers[0] + numbers[1]}`;',
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "machine");
+  assert.equal(output.trim(), "2:false:ok:7:17", "the machine backend reads every dynamic element at its declared use");
+});
+
+test("a text element compound assignment appends instead of adding its pointer", async () => {
+  const source = [
+    "export function demo(): string {",
+    "  const values = [`a`, `b`];",
+    "  values[1] += `!`;",
+    "  return values[1];",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "b!", `the ${backend} backend appends the text element`);
   }
 });
 
@@ -5671,6 +5720,20 @@ test("an executor can reject its promise with text", async () => {
     "",
   ].join("\n"));
   assert.equal(output.trim(), "7");
+});
+
+test("promise executors settle through their source-impossible names", async () => {
+  const source = [
+    "function __promise_resolve(value: number): number { return value + 1; }",
+    "function __promise_reject(value: number): number { return value + 2; }",
+    "async function demo(): Promise<number> { return new Promise((resolve) => { resolve(__promise_resolve(3)); }); }",
+    "async function failed(): Promise<number> { return new Promise((resolve, reject) => { reject(__promise_reject(4)); }); }",
+    "console.log(await demo());",
+    "console.log(await failed().catch(() => 7));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "machine");
+  assert.equal(output.trim(), "4\n7", "the machine backend handles .promise.resolve and .promise.reject");
 });
 
 test("a choice of a text and nothing answers the absence it wrote", async () => {

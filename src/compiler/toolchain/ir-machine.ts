@@ -115,8 +115,19 @@ function isFloatType(type: SemanticType | null): boolean {
   // it as a float made field access read through a register the pointer never
   // reached and crashed programs that use unshaped references (binarytrees).
   if (String(fieldOf(type, "kind")) === "ref") return false;
-  if (isDynamicType(type)) return true;
   return isFloat(type);
+}
+
+/**
+ * The register class the System V convention gives an argument.
+ *
+ * A dynamic value is kept in this backend as the bits of a double in a general
+ * register, but the C driver carries the same handle as a double. Its argument
+ * class is therefore SSE even though its frame slot is a whole word. Named
+ * references remain pointers in the general class.
+ */
+function isFloatArgument(type: SemanticType): boolean {
+  return isFloatType(type) || isDynamicType(type);
 }
 
 const NUMBER: SemanticType = { kind: "primitive", name: "f64" };
@@ -1605,9 +1616,9 @@ function lowerFunction(
  */
 function lastArgumentRegister(types: readonly SemanticType[], last: number): number {
   let floating = 0;
-  for (const type of types.slice(0, last)) if (isFloatType(type)) floating += 1;
+  for (const type of types.slice(0, last)) if (isFloatArgument(type)) floating += 1;
   const type = types[last] as SemanticType;
-  return isFloatType(type) ? (SSE_ARGUMENTS[floating] as number) : (INTEGER_ARGUMENTS[last - floating] as number);
+  return isFloatArgument(type) ? (SSE_ARGUMENTS[floating] as number) : (INTEGER_ARGUMENTS[last - floating] as number);
 }
 
 /**
@@ -1625,8 +1636,8 @@ function firstArgumentOnStack(types: readonly SemanticType[]): number {
   let general = 0;
   let floating = 0;
   for (const [at, type] of types.entries()) {
-    if (isFloatType(type) ? floating >= SSE_ARGUMENTS.length : general >= INTEGER_ARGUMENTS.length) return at;
-    if (isFloatType(type)) floating += 1;
+    if (isFloatArgument(type) ? floating >= SSE_ARGUMENTS.length : general >= INTEGER_ARGUMENTS.length) return at;
+    if (isFloatArgument(type)) floating += 1;
     else general += 1;
   }
   return types.length;
@@ -4320,14 +4331,14 @@ class Machine {
         return { register: null, stack: here, limbs: this.limbsOf(type) };
       }
       const register =
-        exhausted ? undefined : isFloatType(type) ? SSE_ARGUMENTS[floating] : INTEGER_ARGUMENTS[general];
+        exhausted ? undefined : isFloatArgument(type) ? SSE_ARGUMENTS[floating] : INTEGER_ARGUMENTS[general];
       if (register === undefined) {
         exhausted = true;
         const here = stack;
         stack += 1;
         return { register: null, stack: here, limbs: 1 };
       }
-      if (isFloatType(type)) floating += 1;
+      if (isFloatArgument(type)) floating += 1;
       else general += 1;
       return { register, stack: -1, limbs: 1 };
     });
@@ -4360,6 +4371,21 @@ class Machine {
       const register = fieldOf(arrival, "register") as number | null;
       const stack = fieldOf(arrival, "stack") as number;
       const limbs = fieldOf(arrival, "limbs") as number;
+      if (isDynamicType(type)) {
+        // The C driver hands a dynamic handle to a machine function as a double.
+        // The backend keeps its bits in a general register, so cross the register
+        // files once on entry rather than treating XMM0's register number as a
+        // whole-number register.
+        if (String(register) === "null") this.code.movsLoad(XMM0, this.stackArgument(8 + stack * 8), false);
+        if (String(heldRegister) !== "null") {
+          this.code.movdReg(heldRegister as number, XMM0);
+        } else {
+          this.code.movsStore(frame(offset), XMM0, false);
+          this.code.movRegMem(RAX, frame(offset));
+          this.accumulatorNote = { id: heldId, at: this.code.written };
+        }
+        continue;
+      }
       if (String(heldRegister) !== "null") {
         // A parameter that is pinned is in a register from here on, so the frame
         // copy it would otherwise be written to is not made. It arrives in an
@@ -4980,18 +5006,30 @@ class Machine {
         const bufferType = fieldOf(buffer, "type") as SemanticType;
         const isDynamic = String(fieldOf(bufferType, "kind")) === "ref" && fieldOf(bufferType, "of") === null;
         if (isDynamic) {
-          this.value(value);
-          this.code.movsMove(XMM2, XMM0, false);
-          this.at(index, USIZE);
-          this.code.movRegReg(RDI, RAX);
-          this.code.movMemRegSized(frame(fieldOf(buffer, "offset") as number), RSI, 8);
-          // value in XMM2 -> move to XMM1 (second double arg) ... actually convention: first arg XMM0, second XMM1
-          this.code.movsMove(XMM1, XMM2, false);
-          this.code.movsLoad(XMM0, frame(fieldOf(buffer, "offset") as number), false);
-          this.runtime("_array_set");
+          if (op !== "=") {
+            throw machineError(
+              `${String(fieldOf(this.fn, "symbol"))} compounds a dynamic array element, which this backend cannot lower`,
+              "dynamic array writes are runtime calls; a compound write must first read and convert its old element",
+            );
+          }
+          this.dynamicArraySet({ k: "local", type: bufferType, name: String(fieldOf(statement, "buffer")) }, index, value);
           return;
         }
         const element = elementTypeOf(bufferType) ?? (fieldOf(value, "type") as SemanticType);
+        if (isWideType(element)) {
+          const place = this.wideElementPlace(String(fieldOf(statement, "buffer")), index, element);
+          if (op === "=") {
+            this.wideValue(value);
+          } else {
+            this.wideCompoundElement(place, value, op, element);
+          }
+          this.wideStoreAtPlace(place, element);
+          return;
+        }
+        if (isTextType(element) && op === "+=") {
+          this.textCompoundElement(String(fieldOf(statement, "buffer")), index, value);
+          return;
+        }
         // A write of a value the program computed is the one write whose value
         // is finished before its address is needed, so the two can be written in
         // that order and the address can be the pair the write itself carries.
@@ -7681,6 +7719,13 @@ class Machine {
    * reading the value a second time.
    */
   private truthOfAccumulator(type: SemanticType): void {
+    if (isDynamicType(type)) {
+      this.code.movdXmm(XMM0, RAX);
+      this.external("blaze_rt_to_number");
+      this.callForeign("blaze_rt_to_number");
+      this.floatTruth(NUMBER);
+      return;
+    }
     if (isTextType(type)) {
       this.code.movRegMemSized(RCX, mem(RAX), 1, false);
       this.code.test(RCX);
@@ -7936,6 +7981,10 @@ class Machine {
         this.wideStore(this.wideResult ?? this.bind(String(fieldOf(this.fn, "name")), fieldOf(this.fn, "returns") as SemanticType));
       }
       if (String(fieldOf(terminator, "value")) !== "null" && !isWideType(fieldOf(this.fn, "returns") as SemanticType)) this.at(fieldOf(terminator, "value") as SemanticValue, fieldOf(this.fn, "returns") as SemanticType);
+      if (isDynamicType(fieldOf(this.fn, "returns") as SemanticType)) {
+        if (String(fieldOf(terminator, "value")) === "null") this.code.movRegImm(RAX, 0n);
+        this.code.movdXmm(XMM0, RAX);
+      }
       this.code.jmp(this.epilogue);
       return;
     }
@@ -7997,7 +8046,11 @@ class Machine {
     // left the accumulator a float where a pointer belongs, and `=== null`
     // asked about whatever the other arm had left in the register.
     if (String(fieldOf(value, "k")) === "nothing" && as !== null) {
-      this.zero(as);
+      if (isDynamicType(as)) {
+        this.external("blaze_rt_box_null");
+        this.callForeign("blaze_rt_box_null");
+        this.dynamicResult();
+      } else this.zero(as);
       return;
     }
     this.value(value);
@@ -8119,30 +8172,8 @@ class Machine {
         const bufferType = fieldOf(ofValue, "type") as SemanticType;
         const isDynamic = String(fieldOf(bufferType, "kind")) === "ref" && fieldOf(bufferType, "of") === null;
         if (isDynamic) {
-          this.value(ofValue);
-          const slot = this.holdSlot(NUMBER, "blaze_dyn_arr");
-          this.store(slot);
-          this.value(fieldOf(value, "index") as SemanticValue);
-          this.code.movsMove(XMM1, XMM0, false);
-          this.code.movsLoad(XMM0, frame(fieldOf(slot, "offset") as number), false);
-          this.runtime("_array_get");
-          const type = fieldOf(value,"type") as SemanticType;
-          if (isTextType(type)) {
-            this.numberToTaggedArgs();
-            this.runtime("_to_text");
-          } else if (isBoolean(type)) {
-            this.external("blaze_rt_to_number");
-            this.callForeign("blaze_rt_to_number");
-            this.code.cvtFloatToInt(RAX, XMM0, false, true);
-          } else if (isNumber(type)) {
-            this.external("blaze_rt_to_number");
-            this.callForeign("blaze_rt_to_number");
-          } else if ((isReference(type) && fieldOf(type,"name") !== undefined) || isSequence(type)) {
-            this.external("blaze_pointer_of_handle");
-            this.callForeign("blaze_pointer_of_handle");
-          } else {
-            this.code.movdReg(RAX, XMM0);
-          }
+          this.dynamicArrayGet(ofValue, fieldOf(value, "index") as SemanticValue);
+          this.convert(ANY_TYPE, fieldOf(value, "type") as SemanticType);
           return;
         }
         // An array that reaches a function as a parameter carries its length
@@ -9483,6 +9514,18 @@ class Machine {
       case "arith":
         this.wideArithmetic(value as Extract<SemanticValue, { k: "arith" }>);
         return;
+      case "element": {
+        const sequence = fieldOf(value, "of") as SemanticValue;
+        const sequenceType = fieldOf(sequence, "type") as SemanticType;
+        const element = elementTypeOf(sequenceType) ?? type;
+        const place = this.wideElementPlace(
+          String(fieldOf(sequence, "name")),
+          fieldOf(value, "index") as SemanticValue,
+          element,
+        );
+        this.wideLoadAtPlace(place, element);
+        return;
+      }
       case "loadField": {
         // A wide field is four limbs at the field's offset of the object the
         // read is written of, so the object is read into a register and each
@@ -10725,6 +10768,104 @@ class Machine {
     );
   }
 
+  /** An element address evaluated in JavaScript order: buffer, then index. */
+  private elementPlace(name: string, index: SemanticValue, element: SemanticType): Held {
+    const buffer = this.slot(name);
+    this.value({ k: "local", type: fieldOf(buffer, "type") as SemanticType, name });
+    const heldBuffer = this.hold(POINTER, "blaze_element_buffer");
+    this.store(heldBuffer);
+    this.at(index, USIZE);
+    const heldIndex = this.hold(USIZE, "blaze_element_index");
+    this.store(heldIndex);
+    this.load(heldBuffer);
+    this.code.movRegReg(RCX, RAX);
+    this.load(heldIndex);
+    const bytes = frameBytes(element);
+    if (bytes <= 8) this.code.lea(RAX, indexed(RCX, RAX, bytes as 1 | 2 | 4 | 8));
+    else {
+      this.code.shiftImm("shl", RAX, 5);
+      this.code.lea(RAX, indexed(RCX, RAX, 1));
+    }
+    const place = this.hold(POINTER, "blaze_element_place");
+    this.store(place);
+    return place;
+  }
+
+  /** `texts[i] += rhs`, with one address read and the old text read before rhs. */
+  private textCompoundElement(name: string, index: SemanticValue, value: SemanticValue): void {
+    const place = this.elementPlace(name, index, TEXT);
+    this.code.movRegMem(RAX, frame(fieldOf(place, "offset") as number));
+    this.readAt(TEXT);
+    const old = this.hold(TEXT, "blaze_text_old");
+    this.store(old);
+    this.asText(value);
+    const right = this.hold(TEXT, "blaze_text_right");
+    this.store(right);
+    this.load(old);
+    this.code.movRegReg(RDI, RAX);
+    this.load(right);
+    this.code.movRegReg(RSI, RAX);
+    this.external("blaze_rt_string_append");
+    this.callForeign("blaze_rt_string_append");
+    this.code.movRegMem(RCX, frame(fieldOf(place, "offset") as number));
+    this.storeInto(TEXT, RCX);
+  }
+
+  private wideElementPlace(name: string, index: SemanticValue, element: SemanticType): Held {
+    return this.elementPlace(name, index, element);
+  }
+
+  private wideLoadAtPlace(place: Held, element: SemanticType): void {
+    this.code.movRegMem(RCX, frame(fieldOf(place, "offset") as number));
+    for (let limb = 0; limb < this.limbsOf(element); limb += 1) {
+      this.code.movRegMemSized([8, 9, 10, 11][limb], mem(RCX, limb * LIMB_BYTES), 8, false);
+    }
+  }
+
+  private wideStoreAtPlace(place: Held, element: SemanticType): void {
+    this.code.movRegMem(RCX, frame(fieldOf(place, "offset") as number));
+    for (let limb = 0; limb < this.limbsOf(element); limb += 1) {
+      this.code.movMemRegSized(mem(RCX, limb * LIMB_BYTES), [8, 9, 10, 11][limb], 8);
+    }
+  }
+
+  /** A compound wide-element write, using the same limb arithmetic as a local. */
+  private wideCompoundElement(place: Held, value: SemanticValue, op: string, element: SemanticType): void {
+    this.wideLoadAtPlace(place, element);
+    const old = this.hold(element, "blaze_wide_element_old");
+    this.wideStore(old);
+    const oldName = this.names.reserve("blaze_wide_element_old");
+    this.slots.set(oldName, old);
+    const operation = COMPOUND[op.slice(0, -1)];
+    if (operation === undefined || op === "**=" || operation === "ushr") {
+      throw machineError(
+        `${String(fieldOf(this.fn, "symbol"))} performs ${op} on a wide element, which this backend cannot lower`,
+        "wide elements add, subtract, multiply, divide, shift and combine bitwise through the wide arithmetic path",
+      );
+    }
+    let right: Held;
+    let rightName: string;
+    if (operation === "shl" || operation === "shr") {
+      this.at(value, USIZE);
+      right = this.hold(USIZE, "blaze_wide_element_shift");
+      this.store(right);
+      rightName = this.names.reserve("blaze_wide_element_shift");
+    } else {
+      this.wideValue(value);
+      right = this.hold(element, "blaze_wide_element_right");
+      this.wideStore(right);
+      rightName = this.names.reserve("blaze_wide_element_right");
+    }
+    this.slots.set(rightName, right);
+    this.wideArithmetic({
+      k: "arith",
+      type: element,
+      op: operation,
+      left: { k: "local", type: element, name: oldName },
+      right: { k: "local", type: fieldOf(right, "type") as SemanticType, name: rightName },
+    });
+  }
+
   /** Two values as one string, which is what `+` over text and `+=` are. */
   private concat(left: SemanticValue, right: SemanticValue, type: SemanticType): void {
     this.text({
@@ -10738,17 +10879,24 @@ class Machine {
     if (!isTextType(type)) this.convert(TEXT, type);
   }
 
-  /** The label of the descriptor of a layout, laid down once: each field's
-   *  name, the offset it sits at and the type it holds, NUL separated. */
-  private objectDescriptor(layout: ObjectLayout): string {
+  /** The descriptor of the fields this object actually writes, in source order.
+   *  Physical layouts may carry optional or synthetic union fields that were
+   *  not present in the literal; JSON must not invent them or reorder the ones
+   *  the source wrote. */
+  private objectDescriptor(layout: ObjectLayout, written: readonly { name: string }[]): string {
     const layoutName = String(fieldOf(layout, "name"));
-    const known = this.objectDescriptors.get(layoutName);
+    const key = JSON.stringify([layoutName, written.map((field) => String(fieldOf(field, "name")))]);
+    const known = this.objectDescriptors.get(key);
     if (known !== undefined) return known;
     const fields = fieldOf(layout, "fields") as readonly { name: string; offset: number; type: string }[];
-    const names = fields.map((field) => `${String(fieldOf(field, "name"))}\0${fieldOf(field, "offset")}\0${String(fieldOf(field, "type"))}\0`).join("") + "\0";
+    const names = written.map((field) => {
+      const found = fields.find((candidate) => String(fieldOf(candidate, "name")) === String(fieldOf(field, "name")));
+      if (found === undefined) throw machineError(`${layoutName} writes ${String(fieldOf(field, "name"))}, which its layout does not hold`);
+      return `${String(fieldOf(found, "name"))}\0${fieldOf(found, "offset")}\0${String(fieldOf(found, "type"))}\0`;
+    }).join("") + "\0";
     this.literal(names);
     const label = this.lastLiteral;
-    this.objectDescriptors.set(layoutName, label);
+    this.objectDescriptors.set(key, label);
     return label;
   }
 
@@ -11189,7 +11337,7 @@ class Machine {
     if (object !== null) this.store(object);
     if (register !== null) this.code.movRegReg(register, RAX);
     else this.code.movRegMem(RCX, frame(where));
-    const descriptor = this.objectDescriptor(layout);
+    const descriptor = this.objectDescriptor(layout, fieldOf(value, "fields") as readonly { name: string }[]);
     if (register !== null) this.code.movRegReg(RDI, register);
     else this.code.movRegMem(RDI, frame(where));
     this.code.leaLabel(RSI, descriptor);
@@ -11252,7 +11400,12 @@ class Machine {
     }
     if (String(fieldOf(call, "builtin")) === "true") {
       this.builtin(call);
-      if (wanted !== null && String(fieldOf(wanted, "kind")) !== "void") this.convert(returns, wanted);
+      const callee = String(fieldOf(call, "callee"));
+      const pointerResult = callee === "blaze_pointer_of_handle" || callee === "blaze_rt_dict_values_from_handle";
+      if (
+        wanted !== null && String(fieldOf(wanted, "kind")) !== "void" &&
+        !(pointerResult && (isReference(wanted) || isSequence(wanted)))
+      ) this.convert(returns, wanted);
       return;
     }
     // An argument left where it is, rather than written to a slot and read back
@@ -11311,10 +11464,13 @@ class Machine {
       if (String(fieldOf(argument, "k")) === "local") {
         const held = this.slot(String(fieldOf(argument, "name")));
         if (typeEquals(fieldOf(held, "type") as SemanticType, type)) return held;
-        // A reference is a pointer whatever it points at, so a slot holding
-        // one is already the register the call takes a reference in — the two
-        // types are written differently and are the same word.
-        if (isReference(fieldOf(held, "type") as SemanticType) && isReference(type)) return held;
+        // Two named references are the same pointer word. A dynamic handle is
+        // also a reference in the IR, but it crosses the ABI as a double and
+        // must be converted rather than forwarded as a pointer.
+        if (
+          isReference(fieldOf(held, "type") as SemanticType) && isReference(type) &&
+          !isDynamicType(fieldOf(held, "type") as SemanticType) && !isDynamicType(type)
+        ) return held;
       }
       // A wide argument is not a value the accumulator carries: it is four
       // limbs, so it is computed into a slot and copied from there to the
@@ -11402,7 +11558,16 @@ class Machine {
   private readIntoRegister(value: SemanticValue, register: number, type: SemanticType): boolean {
     if (String(fieldOf(value, "k")) === "local") {
       const held = this.slot(String(fieldOf(value, "name")));
-      if (!typeEquals(fieldOf(held, "type") as SemanticType, type) && !(isReference(fieldOf(held, "type") as SemanticType) && isReference(type))) return false;
+      if (
+        !typeEquals(fieldOf(held, "type") as SemanticType, type) &&
+        !(isReference(fieldOf(held, "type") as SemanticType) && isReference(type) &&
+          !isDynamicType(fieldOf(held, "type") as SemanticType) && !isDynamicType(type))
+      ) return false;
+      if (isDynamicType(type)) {
+        if (String(fieldOf(held, "register")) !== "null") this.code.movdXmm(register, fieldOf(held, "register") as number);
+        else this.code.movsLoad(register, frame(fieldOf(held, "offset") as number), false);
+        return true;
+      }
       // A value the build gave a register of its own has no slot to read out
       // of: its distance into the frame is zero, which is the first slot's own
       // address, so it is copied from the register it is in.
@@ -11416,7 +11581,26 @@ class Machine {
       return true;
     }
     if (String(fieldOf(value, "k")) !== "loadField") return false;
-    if (!typeEquals(fieldOf(value, "type") as SemanticType, type) && !(isReference(fieldOf(value, "type") as SemanticType) && isReference(type))) return false;
+    if (
+      !typeEquals(fieldOf(value, "type") as SemanticType, type) &&
+      !(isReference(fieldOf(value, "type") as SemanticType) && isReference(type) &&
+        !isDynamicType(fieldOf(value, "type") as SemanticType) && !isDynamicType(type))
+    ) return false;
+    if (isDynamicType(type)) {
+      // A dynamic field is stored as the bits of its handle. Read those bits
+      // directly into the vector argument register.
+      const object = fieldOf(value, "object") as SemanticValue;
+      if (String(fieldOf(object, "k")) !== "local") return false;
+      const base = this.slot(String(fieldOf(object, "name")));
+      const displacement = fieldOf(this.field(String(fieldOf(value, "layout")), String(fieldOf(value, "field"))), "offset") as number;
+      if (String(fieldOf(base, "register")) !== "null") {
+        this.code.movsLoad(register, mem(fieldOf(base, "register") as number, displacement), false);
+      } else {
+        this.code.movRegMem(RAX, frame(fieldOf(base, "offset") as number));
+        this.code.movsLoad(register, mem(RAX, displacement), false);
+      }
+      return true;
+    }
     const object = fieldOf(value, "object") as SemanticValue;
     if (String(fieldOf(object, "k")) !== "local") return false;
     const base = this.slot(String(fieldOf(object, "name")));
@@ -11523,6 +11707,50 @@ class Machine {
     // convention would carry in a vector register.
     if (this.httpBuiltin(call)) return;
     const argument = args[0];
+    if (callee === "blaze_rt_to_number" && argument !== undefined) {
+      if (isDynamicType(fieldOf(argument, "type"))) {
+        this.value(argument);
+        this.dynamicAsNumber();
+      } else this.at(argument, NUMBER);
+      return;
+    }
+    if (callee === "blaze_pointer_of_handle" && argument !== undefined) {
+      if (isDynamicType(fieldOf(argument, "type"))) {
+        this.value(argument);
+        this.code.movdXmm(XMM0, RAX);
+      } else this.at(argument, NUMBER);
+      this.external("blaze_pointer_of_handle");
+      this.callForeign("blaze_pointer_of_handle");
+      return;
+    }
+    if (callee === "blaze_rt_number_of_ref" && argument !== undefined) {
+      this.value(argument);
+      this.code.movdXmm(XMM0, RAX);
+      this.numberToTaggedArgs();
+      this.external("blaze_rt_number_of_ref");
+      this.callForeign("blaze_rt_number_of_ref");
+      return;
+    }
+    if (callee === "blaze_rt_dict_values_from_handle" && argument !== undefined) {
+      this.at(argument, NUMBER);
+      const handle = this.hold(NUMBER, "blaze_values_handle");
+      this.store(handle);
+      this.callSymbol("blaze_rt_dict_values_from_handle", [handle], POINTER);
+      return;
+    }
+    if (callee === "blaze_rt_array_get" && args[0] !== undefined && args[1] !== undefined) {
+      this.dynamicArrayGet(args[0], args[1]);
+      return;
+    }
+    if (callee === "blaze_rt_array_set" && args[0] !== undefined && args[1] !== undefined && args[2] !== undefined) {
+      this.dynamicArraySet(args[0], args[1], args[2]);
+      return;
+    }
+    if (callee === "blaze_rt_array_length" && argument !== undefined) {
+      const array = this.dynamicArgument(argument);
+      this.callSymbol("blaze_rt_array_length_from_handle", [array], NUMBER);
+      return;
+    }
     if (callee === "blaze_rt_array_equal") {
       // Two lists are compared by what they hold: the blocks reach the runtime
       // as the pointers they are, and the service reads both headers.
@@ -11652,11 +11880,11 @@ class Machine {
     }
     if (callee === "JSON.stringify.pretty") {
       const held = this.hold(NUMBER, "blaze_json_value");
-      // An unshaped reference is a double here, exactly as it is when a
-      // promise settles a value.
-      const valueType = argTypes[0] ?? NUMBER;
-      const carries = String(fieldOf(valueType, "kind")) === "ref" && fieldOf(valueType, "of") === null && fieldOf(valueType, "name") === undefined ? NUMBER : valueType;
-      this.at(args[0] as never, carries);
+      const valueType = argTypes[0] ?? (fieldOf(args[0], "type") as SemanticType) ?? NUMBER;
+      this.at(args[0] as never, valueType);
+      // Records and dynamic handles both cross this ABI as doubles. A named
+      // record is a pointer in RAX; a dynamic value is its handle bits in RAX.
+      if (isReference(valueType)) this.code.movdXmm(XMM0, RAX);
       this.store(held);
       const spaces = this.hold(NUMBER, "blaze_json_indent");
       this.at(args[1] as never, argTypes[1] ?? NUMBER);
@@ -11669,9 +11897,7 @@ class Machine {
       if (isReference(valueType) && fieldOf(valueType,"name") !== undefined) {
         const held = this.hold(NUMBER, "blaze_json_value");
         this.at(argument, valueType);
-        const promised = String(fieldOf(argument,"k")) === "call" &&
-          String(fieldOf(fieldOf(argument,"call"),"callee")) === "Promise.await.value";
-        if (!promised) this.code.movdXmm(XMM0, RAX);
+        this.code.movdXmm(XMM0, RAX);
         this.store(held);
         const indent = this.hold(NUMBER, "blaze_json_indent");
         this.at({ k: "const", type: NUMBER, text: "0" }, NUMBER);
@@ -11827,6 +12053,7 @@ class Machine {
       this.external("blaze_promise_clear_current");
       this.callForeign("blaze_promise_clear_current");
       this.load(slot);
+      this.dynamicResult();
       this.accumulatorNote = null;
       return;
     }
@@ -11879,6 +12106,7 @@ class Machine {
         this.external("blaze_promise_await_value");
         this.callForeign("blaze_promise_await_value");
         this.taggedAnswerToNumber();
+        this.dynamicResult();
         return;
       }
       if (callee === "Promise.await.nothing") {
@@ -11889,6 +12117,14 @@ class Machine {
       }
       this.external("blaze_promise_await");
       this.callForeign("blaze_promise_await");
+      return;
+    }
+    if (callee === "Promise.resolve.nothing" || callee === "Promise.settle.nothing") {
+      const name = callee === "Promise.settle.nothing" ? "blaze_promise_settled_null" : "blaze_promise_resolved_null";
+      this.external(name);
+      this.callForeign(name);
+      this.taggedAnswerToNumber();
+      this.dynamicResult();
       return;
     }
     if (callee.startsWith("Promise.resolve") || callee.startsWith("Promise.settle")) {
@@ -11904,75 +12140,55 @@ class Machine {
         this.code.cvtIntToFloat(XMM0, RAX, false);
         this.external(`${symbol}_number`);
         this.callForeign(`${symbol}_number`);
+      } else if (callee.endsWith(".value")) {
+        const value = this.dynamicArgument(args[0]);
+        this.callSymbol(`${symbol}_value`, [value], POINTER);
+        this.taggedAnswerToNumber();
+        this.dynamicResult();
+        return;
       } else {
-        this.at(args[0], NUMBER);
-        const name = callee.endsWith(".value") ? `${symbol}_value` : `${symbol}_number`;
-        this.external(name);
-        this.callForeign(name);
+        if (args[0] === undefined) this.code.xorFloat(XMM0, XMM0);
+        else this.at(args[0], NUMBER);
+        this.external(`${symbol}_number`);
+        this.callForeign(`${symbol}_number`);
       }
       this.taggedAnswerToNumber();
-      return;
-    }
-    if (callee === "Promise.resolve.nothing" || callee === "Promise.settle.nothing") {
-      const name = callee === "Promise.settle.nothing" ? "blaze_promise_settled_null" : "blaze_promise_resolved_null";
-      this.external(name);
-      this.callForeign(name);
-      this.taggedAnswerToNumber();
+      this.dynamicResult();
       return;
     }
     if (callee === "Promise.reject") {
-      const message = args[0];
-      if (message !== undefined && isTextType(fieldOf(message, "type"))) {
-        this.at(message, TEXT);
-        this.code.movRegReg(RDI, RAX);
-      } else if (message !== undefined) {
-        this.at(message, NUMBER);
-        this.external("blaze_rt_box_number");
-        this.callForeign("blaze_rt_box_number");
-        this.external("blaze_rt_to_text");
-        this.callForeign("blaze_rt_to_text");
-        this.code.movRegReg(RDI, RAX);
-      }
+      this.promiseRejectMessage(args[0]);
       this.external("blaze_promise_rejected");
       this.callForeign("blaze_promise_rejected");
       this.taggedAnswerToNumber();
+      this.dynamicResult();
       return;
     }
-    if (callee === "resolve" || callee === "__promise_resolve") {
+    if (callee === "resolve" || callee === "onFulfilled" || callee === ".promise.resolve" || callee === "__promise_resolve") {
       const value = args[0];
-      if (value !== undefined && isTextType(fieldOf(value, "type"))) {
+      if (value === undefined || String(fieldOf(value, "k")) === "nothing") {
+        this.external("blaze_promise_resolve_current_null");
+        this.callForeign("blaze_promise_resolve_current_null");
+      } else if (isTextType(fieldOf(value, "type"))) {
         this.at(value, TEXT);
         this.code.movRegReg(RDI, RAX);
         this.external("blaze_promise_resolve_current_text");
         this.callForeign("blaze_promise_resolve_current_text");
-      } else if (value !== undefined && String(fieldOf(value, "k")) === "nothing") {
-        this.external("blaze_promise_resolve_current_null");
-        this.callForeign("blaze_promise_resolve_current_null");
-      } else if (value !== undefined && String(fieldOf(fieldOf(value, "type"), "kind")) === "ref") {
-        this.at(value, NUMBER);
+      } else if (isReference(fieldOf(value, "type")) || isSequence(fieldOf(value, "type"))) {
+        this.at(value, ANY_TYPE);
+        this.code.movdXmm(XMM0, RAX);
         this.external("blaze_promise_resolve_current_value");
         this.callForeign("blaze_promise_resolve_current_value");
       } else {
-        this.at(args[0], argTypes[0] ?? NUMBER);
+        this.at(value, NUMBER);
         this.external("blaze_promise_resolve_current");
         this.callForeign("blaze_promise_resolve_current");
       }
       this.code.xorFloat(XMM0, XMM0);
       return;
     }
-    if (callee === "reject" || callee === "__promise_reject") {
-      const message = args[0];
-      if (message !== undefined && isTextType(fieldOf(message, "type"))) {
-        this.at(message, TEXT);
-        this.code.movRegReg(RDI, RAX);
-      } else if (message !== undefined) {
-        this.at(message, NUMBER);
-        this.external("blaze_rt_box_number");
-        this.callForeign("blaze_rt_box_number");
-        this.external("blaze_rt_to_text");
-        this.callForeign("blaze_rt_to_text");
-        this.code.movRegReg(RDI, RAX);
-      }
+    if (callee === "reject" || callee === "onRejected" || callee === ".promise.reject" || callee === "__promise_reject") {
+      this.promiseRejectMessage(args[0]);
       this.external("blaze_promise_reject_current");
       this.callForeign("blaze_promise_reject_current");
       this.code.xorFloat(XMM0, XMM0);
@@ -12609,14 +12825,14 @@ class Machine {
       // it, whichever class those are. An argument already in its own register
       // still takes one, so that the counts below are the ones the convention
       // hands out.
-      const register = exhausted ? undefined : isFloatType(argument.type) ? SSE_ARGUMENTS[floating] : INTEGER_ARGUMENTS[general];
+      const register = exhausted ? undefined : isFloatArgument(argument.type) ? SSE_ARGUMENTS[floating] : INTEGER_ARGUMENTS[general];
       if (register === undefined) {
         exhausted = true;
         onStack.push({ held: argument, slot: stack });
         stack += 1;
         continue;
       }
-      if (isFloatType(argument.type)) floating += 1;
+      if (isFloatArgument(argument.type)) floating += 1;
       else general += 1;
       registers.push({ register, held: argument, at });
     }
@@ -12646,6 +12862,11 @@ class Machine {
       }
       this.load(held);
       const address = mem(RSP, at * 8 - slots * 8);
+      if (isDynamicType(fieldOf(held, "type") as SemanticType)) {
+        this.code.movdXmm(XMM0, RAX);
+        this.code.movsStore(address, XMM0, false);
+        continue;
+      }
       if (isFloatType(fieldOf(held, "type") as SemanticType)) {
         this.code.movsStore(address, XMM0, widthOf(fieldOf(held, "type") as SemanticType) === 4);
         continue;
@@ -12675,7 +12896,7 @@ class Machine {
       // array answered the register instead of the element it read.
       const source =
         at === fresh && onStack.length === 0
-          ? isFloatType(fieldOf(held, "type") as SemanticType)
+          ? isFloatArgument(fieldOf(held, "type") as SemanticType) && !isDynamicType(fieldOf(held, "type") as SemanticType)
             ? XMM0
             : RAX
           : String(fieldOf(held, "register")) !== "null"
@@ -12737,8 +12958,13 @@ class Machine {
       const moveRegister = fieldOf(move, "register") as number;
       const moveSource = fieldOf(move, "source") as number | null;
       if (String(moveSource) !== "null") {
-        if (isFloatType(moveType)) this.code.movsMove(moveRegister, moveSource as number, widthOf(moveType) === 4);
+        if (isDynamicType(moveType)) this.code.movdXmm(moveRegister, moveSource as number);
+        else if (isFloatType(moveType)) this.code.movsMove(moveRegister, moveSource as number, widthOf(moveType) === 4);
         else this.code.movRegReg(moveRegister, moveSource as number);
+        continue;
+      }
+      if (isDynamicType(moveType)) {
+        this.code.movsLoad(moveRegister, frame(fieldOf(moveHeld, "offset") as number), false);
         continue;
       }
       if (isFloatType(moveType)) {
@@ -12760,7 +12986,8 @@ class Machine {
     this.code.call(symbol);
     if (slots > 0) this.code.aluImm("add", RSP, slots * 8);
     if (foreign) this.reloadVectorsAfterCall();
-    if (String(fieldOf(returns, "kind")) !== "void" && !isFloatType(returns) && !isWideType(returns)) this.normalize(returns);
+    if (isDynamicType(returns)) this.code.movdReg(RAX, XMM0);
+    else if (String(fieldOf(returns, "kind")) !== "void" && !isFloatType(returns) && !isWideType(returns)) this.normalize(returns);
   }
 
   /**
@@ -12875,29 +13102,51 @@ class Machine {
    * into a vector register turns back into the number.
    */
   private dynamicArgument(value: SemanticValue): Held {
-    if (isTextType(fieldOf(value, "type")) || String(fieldOf(value, "k")) === "text") {
-      this.at(value, TEXT);
-      this.code.movRegReg(RDI, RAX);
-      this.runtime("_box_string");
-      const boxed = this.hold(NUMBER, "blaze_boxed");
-      this.store(boxed);
-      return boxed;
+    // Every source kind crosses through the same conversion: text, booleans,
+    // numbers, sequences and named records are boxed, while an existing handle
+    // keeps its bits. The returned slot is a double-shaped argument even though
+    // this backend stores a handle's bits in a whole-number register.
+    this.at(value, ANY_TYPE);
+    const handle = this.hold(NUMBER, "blaze_handle");
+    this.store(handle);
+    return handle;
+  }
+
+  /** One dynamic-array element, evaluated as array and then index. */
+  private dynamicArrayGet(array: SemanticValue, index: SemanticValue): void {
+    const heldArray = this.dynamicArgument(array);
+    this.at(index, NUMBER);
+    const heldIndex = this.hold(NUMBER, "blaze_array_index");
+    this.store(heldIndex);
+    // The wrapper answers a tagged BlazeValue. Its RAX payload is already the
+    // handle bits this backend carries, so no float-to-integer reinterpretation
+    // is needed on the way back.
+    this.callSymbol("blaze_rt_array_get_from_handle", [heldArray, heldIndex], POINTER);
+  }
+
+  /** One dynamic-array write, evaluated as array, index and then value. */
+  private dynamicArraySet(array: SemanticValue, index: SemanticValue, value: SemanticValue): void {
+    const heldArray = this.dynamicArgument(array);
+    this.at(index, NUMBER);
+    const heldIndex = this.hold(NUMBER, "blaze_array_index");
+    this.store(heldIndex);
+    const heldValue = this.dynamicArgument(value);
+    this.callSymbol("blaze_rt_array_set_from_handle", [heldArray, heldIndex, heldValue], VOID_TYPE);
+  }
+
+  /** The text a rejected promise carries, in RDI. */
+  private promiseRejectMessage(message: SemanticValue | undefined): void {
+    if (message === undefined) {
+      this.at({ k: "text", type: TEXT, parts: [{ k: "text", value: "" }] }, TEXT);
+    } else if (isTextType(fieldOf(message, "type"))) {
+      this.at(message, TEXT);
+    } else {
+      const held = this.dynamicArgument(message);
+      this.load(held);
+      this.numberToTaggedArgs();
+      this.runtime("_to_text");
     }
-    if (isDynamicType(fieldOf(value, "type"))) {
-      this.value(value);
-      this.code.movdXmm(XMM0, RAX);
-      const handle = this.hold(NUMBER, "blaze_handle");
-      this.store(handle);
-      return handle;
-    }
-    // A number is not a handle: a small one is the index of a value the
-    // runtime registered, so it is boxed into a handle of its own first.
-    this.at(value, NUMBER);
-    this.external("blaze_rt_box_number");
-    this.callForeign("blaze_rt_box_number");
-    const number = this.hold(NUMBER, "blaze_number");
-    this.store(number);
-    return number;
+    this.code.movRegReg(RDI, RAX);
   }
 
   /**
@@ -12912,6 +13161,13 @@ class Machine {
     const answer = this.hold(NUMBER, "blaze_dynamic");
     this.store(answer);
     this.code.movRegMem(RAX, frame(answer.offset));
+  }
+
+  /** The handle in RAX, read as the number or boolean the runtime says it is. */
+  private dynamicAsNumber(): void {
+    this.code.movdXmm(XMM0, RAX);
+    this.external("blaze_rt_to_number");
+    this.callForeign("blaze_rt_to_number");
   }
 
   private runtime(entry: string): void {
@@ -12983,33 +13239,57 @@ class Machine {
   private convert(from: SemanticType, to: SemanticType): void {
     if (String(fieldOf(to, "kind")) === "void") return;
     if (typeEquals(from, to)) return;
-    // A value the runtime holds is a handle this backend carries in a whole
-    // number register, and the number it says is the runtime's own reading of
-    // it. Some of the values of that type this backend produces are pointers
-    // the runtime answered rather than handles it made, so reading one as a
-    // number is not a conversion the accumulator has: the C backend reads the
-    // number the value says, and this one refuses.
-    if (isDynamicType(from) && isNumber(to)) {
-      throw machineError(
-        `a value the runtime holds is read as a ${typeText(to)}, which this backend has no lowering for`,
-        "the C backend reads the number the value says; write the program so the value is read where it is made, or build it with the C backend",
-      );
+    // A dynamic value crosses the runtime boundary as the bits of a double.
+    // Unboxing is the runtime's job: a handle may name a number, a boolean, a
+    // text, a record or a sequence, and its bits are none of those values.
+    if (isDynamicType(from)) {
+      if (isDynamicType(to)) return;
+      if (isTextType(to)) {
+        this.code.movdXmm(XMM0, RAX);
+        this.numberToTaggedArgs();
+        this.runtime("_to_text");
+        return;
+      }
+      if (isSequence(to)) {
+        this.code.movdXmm(XMM0, RAX);
+        this.external("blaze_rt_dict_values_from_handle");
+        this.callForeign("blaze_rt_dict_values_from_handle");
+        return;
+      }
+      if (isReference(to)) {
+        // An unshaped value is already the handle this backend carries. A
+        // named reference is the address the registry handle names.
+        if (String(fieldOf(to, "kind")) === "ref" && fieldOf(to, "of") === null && fieldOf(to, "name") === undefined) return;
+        this.code.movdXmm(XMM0, RAX);
+        this.external("blaze_pointer_of_handle");
+        this.callForeign("blaze_pointer_of_handle");
+        return;
+      }
+      if (isBoolean(to)) {
+        this.dynamicAsNumber();
+        this.floatTruth(NUMBER);
+        return;
+      }
+      if (isNumber(to)) {
+        this.dynamicAsNumber();
+        if (!isFloatType(to)) this.convert(NUMBER, to);
+        return;
+      }
+      return;
     }
-    // A dynamic value is a handle: the runtime's double. A text and a number
-    // written where one is expected are boxed into handles, and a handle read
-    // as a text is unboxed. Without the crossing the list a rest parameter
-    // holds kept the pointer of a text in a slot whose reader asked the
-    // runtime to unbox it, and the text read back was the number beside it.
     if (isDynamicType(to)) {
       if (isTextType(from)) {
         this.code.movRegReg(RDI, RAX);
         this.runtime("_box_string");
-        // The slot is a frame slot: the handle arrives in a vector register
-        // and this reads its bits out of the frame, which is one place the
-        // eight bytes of a handle are.
-        const boxed = this.holdSlot(NUMBER, "blaze_boxed");
-        this.store(boxed);
-        this.code.movRegMem(RAX, frame(boxed.offset));
+        this.dynamicResult();
+        return;
+      }
+      if (isBoolean(from)) {
+        // The boolean helper takes an integer truth, not a double handle.
+        this.code.movRegReg(RDI, RAX);
+        this.external("blaze_rt_box_bool");
+        this.callForeign("blaze_rt_box_bool");
+        this.dynamicResult();
         return;
       }
       // A list handed to a dynamic value is the dynamic array of its elements:
@@ -13025,40 +13305,23 @@ class Machine {
         this.code.movRegImm(RDX, kind);
         this.external("blaze_rt_box_sequence");
         this.callForeign("blaze_rt_box_sequence");
-        const boxed = this.holdSlot(NUMBER, "blaze_boxed");
-        this.store(boxed);
-        this.code.movRegMem(RAX, frame(boxed.offset));
+        this.dynamicResult();
+        return;
+      }
+      if (String(fieldOf(from, "kind")) === "ref" && fieldOf(from, "name") !== undefined) {
+        this.code.movRegReg(RDI, RAX);
+        this.external("blaze_value_ref");
+        this.callForeign("blaze_value_ref");
+        this.dynamicResult();
         return;
       }
       if (isNumber(from)) {
         this.convert(from, NUMBER);
         this.external("blaze_rt_box_number");
         this.callForeign("blaze_rt_box_number");
-        // The slot is a frame slot: the handle arrives in a vector register
-        // and this reads its bits out of the frame, which is one place the
-        // eight bytes of a handle are.
-        const boxed = this.holdSlot(NUMBER, "blaze_boxed");
-        this.store(boxed);
-        this.code.movRegMem(RAX, frame(boxed.offset));
+        this.dynamicResult();
         return;
       }
-    }
-    if (isDynamicType(from) && isTextType(to)) {
-      // The handle's bits are in the accumulator and the service reads the
-      // double they are.
-      this.code.movdXmm(XMM0, RAX);
-      this.numberToTaggedArgs();
-      this.runtime("_to_text");
-      return;
-    }
-    if (isDynamicType(from) && isReference(to)) {
-      // An unshaped value is a registry handle, not the address of the record.
-      // Resolve it before a named-reference use reads fields or passes it on.
-      if (String(fieldOf(to,"kind")) === "ref" && fieldOf(to,"of") === null && fieldOf(to,"name") === undefined) return;
-      this.code.movdXmm(XMM0, RAX);
-      this.external("blaze_pointer_of_handle");
-      this.callForeign("blaze_pointer_of_handle");
-      return;
     }
     if (isTextType(from) || isTextType(to) || isReference(from) || isReference(to)) return;
     if (!isNumber(from) || !isNumber(to)) return;
