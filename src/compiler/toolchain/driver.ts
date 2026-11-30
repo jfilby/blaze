@@ -312,6 +312,7 @@ const RESERVED: Record<string, true> = {
   // shadows a source `blaze_truth` inside the condition, and the source then
   // reads the uninitialised temporary instead of its own value.
   blaze_truth: true,
+  blaze_dynamic_null: true,
   // An object built as a value is named `blaze_object_1` and up, so the whole
   // family is kept rather than the two the first builds happen to use.
   ...Object.fromEntries(
@@ -349,6 +350,12 @@ function writtenTextOf(value: SemanticValue): string | null {
     text += String(fieldOf(part,"value"));
   }
   return text;
+}
+
+/** One NUL-terminated piece of a runtime layout descriptor. */
+function descriptorPart(text: string): string {
+  const literal = cStringLiteral(text);
+  return `${literal.slice(0, -1)}\\0"`;
 }
 
 
@@ -478,6 +485,8 @@ class CDriver implements ProgramTarget {
    * lives in is not the only file of the program.
    */
   private readonly sharedWithObjects: ReadonlySet<string>;
+  /** The layouts the program builds, used to describe records for the runtime. */
+  private objects: SemanticProgram["objects"] = {};
   /** The style a value is written as text in, which is the language's. */
   private readonly style: TextStyle;
 
@@ -497,7 +506,8 @@ class CDriver implements ProgramTarget {
     this.style = style;
   }
   prelude(program: SemanticProgram): string {
-    const objects = cObjectDeclarations(fieldOf(program,"objects"));
+    this.objects = fieldOf(program,"objects") as SemanticProgram["objects"];
+    const objects = cObjectDeclarations(this.objects);
     // The functions the program declares for itself are written out in this
     // file, so they are not declared here: what is declared is what the program
     // calls of the objects the build linked beside it.
@@ -721,12 +731,9 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
 
   allocate(name: string, element: SemanticType, length: number, values: string[]): string[] {
     const written = declaredType(element);
-    // A block of no elements asks for no payload. The runtime still lays down
-    // its header, so the pointer is live and the header records no element's
-    // worth of bytes: a length read from it is the zero the source wrote.
-    // Asking for one element instead made an empty list measure one element
-    // through the header a field read counts.
-    const bytes = length === 0 ? "0" : `${length} * sizeof(${written})`;
+    // array_new lays down a managed array header even for no elements, so an
+    // empty list has a live pointer, a zero length, and a registry kind the JSON
+    // writer can recognize.
     // The block is cleared, and the program may read past what it filled: a
     // `while (a[i])` loop over a typed array runs until the read comes back
     // false, and a cleared block is what makes that read false rather than
@@ -736,7 +743,7 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     // that without a bounds check the IR holds no length to write.
     return [
       `const size_t ${name}_length = ${length};`,
-      `${written}* ${name} = (${written}*)${RUNTIME_NAME}_allocate(${bytes});`,
+      `${written}* ${name} = (${written}*)${RUNTIME_NAME}_array_new(${length}, sizeof(${written}));`,
       `if (${name} == NULL) program_fail("out of memory");`,
       ...values.map((text, index) => `${name}[${index}] = ${text};`),
     ];
@@ -751,7 +758,7 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     const written = declaredType(element);
     return [
       `const size_t ${name}_length = (size_t)(${count});`,
-      `${written}* ${name} = (${written}*)${RUNTIME_NAME}_allocate(${name}_length == 0 ? 0 : ${name}_length * sizeof(${written}));`,
+      `${written}* ${name} = (${written}*)${RUNTIME_NAME}_array_new(${name}_length, sizeof(${written}));`,
       `if (${name} == NULL) program_fail("out of memory");`,
     ];
   }
@@ -861,7 +868,7 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     return `((struct ${layout}*)${object})->${cMemberName(field)} = ${value};`;
   }
 
-  buildObject(layout: string, fields: { field: string; value: string }[]): string {
+  buildObject(layout: string, fields: { field: string; name?: string; value: string }[]): string {
     // An object is one value the program holds, so it is allocated and filled
     // where it is written, and a value may not be a statement. C has no way to
     // bind a temporary inside an expression, so this is a statement
@@ -871,8 +878,38 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     // instead writes the arms of such a conditional as control flow and joins
     // them on a name, which is the same program with more lines.
     const name = `blaze_object_${(this.builds += 1)}`;
-    const written = fields.map((one: { field: string; value: string }) => `((struct ${layout}*)${name})->${cMemberName(String(fieldOf(one,"field")))} = ${fieldOf(one,"value")};`);
-    return `({ struct ${layout}* ${name} = (struct ${layout}*)${RUNTIME_NAME}_object_new(sizeof(struct ${layout}), _Alignof(struct ${layout})); ${written.join(" ")} ${name}; })`;
+    const layoutEntry = this.objects[layout];
+    const layoutFields = layoutEntry === undefined
+      ? []
+      : fieldOf(layoutEntry, "fields") as { name: string; type: string; offset: number }[];
+    const written = fields.map((one: { field: string; name?: string; value: string }) => {
+      const sourceName = String(fieldOf(one, "name") ?? fieldOf(one, "field"));
+      const found = layoutFields.find((field) => String(fieldOf(field, "name")) === sourceName);
+      // An unshaped reference field is a double handle in C. A raw NULL is a
+      // pointer and neither fits that field nor names the runtime's null box.
+      const value = found !== undefined && String(fieldOf(found, "type")) === "ref<any>" && fieldOf(one, "value") === "NULL"
+        ? `${RUNTIME_NAME}_box_null()`
+        : fieldOf(one, "value");
+      return `((struct ${layout}*)${name})->${cMemberName(String(fieldOf(one,"field")))} = ${value};`;
+    });
+    // The runtime walks this descriptor when it serializes the record. Describe
+    // only fields the literal actually wrote, in literal (source) order: an
+    // optional field stays absent, and key order does not become layout order.
+    let describe = "";
+    if (layoutEntry !== undefined) {
+      const parts: string[] = [];
+      for (const one of fields) {
+        const sourceName = String(fieldOf(one, "name") ?? fieldOf(one, "field"));
+        const found = layoutFields.find((field) => String(fieldOf(field, "name")) === sourceName);
+        if (found === undefined) {
+          throw driverError(`the object layout ${layout} does not hold the field ${sourceName}`);
+        }
+        parts.push(descriptorPart(sourceName), descriptorPart(String(fieldOf(found, "offset"))), descriptorPart(String(fieldOf(found, "type"))));
+      }
+      parts.push(descriptorPart(""));
+      describe = ` ${RUNTIME_NAME}_object_describe(${name}, ${parts.join(" ")});`;
+    }
+    return `({ struct ${layout}* ${name} = (struct ${layout}*)${RUNTIME_NAME}_object_new(sizeof(struct ${layout}), _Alignof(struct ${layout}));${describe} ${written.join(" ")} ${name}; })`;
   }
 
   raise(message: string): string {
@@ -1191,30 +1228,42 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         return `blaze_number_of_value(blaze_rt_global_get(${argument(0)}))`;
       case "blaze_rt_global_set":
         return `blaze_number_of_value(blaze_rt_global_set(${argument(0)}, blaze_value_number(${argument(1)})))`;
+      case "JSON.stringify.pretty": {
+        // The frontend lowers the three-argument spelling to the value and its
+        // indent. Records and dynamic values already cross as one handle; a
+        // primitive is boxed here once before the runtime walks it.
+        const value = callArgs[0] as SemanticValue | undefined;
+        return `${RUNTIME_NAME}_json_object(${this.jsonHandle(value, argument(0))}, ${argument(1)})`;
+      }
       case "JSON.stringify": {
-        // An object literal is serialized where it is written: the field names
-        // are the source's and the values are rendered as text one by one, so no
-        // object the program laid out is boxed into a dynamic value first. That
-        // text is the answer itself, because the answer is a text.
-        const stringifyArgument = callArgs[0] as { type: SemanticType; k?: string } | undefined;
-        if (stringifyArgument !== undefined && String(fieldOf(stringifyArgument,"k")) === "newObject") {
-          return this.objectJson(stringifyArgument as never, expression);
-        }
-        // The runtime answers the JSON as the dynamic string it holds, and the
-        // text it says is what the source wrote `JSON.stringify` to get.
+        const stringifyArgument = callArgs[0] as SemanticValue | undefined;
         const stringifyType = stringifyArgument === undefined ? null : fieldOf(stringifyArgument,"type") as SemanticType;
-        if (stringifyType !== null && isReference(stringifyType) && fieldOf(stringifyType,"name") !== undefined) {
-          const promised = stringifyArgument !== undefined && String(fieldOf(stringifyArgument,"k")) === "call" &&
-            String(fieldOf(fieldOf(stringifyArgument,"call"),"callee")) === "Promise.await.value";
-          const value = argument(0);
-          return `${RUNTIME_NAME}_json_object(${promised ? value : `blaze_value_ref((void*)(${value}))`}, 0.0)`;
+        const kind = stringifyArgument === undefined ? "" : String(fieldOf(stringifyArgument,"k"));
+        const promised = stringifyArgument !== undefined && kind === "call" &&
+          String(fieldOf(fieldOf(stringifyArgument,"call"),"callee")) === "Promise.await.value";
+        const named = stringifyType !== null && isReference(stringifyType) && fieldOf(stringifyType,"name") !== undefined;
+        const dynamic = stringifyType !== null && String(fieldOf(stringifyType,"kind")) === "ref" &&
+          fieldOf(stringifyType,"of") === null && fieldOf(stringifyType,"name") === undefined;
+        // A record may have arrived through an await or a dynamic read, where
+        // its static type no longer names the layout. json_object resolves the
+        // handle back to the record and falls back to a dynamic primitive.
+        if (promised || named || (dynamic && kind !== "nothing")) {
+          return `${RUNTIME_NAME}_json_object(${argument(0)}, 0.0)`;
         }
-        const rendered = stringifyType !== null && isTextType(stringifyType) || stringifyArgument !== undefined && String(fieldOf(stringifyArgument,"k")) === "text"
-          ? `blaze_dynamic_from_value(${RUNTIME_NAME}_json_stringify_value(blaze_value_from_text(${RUNTIME_NAME}_box_string(${argument(0)}))))`
-          : stringifyType !== null && isNumber(stringifyType)
-            ? `blaze_dynamic_from_value(${RUNTIME_NAME}_json_stringify_value(blaze_value_from_dynamic(${RUNTIME_NAME}_box_number(${argument(0)}))))`
-            : `blaze_dynamic_from_value(${RUNTIME_NAME}_json_stringify_value(blaze_value_from_dynamic(${argument(0)})))`;
-        return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${rendered}))`;
+        const value = argument(0);
+        // Text crosses as its raw pointer. Box those bytes as a dynamic text
+        // value, not as a pointer handle: blaze_value_from_text would receive a
+        // boxed double (or an unregistered C literal) instead of text storage.
+        const tagged = stringifyType !== null && isTextType(stringifyType)
+          ? `blaze_value_from_dynamic(${RUNTIME_NAME}_box_string(${value}))`
+          : kind === "nothing"
+            ? `blaze_value_from_dynamic(${RUNTIME_NAME}_box_null())`
+            : stringifyType !== null && isBoolean(stringifyType)
+              ? `blaze_value_from_dynamic(${RUNTIME_NAME}_box_bool((int)(${value})))`
+              : stringifyType !== null && isNumber(stringifyType)
+                ? `blaze_value_from_dynamic(${RUNTIME_NAME}_box_number(${value}))`
+                : `blaze_value_from_dynamic(${value})`;
+        return `${RUNTIME_NAME}_to_text(${RUNTIME_NAME}_json_stringify_value(${tagged}))`;
       }
       // The text the program reads apart. A text argument is the pointer to
       // the bytes it names; anything else is what the runtime renders it as,
@@ -1353,8 +1402,14 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       // written with.
       case "blaze_rt_dict_new":
         return `${RUNTIME_NAME}_dict_new()`;
-      case "blaze_rt_dict_set":
-        return `${RUNTIME_NAME}_dict_set(blaze_value_from_dynamic(${argument(0)}), ${argument(1)}, ${argument(2)})`;
+      case "blaze_rt_dict_set": {
+        const stored = callArgs[2] as SemanticValue | undefined;
+        const storedType = stored === undefined ? null : fieldOf(stored,"type") as SemanticType;
+        const value = storedType !== null && isReference(storedType) && fieldOf(storedType,"name") !== undefined
+          ? `blaze_value_ref((void*)(${argument(2)}))`
+          : argument(2);
+        return `${RUNTIME_NAME}_dict_set(blaze_value_from_dynamic(${argument(0)}), ${argument(1)}, ${value})`;
+      }
       case "blaze_rt_dict_has":
         return `${RUNTIME_NAME}_dict_has(blaze_value_from_dynamic(${argument(0)}), ${argument(1)})`;
       case "blaze_rt_dict_delete":
@@ -1903,42 +1958,17 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     return this.stringConcat(this.stringLiteral(prefix), expression(value, valueType));
   }
 
-  /**
-   * The JSON of an object literal, built out of the values it was written
-   * with: each field is named as the source wrote it and its value is rendered
-   * as text, which is what the runtime answers an object stringify with.
-   */
-  private objectJson(object: SemanticValue & { k: "newObject" }, expression: (value: SemanticValue, as?: SemanticType | null) => string): string {
-    const rendered: string[] = [];
-    for (const field of fieldOf(object,"fields") as { name: string; value: SemanticValue }[]) {
-      const value = fieldOf(field,"value") as SemanticValue;
-      const valueType = fieldOf(value,"type") as SemanticType;
-      const kind = String(fieldOf(value,"k"));
-      let text: string;
-      if (kind === "text" || (kind === "const" && isTextType(valueType)) || isTextType(valueType)) {
-        text = expression(value, valueType);
-      } else if (isNumber(valueType)) {
-        text = this.toText(expression(value, valueType), valueType, null, this.style);
-      } else {
-        throw driverError(
-          `the field "${String(fieldOf(field,"name"))}" of an object stringify is not a number or a string on its own`,
-          "JSON.stringify of an object literal renders the values the fields name as text",
-        );
-      }
-      // The field name is written as JSON names it: quoted, with the escape a
-      // string the JSON reader takes carries. The quotes are the JSON's own,
-      // so the name is written as it is and the escaping is left to the
-      // literal it is written into.
-      const key = JSON.stringify(String(fieldOf(field,"name")));
-      rendered.push(this.stringConcat(this.stringLiteral(`${key}:`), text));
-    }
-    let json: string | null = null;
-    for (const field of rendered) {
-      json = json === null ? field : this.stringConcat(this.stringConcat(json, this.stringLiteral(",")), field);
-    }
-    return json === null
-      ? this.stringLiteral("{}")
-      : this.stringConcat(this.stringConcat(this.stringLiteral("{"), json), this.stringLiteral("}"));
+  /** A value as the one dynamic handle the JSON runtime reads. */
+  private jsonHandle(value: SemanticValue | undefined, text: string): string {
+    const type = value === undefined ? null : fieldOf(value,"type") as SemanticType;
+    const kind = value === undefined ? "" : String(fieldOf(value,"k"));
+    if (type !== null && isTextType(type)) return `${RUNTIME_NAME}_box_string(${text})`;
+    if (kind === "nothing") return `${RUNTIME_NAME}_box_null()`;
+    if (type !== null && isBoolean(type)) return `${RUNTIME_NAME}_box_bool((int)(${text}))`;
+    if (type !== null && isNumber(type)) return `${RUNTIME_NAME}_box_number(${text})`;
+    // Named records were boxed at the call boundary, and dynamic values already
+    // are handles. Neither is boxed a second time here.
+    return text;
   }
 
   /**
@@ -1991,7 +2021,7 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       args.push(captureName);
       if (kind === "slice" || kind === "array" || kind === "ptr") args.push(`${captureName}_length`);
     }
-    return `${name}(${args.join(", ")})`;
+    return `${cSymbolName(name)}(${args.join(", ")})`;
   }
 
   /**
@@ -2032,8 +2062,12 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     return this.lowering === "machine" ? expression : `blaze_value_ref((void*)(${expression}))`;
   }
 
+  functionReference(expression: string): string {
+    return `(int64_t)(uintptr_t)(${expression})`;
+  }
+
   shaped(type: SemanticType, expression: string): string {
-    return this.lowering === "machine" ? expression : `(${declaredType(type)})(uintptr_t)(${expression})`;
+    return this.lowering === "machine" ? expression : `(${declaredType(type)})blaze_pointer_of_handle(${expression})`;
   }
 
   argvCount(): string {
@@ -2128,7 +2162,11 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       : `program_integer_text((long long)(${value}))`;
   }
 
-  isNull(value: string, negate: boolean): string {
+  isNull(value: string, negate: boolean, type: SemanticType | null = null): string {
+    if (type !== null && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined) {
+      const held = `({ double blaze_dynamic_null = (${value}); blaze_dynamic_null == 0.0 || blaze_value_from_dynamic(blaze_dynamic_null).kind == BLAZE_HANDLE_NIL; })`;
+      return negate ? `(!${held})` : held;
+    }
     return `((${value}) ${negate ? "!=" : "=="} NULL)`;
   }
 

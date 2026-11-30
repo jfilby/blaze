@@ -196,7 +196,7 @@ export interface ProgramTarget {
   field(object: string, layout: string, field: string): string;
   assignField(object: string, layout: string, field: string, value: string): string;
   /** The value an object is built as, allocated and with every field written. */
-  buildObject(layout: string, fields: { field: string; value: string }[]): string;
+  buildObject(layout: string, fields: { field: string; name?: string; value: string }[]): string;
   /** Ends the program with a message. Nothing after it runs. */
   raise(message: string): string;
 
@@ -283,6 +283,8 @@ export interface ProgramTarget {
    * the pointer a reference is does not turn into one by itself.
    */
   handle(expression: string): string;
+  /** A function reference held in a scalar local, for targets that carry its address. */
+  functionReference?(expression: string): string;
   /** The dynamic handle read back as the reference its layout names. */
   shaped(type: SemanticType, expression: string): string;
   /** How many arguments the program was started with, and one of them. */
@@ -317,8 +319,8 @@ export interface ProgramTarget {
    * has for them.
    */
   toText(expression: string, type: SemanticType, digits: number | null, style: TextStyle, precision?: boolean): string;
-  /** The line that tests a value against nothing. */
-  isNull(value: string, negate: boolean): string;
+  /** The line that tests a value against nothing, at the representation it carries. */
+  isNull(value: string, negate: boolean, type?: SemanticType | null): string;
   /** The text of a value that is nothing. */
   nullLiteral(): string;
   /** The remainder of a division, as C truncates it. */
@@ -388,6 +390,10 @@ class ProgramEmitter {
   private buildCounter = 0;
   /** The names of mutable text locals stored in a shared cell (boxed). */
   private readonly boxedTexts: Set<string> = new Set();
+  /** Function references held in locals, by the C name of the local. A named
+   * executor reaches the emitter as a local read; its lifted signature and
+   * captures are on the reference the local was initialized with. */
+  private functionRefs = new Map<string, SemanticValue & { k: "functionRef" }>();
   /**
    * The symbols of the bodies the emitter does not write down: they were
    * lowered by the machine backend into objects the driver links beside
@@ -484,6 +490,7 @@ class ProgramEmitter {
 
   /** One function the program declared, as the target writes a function. */
   private function(fn: SemanticFunction): string[] {
+    this.functionRefs = new Map();
     this.names.enter();
     const parameters: { name: string; type: string }[] = [];
     for (const param of fieldOf(fn, "params") as readonly SemanticSlot[]) {
@@ -716,6 +723,7 @@ class ProgramEmitter {
   private entry(): string[] {
     // The body the program starts in returns nothing, so a return inside it
     // leaves the run with nothing in its hands.
+    this.functionRefs = new Map();
     this.depth = 1;
     this.returns = VOID;
     const e = fieldOf(fieldOf(this, "program"), "entry") as SemanticBlock;
@@ -864,6 +872,7 @@ class ProgramEmitter {
     const slotName = String(fieldOf(slot, "name"));
     const slotKind = String(fieldOf(slot, "kind"));
     const name = this.names.declare(slotName, slotType(slot));
+    if (value.k === "functionRef") this.functionRefs.set(name, value);
     if (slotKind === "text" && fieldOf(slot, "boxed") === true) {
       this.boxedTexts.add(slotName);
       // A mutable text local captured by a nested program function is stored in a
@@ -932,7 +941,11 @@ class ProgramEmitter {
       }
       return;
     }
-    this.write((fieldOf(this.target, "declare") as (...args: any[]) => any).call(this.target, name, fieldOf(slot, "type") as SemanticType, this.expression(value, fieldOf(slot, "type") as SemanticType)));
+    const held = this.expression(value, fieldOf(slot, "type") as SemanticType);
+    const written = value.k === "functionRef" && this.target.functionReference !== undefined
+      ? this.target.functionReference(held)
+      : held;
+    this.write((fieldOf(this.target, "declare") as (...args: any[]) => any).call(this.target, name, fieldOf(slot, "type") as SemanticType, written));
   }
 
   private loop(loop: SemanticLoop): void {
@@ -1165,13 +1178,18 @@ class ProgramEmitter {
         // the C ABI carries it in, whatever the lowering: the program driver is
         // C in both builds, and only a *function* the machine backend lowered
         // holds a reference in a register as the pointer it is.
-        const text = this.expression(argument, type);
         const typeKind = String(fieldOf(type, "kind"));
         const dynamic = type !== null && typeKind === "ref" && fieldOf(type, "of") === null && fieldOf(type, "name") === undefined;
-        const boxed = fieldOf(call, "builtin") === true && dynamic && isReferenced(fieldOf(argument, "type") as SemanticType)
+        const boxRecord = fieldOf(call, "builtin") === true && dynamic && isReferenced(fieldOf(argument, "type") as SemanticType);
+        // A builtin receives a dynamic handle even when the program functions
+        // were lowered to raw pointers. Start from the raw record expression and
+        // box it here once; expression(argument, dynamic) may already have boxed
+        // it, and boxing that handle again replaces the pointer with its bits.
+        const text = boxRecord ? this.raw(argument, null) : this.expression(argument, type);
+        const written = boxRecord
           ? `blaze_value_ref((void*)(${text}))`
           : String((fieldOf(this.target, "argument") as (...args: any[]) => any).call(this.target, type, text));
-        argumentsText.push(boxed);
+        argumentsText.push(written);
       }
       // A callee's array parameter carries its length beside it, so pass the
       // length of this argument as the hidden parameter that follows it.
@@ -1208,11 +1226,16 @@ class ProgramEmitter {
     let changed = false;
     const args: SemanticValue[] = [];
     for (const argument of fieldOf(call, "args") as readonly SemanticValue[]) {
-      if (argument.k !== "functionRef") {
+      const reference = argument.k === "functionRef"
+        ? argument
+        : argument.k === "local"
+          ? this.functionRefs.get(this.names.read(String(fieldOf(argument, "name"))))
+          : undefined;
+      if (reference === undefined) {
         args[args.length] = argument;
         continue;
       }
-      const oldCaptures = fieldOf(argument, "captures") as readonly { readonly name: string; readonly type: SemanticType }[];
+      const oldCaptures = fieldOf(reference, "captures") as readonly { readonly name: string; readonly type: SemanticType }[];
       const captures: { name: string; type: SemanticType }[] = [];
       let same = true;
       for (let index = 0; index < oldCaptures.length; index += 1) {
@@ -1221,16 +1244,17 @@ class ProgramEmitter {
         if (name !== String(fieldOf(oldCaptures[index], "name"))) same = false;
         captures[captures.length] = { name, type: fieldOf(capture, "type") as SemanticType };
       }
-      if (same) {
+      if (same && reference === argument) {
         args[args.length] = argument;
         continue;
       }
       changed = true;
       args[args.length] = {
         k: "functionRef",
-        type: fieldOf(argument, "type") as SemanticType,
-        name: String(fieldOf(argument, "name")),
+        type: fieldOf(reference, "type") as SemanticType,
+        name: String(fieldOf(reference, "name")),
         captures,
+        ...(fieldOf(reference, "symbol") === undefined ? {} : { symbol: fieldOf(reference, "symbol") }),
       };
     }
     return changed ? {
@@ -1337,11 +1361,12 @@ class ProgramEmitter {
         // is written as the type it was resolved to: a value written without a
         // type is written as the text it prints, which the layout's field is
         // whatever type the literal resolved to.
-        const fields: { field: string; value: string }[] = [];
+        const fields: { field: string; name?: string; value: string }[] = [];
         for (const field of fieldOf(value, "fields") as readonly { readonly name: string; readonly value: SemanticValue }[]) {
           const held = fieldOf(field, "value") as SemanticValue;
           fields[fields.length] = {
             field: String(this.target.escape(String(fieldOf(field, "name")))),
+            name: String(fieldOf(field, "name")),
             value: this.expression(held, fieldOf(held, "type") as SemanticType),
           };
         }
@@ -1384,6 +1409,7 @@ class ProgramEmitter {
         return String((fieldOf(this.target, "isNull") as (...args: any[]) => any).call(this.target,
           this.expression(fieldOf(value, "operand") as SemanticValue, fieldOf(fieldOf(value, "operand"), "type") as SemanticType),
           fieldOf(value, "negate") === true,
+          fieldOf(fieldOf(value, "operand"), "type") as SemanticType,
         ));
       case "unary":
         return this.unary(value as SemanticValue & { k: "unary" });
@@ -1520,8 +1546,9 @@ class ProgramEmitter {
 
   private coalesce(value: SemanticValue & { k: "coalesce" }): string {
     const leftValue = fieldOf(value, "left") as SemanticValue;
+    const leftType = fieldOf(leftValue, "type") as SemanticType;
     const type = fieldOf(value, "type") as SemanticType;
-    const left = this.expression(leftValue, fieldOf(leftValue, "type") as SemanticType);
+    const left = this.expression(leftValue, leftType);
     // Only a reference or a string can be nothing: a number never is. A name
     // resolves to a reference whatever it holds, so this asks what the value
     // carries: reading a number as a reference compiles the fallback arm away
@@ -1529,9 +1556,11 @@ class ProgramEmitter {
     const kind = valueKind(leftValue);
     if (kind === "null" || kind === "text" || kind === "reference") {
       return String((fieldOf(this.target, "conditional") as (...args: any[]) => any).call(this.target,
-        (fieldOf(this.target, "isNull") as (...args: any[]) => any).call(this.target, left, false),
+        (fieldOf(this.target, "isNull") as (...args: any[]) => any).call(this.target, left, false, leftType),
         this.expression(fieldOf(value, "right") as SemanticValue, type),
-        left,
+        // The selected arm crosses at the result type: a dynamic record handle
+        // becomes its layout pointer, and a record pointer becomes a handle.
+        this.expression(leftValue, type),
       ));
     }
     return left;

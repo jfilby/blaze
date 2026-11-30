@@ -49,7 +49,7 @@ function driver(source: string): string {
 }
 
 /** The program written to disk and the binary it was linked into. */
-async function linked(source: string): Promise<{ directory: string; binary: string }> {
+async function linked(source: string, program: SemanticProgram = resolved(source)): Promise<{ directory: string; binary: string }> {
   const directory = await scratch("blaze-program-");
   await writeFile(join(directory, "main.ts"), source, "utf8");
   // The driver includes the runtime header by name, as a build keeps the
@@ -59,7 +59,7 @@ async function linked(source: string): Promise<{ directory: string; binary: stri
   const runner = await buildProgramDriver({
     mode: "debug",
     target: { arch: "x86_64", os: "linux", abi: "sysv", cpu: "", features: [] },
-    program: resolved(source),
+    program,
     workDirectory: directory,
     objectPaths: [],
     runtimeObjectPath: await runtime,
@@ -389,6 +389,173 @@ test("a sign in front of a string is the number the string states", async () => 
   }
 });
 
+test("a top-level record is serialized through one described dynamic handle", async () => {
+  const source = [
+    "interface Data { n: number }",
+    "const data: Data = { n: 7 };",
+    "console.log(JSON.stringify(data));",
+    "",
+  ].join("\n");
+  const written = driver(source);
+  assert.ok(written.includes('blaze_rt_object_describe(blaze_object_1, "n\\0" "0\\0" "f64\\0" "\\0")'));
+  const serialized = written.split("\n").find((line) => line.includes("blaze_rt_json_object")) ?? "";
+  assert.equal((serialized.match(/blaze_value_ref/g) ?? []).length, 1, serialized);
+  const { binary, original } = await deliver(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, '{"n":7}\n');
+  assert.equal(delivered.stdout, original);
+});
+
+test("record JSON omits optional fields and preserves source field order", async () => {
+  const source = [
+    "interface Data {",
+    "  first?: number;",
+    "  second?: string;",
+    "  nested?: { value: number };",
+    "  flag?: boolean;",
+    "  missing?: null;",
+    "  values?: number[];",
+    "}",
+    "const data: Data = { values: [3, 4], flag: true, nested: { value: 2 }, missing: null, second: `a\"b` };",
+    "console.log(JSON.stringify(data));",
+    "",
+  ].join("\n");
+  const { binary, original } = await deliver(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, '{"values":[3,4],"flag":true,"nested":{"value":2},"missing":null,"second":"a\\"b"}\n');
+  assert.equal(delivered.stdout, original);
+});
+
+test("top-level text JSON is quoted from its raw pointer", async () => {
+  const source = [
+    "const text = `a\"b\\\\c\\n`;",
+    "console.log(JSON.stringify(text));",
+    "",
+  ].join("\n");
+  const written = driver(source);
+  assert.match(written, /blaze_value_from_dynamic\(blaze_rt_box_string\(/);
+  assert.doesNotMatch(written, /blaze_value_from_text\(blaze_rt_box_string/);
+  const { binary, original } = await deliver(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, `${JSON.stringify('a"b\\c\n')}\n`);
+  assert.equal(delivered.stdout, original);
+});
+
+test("a dynamic record coalesce tests its handle and keeps the fallback", async () => {
+  const source = [
+    "const missing = JSON.parse(`null`);",
+    "const fallback = missing ?? { n: 9 };",
+    "const present = JSON.parse(`{\"n\":4}`) ?? { n: 9 };",
+    "console.log(JSON.stringify(fallback), JSON.stringify(present));",
+    "",
+  ].join("\n");
+  const written = driver(source);
+  assert.match(written, /blaze_value_from_dynamic\(blaze_dynamic_null\)\.kind == BLAZE_HANDLE_NIL/);
+  assert.doesNotMatch(written, /\(missing\) == NULL/);
+  const { binary, original } = await deliver(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, '{"n":9} {"n":4}\n');
+  assert.equal(delivered.stdout, original);
+});
+
+test("an awaited record crosses to JSON as a record handle", async () => {
+  const source = [
+    "interface Data { n: number }",
+    "const answer: Promise<Data> = Promise.resolve({ n: 7 });",
+    "console.log(JSON.stringify(await answer));",
+    "",
+  ].join("\n");
+  const written = driver(source);
+  const serialized = written.split("\n").find((line) => line.includes("blaze_rt_json_object")) ?? "";
+  assert.match(serialized, /blaze_promise_await_value/);
+  assert.doesNotMatch(serialized, /blaze_value_ref/, serialized);
+  const { binary, original } = await deliver(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, '{"n":7}\n');
+  assert.equal(delivered.stdout, original);
+});
+
+test("Map.set boxes a named record exactly once", async () => {
+  const source = [
+    "interface Data { n: number }",
+    "const record: Data = { n: 7 };",
+    "const values = new Map();",
+    "values.set(`x`, record);",
+    "const found = values.get(`x`);",
+    "console.log(blaze_rt_own_key(found, `n`));",
+    "",
+  ].join("\n");
+  const written = driver(source);
+  const stored = written.split("\n").find((line) => line.includes("blaze_rt_dict_set(")) ?? "";
+  assert.equal((stored.match(/blaze_value_ref/g) ?? []).length, 1, stored);
+  // own_key is the compiler's runtime introspection call; Node has no such
+  // host function, so this assertion checks the retrieved record directly.
+  const { binary } = await linked(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, "1\n");
+});
+
+test("a named promise executor is called with its lifted captures and lengths", async () => {
+  const source = [
+    "const values = [1, 2];",
+    "const remove = (resolve: (value: number) => void): void => { resolve(values[0] + values[1]); };",
+    "const answer: Promise<number> = new Promise(remove);",
+    "console.log(await answer);",
+    "",
+  ].join("\n");
+  const written = driver(source);
+  assert.match(written, /static void __arrow_2\(double\* values, size_t values_length\);/);
+  assert.match(written, /__arrow_2\(values_2, values_2_length\)/);
+  assert.doesNotMatch(written, /remove_\(\)/);
+  const { binary, original } = await deliver(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, "3\n");
+  assert.equal(delivered.stdout, original);
+});
+
+test("the driver dispatches pretty JSON at the requested indent", async () => {
+  const source = [
+    "interface Data { n: number }",
+    "const data: Data = { n: 7 };",
+    "console.log(JSON.stringify(data));",
+    "",
+  ].join("\n");
+  const program = resolved(source);
+  const printed = program.entry.statements.find((statement) => statement.k === "printText");
+  assert.ok(printed !== undefined && printed.k === "printText" && printed.value.k === "call");
+  const call = printed.value.call as any;
+  call.callee = "JSON.stringify.pretty";
+  call.signature.params.push({ name: "argument1", type: "f64" });
+  call.args.push({ k: "const", type: { kind: "primitive", name: "f64" }, text: "2" });
+  call.argTypes.push({ kind: "primitive", name: "f64" });
+  assert.match(generateProgramDriver(program), /blaze_rt_json_object\([^\n]*, 2\.0\)/);
+  const { binary } = await linked(source, program);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, '{\n  "n": 7\n}\n');
+});
+
+test("top-level boolean and null JSON each use one runtime box", async () => {
+  // Execution needs the runtime patch that declares and implements
+  // blaze_rt_box_bool; the generated-C assertions run without that helper.
+  const source = "console.log(JSON.stringify(true), JSON.stringify(false), JSON.stringify(null));\n";
+  const written = driver(source);
+  assert.equal((written.match(/blaze_rt_box_bool\(/g) ?? []).length, 2);
+  assert.equal((written.match(/blaze_rt_box_null\(/g) ?? []).length, 1);
+  const { binary, original } = await deliver(source);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, "true false null\n");
+  assert.equal(delivered.stdout, original);
+});
+
 test("a name the driver's own headers define is declared under another one", async () => {
   // `bool` is the _Bool of <stdbool.h> and `size_t` a typedef, so declaring
   // either of them is C the compiler turns away.
@@ -470,7 +637,7 @@ test("an alias of an array is the array, at the element type the call reads it a
   assert.match(written, /int32_t\* b = a;/);
   // The count is over the program body: the driver prelude allocates in
   // `program_concat`, which is in every driver and says nothing about `a`.
-  assert.equal((written.slice(written.indexOf("int main(")).match(/blaze_rt_allocate/g) ?? []).length, 1);
+  assert.equal((written.slice(written.indexOf("int main(")).match(/blaze_rt_array_new/g) ?? []).length, 1);
 });
 
 test("an array read at two element types is refused, alias or not", () => {
