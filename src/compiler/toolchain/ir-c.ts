@@ -2092,6 +2092,16 @@ class FunctionEmitter {
     // conversion to a non-scalar type, which is not a C source at all. The one
     // conversion there is to a wide number is the widening, and it is the
     // kernel's.
+    if (as !== null && isWideType(as) && dynamicCarried) {
+      // A wide number stored in a dynamic value is its decimal text, which is
+      // what the runtime boxes it as. Reading the handle at the wide type is
+      // the unbox, not a widening: a widening would read the handle's bits as
+      // the low limb of a number the handle never was.
+      const wide = String(fieldOf(as,"name")) === "i256" ? "blaze_i256" : "blaze_u256";
+      const unbox = String(fieldOf(as,"name")) === "i256" ? `${RUNTIME_NAME}_unbox_i256_text` : `${RUNTIME_NAME}_unbox_u256_text`;
+      const out = this.temporary("blaze_wide_handle");
+      return `({ ${wide} ${out}; ${unbox}(${written}, &${out}); ${out}; })`;
+    }
     if (isWideType(as)) return this.widen(written, carried, as);
     if (isWideType(carried) && isNumber(as)) return this.narrowWide(written, carried, as);
     if (fromDynamic && isNumber(as)) {
@@ -2199,32 +2209,45 @@ class FunctionEmitter {
         // writing the source asked for, and this backend asks for the shortest
         // one. A body that asks for the other is refused here rather than
         // written as the number without them.
-        // A whole number of four limbs is written by the runtime's wide
-        // formatter, which takes the radix the source asked for. Only a double
-        // has no second writing here.
-        if (fieldOf(value,"digits") !== null && !isWideType(fieldOf(fieldOf(value,"of"),"type"))) {
-          throw backendError(
-            `${fieldOf(this.fn,"symbol")} writes a number with the digits the source asked for, which this backend cannot do`,
-            "the C this backend writes a function body as has one formatter, and it writes the shortest text of a number",
-          );
-        }
         const name = this.temporary("blaze_text");
-        if (fieldOf(value,"digits") !== null) {
-          // A whole number of four limbs is written from its limbs by the
-          // runtime's formatter, which is handed the radix the source asked for,
-          // and the text is copied into the managed heap because the buffer is
-          // this function's own.
-          const signed = String(fieldOf(fieldOf(fieldOf(value,"of"),"type"),"kind")) === "primitive" && String(fieldOf(fieldOf(fieldOf(value,"of"),"type"),"name")) === "i256";
-          const wide = signed ? "blaze_i256" : "blaze_u256";
-          const base = fieldOf(value,"digits") === -2 ? 2 : 16;
-          const held = this.temporary("blaze_wide_text");
-          this.pending.push(`${wide} ${held} = ${this.raw(fieldOf(value,"of"), depth)};`);
-          const buffer = this.temporary("blaze_wide_buffer");
-          this.pending.push(`unsigned char ${buffer}[80];`);
-          const written = this.temporary("blaze_wide_written");
-          this.pending.push(
-            `const size_t ${written} = ${RUNTIME_NAME}_${signed ? "i256" : "u256"}_format(&${held}, ${base}u, ${buffer}, sizeof ${buffer});`,
-          );
+        const digits = fieldOf(value,"digits") as number | null;
+        if (digits !== null) {
+          const sourceType = fieldOf(fieldOf(value,"of"),"type") as SemanticType;
+          const buffer = this.temporary("blaze_digits_buffer");
+          this.pending.push(`unsigned char ${buffer}[128];`);
+          const written = this.temporary("blaze_digits_written");
+          this.pending.push(`size_t ${written};`);
+          if (digits < 0) {
+            // A whole number in base sixteen or base two: the runtime formats
+            // four limbs, so a narrower number is widened into them first. A
+            // double is a whole number here (a code unit, a length), and its
+            // sign is kept by the signed formatter.
+            const signed = isWideType(sourceType)
+              ? String(fieldOf(sourceType,"name")) === "i256"
+              : isFloat(sourceType) || !isUnsigned(sourceType);
+            const wide = signed ? "blaze_i256" : "blaze_u256";
+            const base = digits === -2 ? 2 : 16;
+            const held = this.temporary("blaze_wide_text");
+            this.pending.push(`${wide} ${held};`);
+            if (isWideType(sourceType)) {
+              this.pending.push(`${held} = ${this.raw(fieldOf(value,"of"), depth)};`);
+            } else if (signed) {
+              this.pending.push(`${RUNTIME_NAME}_i256_from_i64(&${held}, (int64_t)(${this.raw(fieldOf(value,"of"), depth)}));`);
+            } else {
+              this.pending.push(`${RUNTIME_NAME}_u256_from_u64(&${held}, (uint64_t)(${this.raw(fieldOf(value,"of"), depth)}));`);
+            }
+            this.pending.push(
+              `${written} = ${RUNTIME_NAME}_${signed ? "i256" : "u256"}_format(&${held}, ${base}u, ${buffer}, sizeof ${buffer});`,
+            );
+          } else {
+            // `toFixed(d)` and `toPrecision(d)` are the runtime's formatters:
+            // the digits are what the source asked for and dropping them writes
+            // a different number.
+            const formatter = String(fieldOf(value,"precision")) === "true" ? "format_number_precision" : "format_number_fixed";
+            this.pending.push(
+              `${written} = ${RUNTIME_NAME}_${formatter}((double)(${this.raw(fieldOf(value,"of"), depth)}), ${digits}, ${buffer}, sizeof ${buffer});`,
+            );
+          }
           this.pending.push(`const char* ${name} = ${RUNTIME_NAME}_string_new(${buffer}, ${written});`);
           return name;
         }
@@ -2307,11 +2330,22 @@ class FunctionEmitter {
         return fieldOf(value,"index") === null
           ? `${RUNTIME_NAME}_argv_count()`
           : `${RUNTIME_NAME}_argv(${this.expression(fieldOf(value,"index"), USIZE, depth)})`;
-      case "isNull":
+      case "isNull": {
         // The absence is the zero of the representation the value is carried in:
         // a handle is a `double` and its absence is `0.0`, which is the value a
-        // dictionary answers for a key it does not hold.
-        return `((${this.raw(fieldOf(value,"operand"), depth)}) ${fieldOf(value,"negate") ? "!=" : "=="} ${absenceOf(fieldOf(fieldOf(value,"operand"),"type"))})`;
+        // dictionary answers for a key it does not hold. A wide number is four
+        // limbs, so its absence is all of them zero and the kernel compares it.
+        const operand = fieldOf(value,"operand") as SemanticValue;
+        const type = fieldOf(operand,"type") as SemanticType;
+        if (isWideType(type)) {
+          const signed = String(fieldOf(type,"name")) === "i256";
+          const wide = signed ? "blaze_i256" : "blaze_u256";
+          const held = this.temporary("blaze_wide_absence");
+          const zero = this.temporary("blaze_wide_zero");
+          return `({ ${wide} ${held} = ${this.raw(operand, depth)}; const ${wide} ${zero} = (${wide}){0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL}; ${RUNTIME_NAME}_${signed ? "i256" : "u256"}_equal(&${held}, &${zero})${fieldOf(value,"negate") ? " == 0" : " != 0"}; })`;
+        }
+        return `((${this.raw(operand, depth)}) ${fieldOf(value,"negate") ? "!=" : "=="} ${absenceOf(type)})`;
+      }
       case "unary": {
         const operand = this.expression(fieldOf(value,"operand"), fieldOf(value,"type"), depth);
         if (String(fieldOf(value,"op")) === "not") return `((${this.condition(fieldOf(value,"operand"), depth)}) == 0)`;
@@ -2497,7 +2531,17 @@ class FunctionEmitter {
 
   /** One captured value, as the block it travels in holds it. */
   private captureEntry(capture: SemanticValue, depth: number): string {
-    if (!isCarriedAsCaptureAddress(fieldOf(capture,"type"))) {
+    const type = fieldOf(capture,"type") as SemanticType;
+    if (isWideType(type)) {
+      // A wide number is four limbs and the block has one word. It travels as
+      // the dynamic value the runtime boxes its decimal text as.
+      const signed = String(fieldOf(type,"name")) === "i256";
+      const wide = signed ? "blaze_i256" : "blaze_u256";
+      const held = this.temporary("blaze_capture_wide");
+      const box = signed ? `${RUNTIME_NAME}_box_i256_text` : `${RUNTIME_NAME}_box_u256_text`;
+      return `(blaze_fn_capture_t){ .pointer = NULL, .number = ({ ${wide} ${held} = ${this.raw(capture, depth)}; ${box}(&${held}); }) }`;
+    }
+    if (!isCarriedAsCaptureAddress(type)) {
       return `(blaze_fn_capture_t){ .pointer = NULL, .number = (double)(${this.raw(capture, depth)}) }`;
     }
     const bits = String(fieldOf(fieldOf(capture,"type"),"kind")) === "ref" && fieldOf(fieldOf(capture,"type"),"of") === null && fieldOf(fieldOf(capture,"type"),"name") === undefined
@@ -2517,6 +2561,13 @@ class FunctionEmitter {
     this.usesClosures = true;
     const block = this.closurePointer(this.raw(fieldOf(value,"closure"), depth));
     const held = `(${block}->captured[${fieldOf(value,"index")}])`;
+    if (isWideType(fieldOf(value,"type"))) {
+      const signed = String(fieldOf(fieldOf(value,"type"),"name")) === "i256";
+      const wide = signed ? "blaze_i256" : "blaze_u256";
+      const unbox = signed ? `${RUNTIME_NAME}_unbox_i256_text` : `${RUNTIME_NAME}_unbox_u256_text`;
+      const out = this.temporary("blaze_capture_wide");
+      return `({ ${wide} ${out}; ${unbox}(${held}.number, &${out}); ${out}; })`;
+    }
     if (!isCarriedAsCaptureAddress(fieldOf(value,"type"))) return `(${held}.number)`;
     const pointer = `(${held}.pointer)`;
     if (isTextType(fieldOf(value,"type"))) return `((const char*)(uintptr_t)${pointer})`;
@@ -2864,7 +2915,10 @@ class FunctionEmitter {
     if (String(fieldOf(value,"k")) === "local") {
       const carried = this.carriedLength(String(fieldOf(value,"name")));
       if (carried !== null) return carried;
-      throw backendError(`${fieldOf(this.fn,"symbol")} reads the length of an array with no sidecar`, String(fieldOf(value,"name")));
+      // A name with no sidecar is a block the runtime laid out — a module
+      // value, an element of a walk, a block a call answered — so the header
+      // in front of it records the bytes it holds. A parameter carries its
+      // length as a sidecar and never reaches this.
     }
     if (String(fieldOf(value,"k")) === "arith" && String(fieldOf(value,"op")) === "arrayConcat") {
       return `(${this.arrayLength(fieldOf(value,"left"), depth)} + ${this.arrayLength(fieldOf(value,"right"), depth)})`;
@@ -3070,14 +3124,12 @@ class FunctionEmitter {
    */
   private asText(value: SemanticValue, depth: number, name: string): string {
     // A number written at a fixed count of digits or in base sixteen is not the
-    // shortest text of it, and this backend writes the shortest one: a body
-    // that asks for the digits the source asked for is refused here rather than
-    // answered with `255` where the source says `ff`.
+    // shortest text of it: the value expression already writes the digits the
+    // source asked for, and the text it answers is what this reads.
     if (String(fieldOf(value,"k")) === "toText" && fieldOf(value,"digits") !== null) {
-      throw backendError(
-        `${fieldOf(this.fn,"symbol")} writes a number with the digits the source asked for, which this backend cannot do`,
-        "the C this backend writes a function body as has one formatter, and it writes the shortest text of a number",
-      );
+      const rendered = this.expression(value, TEXT, depth);
+      this.pending.push(`const char* ${name} = ${rendered};`);
+      return `${RUNTIME_NAME}_text_length(${name})`;
     }
     // A conversion is text by its own type, so handed whole it would be read as
     // a string that arrives without a length and measured for one. What it

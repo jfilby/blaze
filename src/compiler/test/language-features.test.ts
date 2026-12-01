@@ -6882,6 +6882,68 @@ test("BigInt of a number written at run time is that whole number", async () => 
   assert.equal(output.trim(), "16");
 });
 
+test("a number is written at the digits the source asked for", async () => {
+  const output = await agreesWithNode([
+    "function hex(value: number): string { return value.toString(16); }",
+    "function fixed(value: number): string { return value.toFixed(2); }",
+    "function precision(value: number): string { return value.toPrecision(3); }",
+    "console.log(hex(255), fixed(1.5), precision(1.2345));",
+    "",
+  ].join("\n"), {}, "c");
+  assert.equal(output.trim(), "ff 1.50 1.23");
+});
+
+test("a closure captures a wide number as the value it is", async () => {
+  // A wide number is four limbs and a closure slot is one word, so the
+  // capture travels as the dynamic value its decimal text is.
+  const output = await agreesWithNode([
+    "function limbs(value: u256): string {",
+    "  return [0, 1, 2, 3].map((limb) => ((value >> BigInt(limb * 64)) & 0xffffffffffffffffn).toString(16)).join(`,`);",
+    "}",
+    "console.log(limbs(0x1234567890abcdefn));",
+    "",
+  ].join("\n"), {}, "c");
+  assert.equal(output.trim(), "1234567890abcdef,0,0,0");
+});
+
+test("the length of a walked element is the block it holds", async () => {
+  // A loop element is a name the walk declares, not a buffer with a sidecar:
+  // its length is the header the runtime put in front of the block.
+  const output = await agreesWithNode([
+    "function chunks(): number[][] {",
+    "  return [[1, 2], [3]];",
+    "}",
+    "function total(): number {",
+    "  let n = 0;",
+    "  for (const chunk of chunks()) n += chunk.length;",
+    "  return n;",
+    "}",
+    "console.log(total());",
+    "",
+  ].join("\n"), {}, "c");
+  assert.equal(output.trim(), "3");
+});
+
+test("a loop over a copied name walks the name it copied", async () => {
+  // The copy of a name is dropped, and the loop's buffer is a bare string
+  // rather than a value: it has to be renamed with the rest of the reads.
+  const source = [
+    "function total(items: number[]): number {",
+    "  const pending = items;",
+    "  let n = 0;",
+    "  for (const item of pending) n += item;",
+    "  return n;",
+    "}",
+    "const a = new Float64Array([1, 2, 3]);",
+    "console.log(total(a));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "6", `the ${backend} backend walks the copied name`);
+  }
+});
+
 test("a module map a function writes is read and written through its getter", async () => {
   // The map is state the module holds, not a constant: the first read makes it
   // and every later call reads the same one.

@@ -1647,15 +1647,15 @@ test("a modular inverse is the kernel the runtime answers", async () => {
   assert.equal((value * inverse) % WIDE_PRIME, 1n, "the inverse the test expects is one");
 });
 
-test("a number written in base sixteen is refused rather than written in base ten", () => {
-  // This backend writes a number with the one formatter it has, which writes
-  // the shortest text of it. A body that asks for the digits the source asked
-  // for is refused rather than answered with `255` where the source says `ff`.
+test("a number written in base sixteen is written at the radix the source asked for", async () => {
+  // The runtime's wide formatter takes the radix, so a narrow number is
+  // widened into the four limbs it writes. The answer is `ff`, not `255`.
   const fn = subject(TEXT, handsBack({
     k: "text", type: TEXT,
     parts: [{ k: "value", value: { k: "toText", type: TEXT, of: { k: "const", type: F64, text: "255" }, digits: -1 } }],
   }));
-  assert.throws(() => generateFunctionC(fn), /cannot do/);
+  assert.match(generateFunctionC(fn), /blaze_rt_i256_format\(&[^,]+, 16u/);
+  assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "ff\n");
 });
 
 test("a bigint literal is written as the digits of the number, not with its n", () => {

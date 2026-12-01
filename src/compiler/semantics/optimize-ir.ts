@@ -2753,16 +2753,29 @@ function propagateCopies(body: Body): boolean {
   // value can read: a value reads what is declared above it, and every copy
   // above it has been resolved already.
   const reads = new Map<string, SemanticValue>();
+  // A name a loop walks is written as a bare string rather than as a value, so
+  // replacing the values of the statement does not reach it. The chain of
+  // copies is resolved here so the loop keeps naming a buffer the function has.
+  const sources = new Map<string, string>();
   for (const copy of copied) {
     const type = localTypeOf(body, copy.name);
     const source = { k: "local", type, name: copy.source } as const;
     reads.set(valueKey({ k: "local", type, name: copy.name }), replaceValues(source, reads) as SemanticValue);
+    sources.set(copy.name, sources.get(copy.source) ?? copy.source);
   }
   const walk = (block: SemanticBlock): void => {
     const next: SemanticStatement[] = [];
     for (const statement of fieldOf(block, "statements") as readonly SemanticStatement[]) {
       if (statement.k === "let" && isCopied(copied, String(fieldOf(fieldOf(statement, "slot"), "name")))) continue;
-      next[next.length] = replaceValues(statement, reads) as SemanticStatement;
+      const replaced = replaceValues(statement, reads) as SemanticStatement;
+      if (replaced.k === "loop") {
+        const loop = fieldOf(replaced, "loop") as SemanticLoop;
+        if (loop.kind === "each") {
+          const source = sources.get(String(fieldOf(loop, "of")));
+          if (source !== undefined) setFieldOn(loop, "of", source);
+        }
+      }
+      next[next.length] = replaced;
     }
     setFieldOn(block, "statements", next);
     for (const statement of next) {
