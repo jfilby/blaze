@@ -6882,6 +6882,24 @@ test("BigInt of a number written at run time is that whole number", async () => 
   assert.equal(output.trim(), "16");
 });
 
+test("a class method named call is the method, not Function.prototype.call", async () => {
+  // The function form is only the function form when the receiver is a
+  // function value. `this.call` is the class's method.
+  const source = [
+    "class Counter {",
+    "  private base: number;",
+    "  constructor(base: number) { this.base = base; }",
+    "  private call(n: number): number { return this.base + n; }",
+    "  run(): number { return this.call(2); }",
+    "}",
+    "export function demo(): number { return new Counter(3).run(); }",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "5");
+});
+
 test("a number is written at the digits the source asked for", async () => {
   const output = await agreesWithNode([
     "function hex(value: number): string { return value.toString(16); }",

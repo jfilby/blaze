@@ -5727,6 +5727,8 @@ class TypeScriptParser {
     }
     switch (expression.k) {
       case "ident": {
+        // `this` is an instance of the class whose method is being read.
+        if (expression.name === "this" && this.currentClass !== null) return this.currentClass.name;
         const known = this.valueClasses.get(expression.name);
         if (known !== undefined) return known;
         return (fieldOf(this.classTable, "names") as Set<string>).has(expression.name) ? expression.name : null;
@@ -14945,8 +14947,11 @@ class TypeScriptParser {
           // `fn.call(receiver, args)` is the call of `fn` with the receiver as
           // its first argument: a compiled method takes the object it runs on
           // the same way, so the special form is the ordinary call of the value.
-          if (target.field === "call" && args.length >= 1) {
-            const held = this.expressionFunctionType(receiver);
+          // A class instance with a method named `call` is that method, not the
+          // function form: the receiver's class settles which of the two it is.
+          const callValue = this.expressionFunctionType(receiver);
+          if (target.field === "call" && args.length >= 1 && (callValue !== null || this.classOfExpression(receiver) === null)) {
+            const held = callValue;
             // The arguments name the arity of this call: a function type with
             // a rest parameter states fewer than the call actually passes, so
             // the invoke is written at the arity the source spelled out.
