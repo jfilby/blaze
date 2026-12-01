@@ -145,12 +145,31 @@ function blockRaisesOnly(block: SemanticBlock, context: Context): boolean {
   if (last.k === "call") return callNeverReturns(fieldOf(last, "call") as SemanticCall, context);
   if (last.k === "loop") {
     const loop = fieldOf(last, "loop") as SemanticLoop;
-    return loop.kind === "while" && fieldOf(loop, "neverExits") === true && literalTrue(loop.condition);
+    // A loop whose condition never turns false still hands control back when
+    // its body returns, so it is not a loop that never answers.
+    return loop.kind === "while" && fieldOf(loop, "neverExits") === true && literalTrue(loop.condition) &&
+      !blockReturns(fieldOf(loop, "body") as SemanticBlock);
   }
   if (last.k !== "if") return false;
   const otherwise = fieldOf(last, "otherwise") as SemanticBlock | null;
   if (otherwise === null) return false;
   return branchRaisesOnly(fieldOf(last, "then") as SemanticBlock, context) && branchRaisesOnly(otherwise, context);
+}
+
+/**
+ * Whether a block can leave by returning from the function.
+ *
+ * A loop that never leaves by its condition still answers its caller when its
+ * body returns, so "the loop never ends" is not "the function never answers".
+ */
+function blockReturns(block: SemanticBlock): boolean {
+  if (String(fieldOf(fieldOf(block, "terminator"), "k")) === "return") return true;
+  for (const statement of fieldOf(block, "statements") as readonly SemanticStatement[]) {
+    for (const nested of statementBlocksOf(statement)) {
+      if (blockReturns(nested)) return true;
+    }
+  }
+  return false;
 }
 
 /** Whether a branch of an `if` raises on every path it leaves by. */

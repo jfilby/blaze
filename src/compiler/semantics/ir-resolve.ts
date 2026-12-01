@@ -5835,8 +5835,24 @@ class ProgramLowering {
     }
   }
 
+  /**
+   * Whether a value is a promise the body itself made. An async function that
+   * returns a promise adopts it: the executor of that promise settles it, and
+   * the function answers the very same handle. Settling the handle again would
+   * settle a second promise with the bits of the first rather than with the
+   * value the executor wrote.
+   */
+  private adoptsPromise(value: SemanticValue): boolean {
+    if (value.k !== "call") return false;
+    const callee = String(fieldOf(fieldOf(value, "call"), "callee"));
+    return callee === "Promise" || callee === "Promise.all" || callee === "Promise.allSettled" ||
+      callee === "Promise.resolve" || callee.startsWith("Promise.resolve.") ||
+      callee === "Promise.reject" || callee.startsWith("Promise.reject.");
+  }
+
   /** The promise a settled return answers, carrying the value it returned. */
   private settled(value: SemanticValue | null): SemanticValue {
+    if (value !== null && this.adoptsPromise(value)) return value;
     const payload: SemanticType = value === null ? VOID : fieldOf(value, "type") as SemanticType;
     const callee = value === null
       ? "Promise.settle.nothing"

@@ -5720,6 +5720,21 @@ test("promise executors settle through their source-impossible names", async () 
   assert.equal(output.trim(), "4\n7", "the machine backend handles .promise.resolve and .promise.reject");
 });
 
+test("an async function of the program adopts the promise it returns", async () => {
+  // A body that returns `new Promise(...)` answers that promise. Settling the
+  // handle into a second promise carried the handle's bits rather than the
+  // value the executor wrote.
+  const source = [
+    "if (process.argv.length >= 0) {",
+    "  async function demo(): Promise<number> { return new Promise((resolve) => { resolve(3); }); }",
+    "  console.log(await demo());",
+    "}",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "machine", false);
+  assert.equal(output.trim(), "3", "the returned promise is adopted, not settled again");
+});
+
 test("a choice of a text and nothing answers the absence it wrote", async () => {
   // `x === null` is the null pointer for a text, so a choice whose other arm is
   // `null` has to answer the null pointer too. It answered the empty text once,

@@ -1027,6 +1027,60 @@ test("an arm that calls a never-returning helper leaves the block", () => {
   );
 });
 
+test("a tail switch of a function that states no result falls off", () => {
+  // An unannotated function states no result, and a switch that is its whole
+  // tail is not a claim that every value is named: falling past it is the
+  // source's own `undefined`. Reading the claim used to read the absent return
+  // type and throw before the body was read.
+  const fallOff = [
+    "function fallOff(value: string) {",
+    "  switch (value) {",
+    '    case "text": return;',
+    "  }",
+    "}",
+  ].join("\n");
+  const { fn, contract } = resolved(fallOff, "fallOff");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), []);
+  assert.doesNotMatch(printSemanticFunction(fn), /a value the switch does not name/);
+  // A stated non-void result is the claim, and its tail still leaves by an arm.
+  const answered = [
+    "function answered(value: string): number {",
+    "  switch (value) {",
+    '    case "text": return 1;',
+    "  }",
+    "}",
+  ].join("\n");
+  const declared = resolved(answered, "answered");
+  assert.match(printSemanticFunction(declared.fn), /a value the switch does not name/);
+});
+
+test("a loop that returns does not prove its caller never answers", () => {
+  // `while (true) { return 1; }` never leaves by its condition, but its body
+  // returns, so the caller of it continues. Reading the loop as a raise let a
+  // non-void function that fell off its end pass the return check.
+  const source = [
+    "function first(): number {",
+    "  while (true) {",
+    "    return 1;",
+    "  }",
+    "}",
+    "function caller(): number {",
+    "  if (process.argv.length < 0) return 2;",
+    "  first();",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const semantics = semanticsOf(phase);
+  const fn = semantics["caller"];
+  const contract = phase.program.files[0].functions["caller"];
+  assert.ok(fn !== undefined && contract !== undefined, "caller is resolved");
+  const problems = semanticFunctionProblems(fn, contract, new Map(Object.entries(semantics)));
+  assert.ok(
+    problems.some((one) => one.includes("the body returns nothing")),
+    `the fallthrough is refused: ${problems.join("; ")}`,
+  );
+});
+
 test("a void callback's concise body runs a value-returning call", () => {
   // The compiler's own frontend hands `(name) => called.add(name)` to a walk
   // that takes a void callback. The arrow is void, but the call its concise

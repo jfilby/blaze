@@ -11290,8 +11290,15 @@ class TypeScriptParser {
       const test = fieldOf(one, "test") as Expression | null;
       return test === null || test.k === "text";
     });
+    // An unannotated function states no result, so a body that falls past its
+    // last switch is the source's own `undefined` rather than a value that has
+    // to be returned: only a declared non-void result makes a tail switch the
+    // claim that every way out is named by an arm.
+    const statedReturns = fieldOfOptional(this, "returns") as TypeExpr | null | undefined;
+    const declaredResult = statedReturns !== null && statedReturns !== undefined &&
+      String(fieldOf(statedReturns, "kind")) !== "void";
     const tail = this.blockDepth === 1 && next.text === "}" && textual && literalTests &&
-      String(fieldOf(fieldOf(this, "returns"), "kind")) !== "void" &&
+      declaredResult &&
       cases.some((one) => fieldOf(one, "test") !== null) &&
       cases.every((one) => fieldOf(one, "test") === null || leavesEveryPath(fieldOf(one, "body") as Statement[]));
     const exhaustive = tail || this.exhaustiveSwitch(discriminant, cases);
