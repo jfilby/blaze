@@ -1648,14 +1648,26 @@ test("a modular inverse is the kernel the runtime answers", async () => {
 });
 
 test("a number written in base sixteen is written at the radix the source asked for", async () => {
-  // The runtime's wide formatter takes the radix, so a narrow number is
-  // widened into the four limbs it writes. The answer is `ff`, not `255`.
+  // A double is exact in a power of two, so the runtime writes the bits it
+  // has, sign and point included. The answer is `ff`, not `255`.
   const fn = subject(TEXT, handsBack({
     k: "text", type: TEXT,
     parts: [{ k: "value", value: { k: "toText", type: TEXT, of: { k: "const", type: F64, text: "255" }, digits: -1 } }],
   }));
-  assert.match(generateFunctionC(fn), /blaze_rt_i256_format\(&[^,]+, 16u/);
+  assert.match(generateFunctionC(fn), /blaze_rt_format_number_radix\([^,]+, 16u/);
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "ff\n");
+});
+
+test("a negative whole number in base sixteen carries its minus", async () => {
+  // Widening a narrow signed number into four limbs sign-extends it, and the
+  // signed formatter writes the magnitude with a leading minus rather than the
+  // two's complement limbs the value is held as.
+  const fn = subject(TEXT, handsBack({
+    k: "text", type: TEXT,
+    parts: [{ k: "value", value: { k: "toText", type: TEXT, of: { k: "const", type: { kind: "primitive", name: "i64" }, text: "-255" }, digits: -1 } }],
+  }));
+  assert.match(generateFunctionC(fn), /blaze_rt_format_i256_radix\(&[^,]+, 16u/);
+  assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "-ff\n");
 });
 
 test("a bigint literal is written as the digits of the number, not with its n", () => {

@@ -28,6 +28,7 @@ import { ARGV_LENGTH, PROMISE_REJECT, PROMISE_RESOLVE, builtinFor } from "../sem
 import {
   elementTypeOf,
   isBoolean,
+  isCarriedAsAddress,
   isCarriedAsCaptureAddress,
   isFloat,
   isInteger,
@@ -130,6 +131,13 @@ function declaredType(type: SemanticType | null): string {
  */
 function absenceOf(type: SemanticType | null): string {
   if (type === null) return "NULL";
+  if (isWideType(type)) {
+    // A wide number is four limbs, so its absence is all of them zero: `NULL`
+    // is a pointer and a struct is not one, and a value the source left out is
+    // the zero of the width it was declared at.
+    const wide = String(fieldOf(type,"name")) === "i256" ? "blaze_i256" : "blaze_u256";
+    return `(${wide}){0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL}`;
+  }
   if (isNumber(type) || isBoolean(type)) return "0.0";
   if (String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined) return "0.0";
   if (String(fieldOf(type,"kind")) === "mask") return "0.0";
@@ -1456,6 +1464,37 @@ class FunctionEmitter {
       // C string; only a value already held crosses as a dynamic handle.
       return `blaze_dynamic_from_value(${RUNTIME_NAME}_json_parse(${textual ? `blaze_value_c_text(${text})` : `blaze_value_from_dynamic(${text})`}))`;
     }
+    // A field written through a handle the read cannot shape: the record states
+    // the kind of the field it holds, and the runtime stores a number as the
+    // number it is and every other value as the address the value is carried
+    // by. The declared third argument is the number a value crosses the ABI as,
+    // so a text or a reference is written as the bits of its address rather
+    // than converted to a number: a text converted to a number is the number it
+    // spells, which reads back as an absent field.
+    if (String(fieldOf(call,"callee")) === "blaze_rt_object_set_from_handle") {
+      const values = fieldOf(call,"args") as SemanticValue[];
+      const owner = this.expression(values[0], NUMBER, depth);
+      const field = this.expression(values[1], TEXT, depth);
+      const written = values[2];
+      const writtenType = fieldOf(written,"type") as SemanticType;
+      const dynamicWritten = String(fieldOf(writtenType,"kind")) === "ref" && fieldOf(writtenType,"of") === null && fieldOf(writtenType,"name") === undefined;
+      if (dynamicWritten && String(fieldOf(written,"k")) !== "nothing") {
+        // The record states the kind of the field, so the runtime reads the
+        // handle as the number, text or address the field holds.
+        return `${RUNTIME_NAME}_object_set_dynamic_from_handle(${owner}, ${field}, ${this.expression(written, writtenType, depth)})`;
+      }
+      let value: string;
+      if (String(fieldOf(written,"k")) === "nothing") {
+        value = "0.0";
+      } else if (isTextType(writtenType) || String(fieldOf(written,"k")) === "text") {
+        value = `(double)(uintptr_t)(${this.expression(written, TEXT, depth)})`;
+      } else if (isReference(writtenType) || isCarriedAsAddress(writtenType)) {
+        value = `(double)(uintptr_t)(${this.expression(written, writtenType, depth)})`;
+      } else {
+        value = this.expression(written, NUMBER, depth);
+      }
+      return `${RUNTIME_NAME}_object_set_from_handle(${owner}, ${field}, ${value})`;
+    }
     const args: string[] = [];
     (fieldOf(call,"args") as SemanticValue[]).forEach((argument, index) => {
       const builtin = fieldOf(call,"builtin") ? builtinFor(fieldOf(call,"callee")) : null;
@@ -2192,8 +2231,10 @@ class FunctionEmitter {
         // absence of a number is no number, and `NULL` is not one in C. A use
         // that states the type it reads the value at asks `absenceOf` in
         // `expression`; what is left here is a use that states none, and the
-        // null pointer is the absence of every value but a number.
-        return isNumber(fieldOf(value,"type")) || isBoolean(fieldOf(value,"type")) ? "0.0" : "NULL";
+        // zero of the representation the value is carried in is the absence of
+        // every value but a pointer, whose zero is `NULL`. A wide number is
+        // four limbs, so its zero is the four limbs of nothing.
+        return absenceOf(fieldOf(value,"type") as SemanticType);
       case "functionRef":
         return cSymbolName(String(fieldOf(value,"symbol") ?? fieldOf(value,"name")));
       case "local":
@@ -2213,32 +2254,50 @@ class FunctionEmitter {
         const digits = fieldOf(value,"digits") as number | null;
         if (digits !== null) {
           const sourceType = fieldOf(fieldOf(value,"of"),"type") as SemanticType;
+          const dynamicSource = String(fieldOf(sourceType,"kind")) === "ref" && fieldOf(sourceType,"of") === null && fieldOf(sourceType,"name") === undefined;
+          // A power of two writes up to every bit of a double or of four
+          // limbs; hex writes a quarter as many. The buffer holds the widest
+          // writing the formatter can answer rather than the digits of the
+          // shortest one.
+          const capacity = digits < 0 ? (digits === -2 ? 1200 : (isFloat(sourceType) || dynamicSource ? 320 : 128)) : 512;
           const buffer = this.temporary("blaze_digits_buffer");
-          this.pending.push(`unsigned char ${buffer}[128];`);
+          this.pending.push(`unsigned char ${buffer}[${capacity}];`);
           const written = this.temporary("blaze_digits_written");
           this.pending.push(`size_t ${written};`);
           if (digits < 0) {
-            // A whole number in base sixteen or base two: the runtime formats
-            // four limbs, so a narrower number is widened into them first. A
-            // double is a whole number here (a code unit, a length), and its
-            // sign is kept by the signed formatter.
-            const signed = isWideType(sourceType)
-              ? String(fieldOf(sourceType,"name")) === "i256"
-              : isFloat(sourceType) || !isUnsigned(sourceType);
-            const wide = signed ? "blaze_i256" : "blaze_u256";
             const base = digits === -2 ? 2 : 16;
-            const held = this.temporary("blaze_wide_text");
-            this.pending.push(`${wide} ${held};`);
-            if (isWideType(sourceType)) {
-              this.pending.push(`${held} = ${this.raw(fieldOf(value,"of"), depth)};`);
-            } else if (signed) {
-              this.pending.push(`${RUNTIME_NAME}_i256_from_i64(&${held}, (int64_t)(${this.raw(fieldOf(value,"of"), depth)}));`);
+            if (isFloat(sourceType) || dynamicSource) {
+              // A double is a dyadic rational, so its writing in a power of two
+              // is exact and finite: the runtime writes the bits the value has,
+              // with the sign, rather than a whole number it was truncated to.
+              const held = dynamicSource
+                ? `${RUNTIME_NAME}_to_number(${this.raw(fieldOf(value,"of"), depth)})`
+                : `(double)(${this.raw(fieldOf(value,"of"), depth)})`;
+              this.pending.push(
+                `${written} = ${RUNTIME_NAME}_format_number_radix(${held}, ${base}u, ${buffer}, sizeof ${buffer});`,
+              );
             } else {
-              this.pending.push(`${RUNTIME_NAME}_u256_from_u64(&${held}, (uint64_t)(${this.raw(fieldOf(value,"of"), depth)}));`);
+              // A whole number in a power of two: the runtime formats four
+              // limbs, so a narrower number is widened into them first. The
+              // signed radix formatter writes the magnitude with the leading
+              // minus a negative number carries rather than its two's
+              // complement limbs.
+              const signed = isWideType(sourceType)
+                ? String(fieldOf(sourceType,"name")) === "i256"
+                : !isUnsigned(sourceType);
+              const held = this.temporary("blaze_wide_text");
+              this.pending.push(`${signed ? "blaze_i256" : "blaze_u256"} ${held};`);
+              if (isWideType(sourceType)) {
+                this.pending.push(`${held} = ${this.raw(fieldOf(value,"of"), depth)};`);
+              } else if (signed) {
+                this.pending.push(`${RUNTIME_NAME}_i256_from_i64(&${held}, (int64_t)(${this.raw(fieldOf(value,"of"), depth)}));`);
+              } else {
+                this.pending.push(`${RUNTIME_NAME}_u256_from_u64(&${held}, (uint64_t)(${this.raw(fieldOf(value,"of"), depth)}));`);
+              }
+              this.pending.push(
+                `${written} = ${RUNTIME_NAME}_${signed ? "format_i256_radix" : "u256_format"}(&${held}, ${base}u, ${buffer}, sizeof ${buffer});`,
+              );
             }
-            this.pending.push(
-              `${written} = ${RUNTIME_NAME}_${signed ? "i256" : "u256"}_format(&${held}, ${base}u, ${buffer}, sizeof ${buffer});`,
-            );
           } else {
             // `toFixed(d)` and `toPrecision(d)` are the runtime's formatters:
             // the digits are what the source asked for and dropping them writes

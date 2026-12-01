@@ -2209,6 +2209,7 @@ const I256_DECLARATIONS: readonly string[] = [
   "int64_t blaze_rt_i256_to_i64(const blaze_i256* value)",
   "double blaze_rt_i256_to_double(const blaze_i256* value)",
   "size_t blaze_rt_i256_format(const blaze_i256* value, unsigned base, unsigned char* buffer, size_t size)",
+  "size_t blaze_rt_format_i256_radix(const blaze_i256* value, unsigned base, unsigned char* buffer, size_t size)",
   "int blaze_rt_i256_parse(blaze_i256* out, const char* text, size_t length)",
   "void blaze_rt_print_i256(const blaze_i256* value)",
   "void blaze_rt_print_i256_hex(const blaze_i256* value)",
@@ -2244,6 +2245,15 @@ const TEXT_DECLARATIONS: readonly string[] = [
 ];
 
 /**
+ * The number-writing helpers the compiler's own lowerings call. They stand
+ * beside the ABI the way the wide kernel does: a number written at a radix the
+ * source names is the compiler's rule rather than a host service.
+ */
+const NUMBER_DECLARATIONS: readonly string[] = [
+  "size_t blaze_rt_format_number_radix(double value, unsigned base, unsigned char* buffer, size_t size)",
+];
+
+/**
  * The wide integer symbols, which generated code may reference alongside the
  * runtime ABI. Kept apart from `RUNTIME_SYMBOLS` because they are the compiler's
  * own arithmetic rather than a service the host provides; see
@@ -2259,7 +2269,7 @@ export const WIDE_SYMBOLS: Record<string, true> = Object.fromEntries(
 /** The text-helper symbols, which stand beside the runtime ABI the way the
  *  wide kernel does: the compiler's own answer over the runtime's own texts. */
 export const TEXT_SYMBOLS: Record<string, true> = Object.fromEntries(
-  TEXT_DECLARATIONS.map((declaration) => [
+  [...TEXT_DECLARATIONS, ...NUMBER_DECLARATIONS].map((declaration) => [
     declaration.slice(declaration.indexOf("blaze_rt_"), declaration.indexOf("(")),
     true as const,
   ]),
@@ -2327,6 +2337,7 @@ export const HANDLE_WRAPPER_SYMBOLS: readonly string[] = [
   "blaze_rt_object_set_ref_from_handle",
   "blaze_rt_object_set_ref_from_handles",
   "blaze_rt_object_set_text_from_handle",
+  "blaze_rt_object_set_dynamic_from_handle",
   "blaze_rt_to_text_from_handle",
   "blaze_rt_type_of_from_handle",
   "blaze_rt_object_has_field_from_handle",
@@ -2435,6 +2446,7 @@ typedef struct blaze_i256 {
 const HEADER_EPILOGUE = `
 extern BlazeValue blaze_current_promise;
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
+double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value);
 double blaze_rt_state_get_handle(const char* key);
 double blaze_rt_state_set_handle(const char* key, double value);
 double blaze_rt_sha256_digest_handle(double hasher);
@@ -2460,7 +2472,7 @@ export function runtimeHeaderSource(): string {
     lines[lines.length] = `${ret === "void" ? "void" : ret} ${String(fieldOf(item, "symbol"))}(${written.length === 0 ? "void" : written.join(", ")})${suffix};`;
   }
   const declarations = lines.join("\n");
-  return `${HEADER_PREAMBLE}\n${declarations}\n\n${[...U256_DECLARATIONS, ...I256_DECLARATIONS, ...TEXT_DECLARATIONS].map((declaration) => `${declaration};`).join("\n")}\n${HEADER_EPILOGUE}`;
+  return `${HEADER_PREAMBLE}\n${declarations}\n\n${[...U256_DECLARATIONS, ...I256_DECLARATIONS, ...TEXT_DECLARATIONS, ...NUMBER_DECLARATIONS].map((declaration) => `${declaration};`).join("\n")}\n${HEADER_EPILOGUE}`;
 }
 
 /**
@@ -3487,7 +3499,7 @@ int blaze_rt_u256_parse(blaze_u256* out, const char* text, size_t length) {
 
 size_t blaze_rt_u256_format(const blaze_u256* value, unsigned base, unsigned char* buffer, size_t size) {
   if (base < 2u || base > 16u) return 0;
-  char text[80];
+  char text[512];
   size_t used = 0;
   if (base != 16u) {
     blaze_u256 rest = *value;
@@ -3807,10 +3819,10 @@ double blaze_rt_i256_to_double(const blaze_i256* value) {
   return strtod(text, NULL);
 }
 
-/* A wide number as text. Decimal prints a leading minus when the value is negative and then the magnitude's digits; hexadecimal reads the limbs top down and skips the leading zeros. Only decimal and hexadecimal are answered. */
+/* A wide number as text. Decimal prints a leading minus when the value is negative and then the magnitude's digits; hexadecimal reads the limbs top down and skips the leading zeros, so a negative value is its two's complement limbs. Only decimal and hexadecimal are answered. */
 size_t blaze_rt_i256_format(const blaze_i256* value, unsigned base, unsigned char* buffer, size_t size) {
   if (base < 2u || base > 16u) return 0;
-  char text[80];
+  char text[512];
   size_t used = 0;
   if (base != 16u) {
     blaze_i256 rest = *value;
@@ -3859,6 +3871,35 @@ size_t blaze_rt_i256_format(const blaze_i256* value, unsigned base, unsigned cha
   memcpy(buffer, text, used);
   buffer[used] = '\\0';
   return used;
+}
+
+/* A signed wide number in a radix the source names: the magnitude's digits and
+   a leading minus, which is the writing the language gives a negative BigInt
+   rather than the two's complement limbs above. */
+size_t blaze_rt_format_i256_radix(const blaze_i256* value, unsigned base, unsigned char* buffer, size_t size) {
+  if (base == 10u) return blaze_rt_i256_format(value, base, buffer, size);
+  if (base != 2u && base != 16u) return 0;
+  blaze_i256 magnitude = *value;
+  const int negative = blaze_i256_sign(&magnitude);
+  if (negative) blaze_i256_negate(&magnitude);
+  unsigned char digits[512];
+  const size_t written = blaze_rt_u256_format((const blaze_u256*)&magnitude, base, digits, sizeof digits);
+  if (written == 0 || size == 0) return 0;
+  if (!negative) {
+    const size_t copied = written < size - 1 ? written : size - 1;
+    memcpy(buffer, digits, copied);
+    buffer[copied] = '\\0';
+    return copied;
+  }
+  if (size == 1) {
+    buffer[0] = '\\0';
+    return 0;
+  }
+  const size_t copied = written < size - 2 ? written : size - 2;
+  buffer[0] = '-';
+  memcpy(buffer + 1, digits, copied);
+  buffer[copied + 1] = '\\0';
+  return copied + 1;
 }
 
 /* The inverse of blaze_rt_i256_format for base ten: a leading minus is read into the sign and the digits are accumulated limb by limb, then the value is negated into two's complement when the sign was set. */
@@ -6565,6 +6606,117 @@ size_t blaze_rt_format_number_precision(double value, int digits, unsigned char*
   }
   text[used] = '\\0';
   return blaze_rt_write_number(text, (size_t)used, buffer, size);
+}
+
+/* A number written in base two or base sixteen the way the language writes
+   Number.prototype.toString(radix): the exact binary value of the double, a
+   leading minus for a negative number, and no exponent. A double is a dyadic
+   rational, so its writing in a power of two ends; snprintf's %a already names
+   the bits exactly, and the exponent says where the point goes. */
+size_t blaze_rt_format_number_radix(double value, unsigned base, unsigned char* buffer, size_t size) {
+  if (base != 2u && base != 16u) return 0;
+  if (isnan(value)) return blaze_rt_write_number("NaN", 3, buffer, size);
+  if (isinf(value)) {
+    return signbit(value)
+      ? blaze_rt_write_number("-Infinity", 9, buffer, size)
+      : blaze_rt_write_number("Infinity", 8, buffer, size);
+  }
+  if (value == 0.0) return blaze_rt_write_number("0", 1, buffer, size);
+  const int negative = value < 0.0;
+  const double magnitude = negative ? -value : value;
+  char exact[64];
+  const int length = snprintf(exact, sizeof exact, "%a", magnitude);
+  if (length <= 0 || (size_t)length >= sizeof exact) return blaze_rt_write_number("0", 1, buffer, size);
+  /* "0x1.8p+3": the hexadecimal digits after the prefix are the bits of the
+     mantissa, the digits after the point are its fraction, and the exponent
+     says how many bits the point moves. */
+  char bits[1200];
+  size_t bitCount = 0;
+  int fractionDigits = 0;
+  int afterPoint = 0;
+  int at = 2;
+  for (; at < length && exact[at] != 'p'; at += 1) {
+    const char digit = exact[at];
+    if (digit == '.') {
+      afterPoint = 1;
+      continue;
+    }
+    unsigned nibble;
+    if (digit >= '0' && digit <= '9') nibble = (unsigned)(digit - '0');
+    else if (digit >= 'a' && digit <= 'f') nibble = (unsigned)(digit - 'a' + 10);
+    else return blaze_rt_write_number("0", 1, buffer, size);
+    for (int shift = 3; shift >= 0; shift -= 1) {
+      if (bitCount + 1 < sizeof bits) bits[bitCount++] = (char)('0' + ((nibble >> shift) & 1u));
+    }
+    if (afterPoint) fractionDigits += 1;
+  }
+  const int exponent = at < length ? (int)strtol(exact + at + 1, NULL, 10) : 0;
+  /* value = bits * 2^(exponent - 4 * fractionDigits), so the point sits that
+     many bits from the right of the digit string. */
+  const int shift = exponent - 4 * fractionDigits;
+  if (shift >= 0) {
+    for (int zero = 0; zero < shift && bitCount + 1 < sizeof bits; zero += 1) bits[bitCount++] = '0';
+  } else {
+    const size_t wanted = (size_t)(-shift);
+    if (wanted >= sizeof bits) return blaze_rt_write_number("0", 1, buffer, size);
+    if (wanted > bitCount) {
+      const size_t pad = wanted - bitCount;
+      for (size_t index = bitCount; index > 0; index -= 1) bits[index + pad - 1] = bits[index - 1];
+      for (size_t index = 0; index < pad; index += 1) bits[index] = '0';
+      bitCount = wanted;
+    }
+  }
+  const size_t fractionBits = shift >= 0 ? 0 : (size_t)(-shift);
+  const size_t integerBits = bitCount - fractionBits;
+  char text[1200];
+  size_t used = 0;
+  if (negative) text[used++] = '-';
+  if (base == 2u) {
+    size_t first = 0;
+    while (first + 1 < integerBits && bits[first] == '0') first += 1;
+    if (integerBits == 0) text[used++] = '0';
+    else for (size_t index = first; index < integerBits; index += 1) text[used++] = bits[index];
+    size_t last = bitCount;
+    while (last > integerBits && bits[last - 1] == '0') last -= 1;
+    if (last > integerBits) {
+      text[used++] = '.';
+      for (size_t index = integerBits; index < last; index += 1) text[used++] = bits[index];
+    }
+  } else {
+    size_t first = 0;
+    while (first + 1 < integerBits && bits[first] == '0') first += 1;
+    if (integerBits == 0) {
+      text[used++] = '0';
+    } else {
+      /* A partial leading nibble is written first, then the whole ones. */
+      const size_t lead = (integerBits - first) % 4u;
+      if (lead != 0u) {
+        unsigned nibble = 0;
+        for (size_t index = first; index < first + lead; index += 1) nibble = (nibble << 1) | (bits[index] == '1' ? 1u : 0u);
+        text[used++] = "0123456789abcdef"[nibble];
+        first += lead;
+      }
+      while (first < integerBits) {
+        unsigned nibble = 0;
+        for (size_t index = first; index < first + 4; index += 1) nibble = (nibble << 1) | (bits[index] == '1' ? 1u : 0u);
+        text[used++] = "0123456789abcdef"[nibble];
+        first += 4;
+      }
+    }
+    size_t last = bitCount;
+    while (last > integerBits && bits[last - 1] == '0') last -= 1;
+    if (last > integerBits) {
+      text[used++] = '.';
+      for (size_t index = integerBits; index < last; index += 4) {
+        unsigned nibble = 0;
+        for (size_t bit = 0; bit < 4; bit += 1) nibble = (nibble << 1) | (index + bit < last && bits[index + bit] == '1' ? 1u : 0u);
+        text[used++] = "0123456789abcdef"[nibble];
+      }
+      while (used > 0 && text[used - 1] == '0') used -= 1;
+    }
+  }
+  text[used] = '\\0';
+  return blaze_rt_write_number(text, used, buffer, size);
 }
 
 void blaze_rt_print_number(double value) {
@@ -10002,10 +10154,15 @@ double blaze_rt_box_i256_text(const blaze_i256* value) {
   return blaze_rt_box_string((const char*)text);
 }
 void blaze_rt_unbox_u256_text(double handle, blaze_u256* out) {
+  /* An absent handle is the absence of the number, which is the zero of the
+     four limbs. Leaving out unwritten answered whatever the caller's frame
+     held there, which is not a number the source ever had. */
+  *out = blaze_u256_zero();
   const char* text = blaze_rt_to_text_from_handle(handle);
   if (text != NULL) blaze_rt_u256_parse(out, text, strlen(text));
 }
 void blaze_rt_unbox_i256_text(double handle, blaze_i256* out) {
+  *out = blaze_i256_zero();
   const char* text = blaze_rt_to_text_from_handle(handle);
   if (text != NULL) blaze_rt_i256_parse(out, text, strlen(text));
 }
@@ -10049,6 +10206,43 @@ double blaze_rt_object_set_from_handle(double handle, const char* field, double 
   return handle;
 }
 
+/* A field written through a handle with a value the compiler cannot name. The
+   value is the dynamic handle it holds, and the field the record names decides
+   how the handle is read: a number is the number it carries, a text is the
+   bytes it says, and every other field is the address the handle names. Writing
+   the handle's bits as an address instead stored the registry index, which
+   reads back as no value at all (or as the wrong memory). */
+double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value) {
+  BlazeValue owner = blaze_value_from_dynamic(handle);
+  void* object = blaze_pointer_of_value(&owner, BLAZE_HANDLE_RECORD, "blaze_rt_object_set_dynamic");
+  if (object == NULL) return handle;
+  const char* kind = NULL;
+  unsigned char* at = blaze_rt_object_field(object, field, &kind);
+  if (at == NULL) return handle;
+  if (strcmp(kind, "f64") == 0) {
+    const double number = blaze_rt_to_number(value);
+    memcpy(at, &number, sizeof number);
+    return handle;
+  }
+  if (strcmp(kind, "f32") == 0) {
+    const float small = (float)blaze_rt_to_number(value);
+    memcpy(at, &small, sizeof small);
+    return handle;
+  }
+  if (strcmp(kind, "bool") == 0) {
+    at[0] = blaze_rt_to_number(value) != 0.0 ? 1 : 0;
+    return handle;
+  }
+  const void* pointer = NULL;
+  if (strcmp(kind, "text") == 0) {
+    pointer = blaze_rt_to_text(blaze_value_from_dynamic(value));
+  } else {
+    pointer = blaze_pointer_of_handle(value);
+  }
+  memcpy(at, &pointer, sizeof pointer);
+  return handle;
+}
+
 double blaze_rt_object_get_from_handle(double handle, const char* field) {
   BlazeValue owner = blaze_value_from_dynamic(handle);
   void* object = blaze_pointer_of_value(&owner, BLAZE_HANDLE_RECORD, "blaze_rt_object_get");
@@ -10067,6 +10261,15 @@ double blaze_rt_object_get_from_handle(double handle, const char* field) {
     return blaze_dynamic_from_value(blaze_value_number((double)small));
   }
   if (strcmp(kind, "bool") == 0) return blaze_dynamic_from_value(blaze_value_boolean(at[0] != 0));
+  if (strcmp(kind, "text") == 0) {
+    /* A text field is the pointer to the bytes it names. A literal written by
+       the source was never registered, so the pointer names no entry: the
+       value crossing this wall is the text it holds, boxed rather than looked
+       up as a handle. */
+    const char* text = NULL;
+    memcpy(&text, at, sizeof text);
+    return text == NULL ? 0.0 : blaze_rt_box_string(text);
+  }
   const void* pointer = NULL;
   memcpy(&pointer, at, sizeof pointer);
   return blaze_dynamic_from_value(blaze_pointer_value(pointer));

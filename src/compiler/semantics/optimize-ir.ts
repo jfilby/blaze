@@ -2699,16 +2699,15 @@ function namesWrittenHere(block: SemanticBlock): Set<string> {
  * write naming a name the function does not have. Such a name is therefore
  * both written and unreachable here, and the copy is left alone.
  */
-function isCopied(copied: readonly { name: string; source: string }[], name: string): boolean {
-  for (const copy of copied) if (copy.name === name) return true;
-  return false;
-}
+type CopyCandidate = { name: string; source: string; type: SemanticType; block: string };
+/** A copy that is in scope, and the value a read of its name becomes. */
+type CopyBinding = { type: SemanticType; replacement: SemanticValue };
 
 function propagateCopies(body: Body): boolean {
   const writes = new Set<string>();
   const buffers = new Set<string>();
   const captured = capturedNames(body);
-  const candidates: { name: string; source: string }[] = [];
+  const candidates: CopyCandidate[] = [];
   const entry = fieldOf(body, "entry") as SemanticBlock;
   for (const block of nestedSemanticBlocks(entry)) {
     for (const statement of fieldOf(block, "statements") as readonly SemanticStatement[]) {
@@ -2727,12 +2726,12 @@ function propagateCopies(body: Body): boolean {
           // the source pointer under a new name. Keep that binding so the
           // backend writes the conversion at the declaration the IR states.
           if (!typeEquals(copyType, sourceType)) continue;
-          candidates[candidates.length] = { name: String(fieldOf(fieldOf(statement, "slot"), "name")), source: String(fieldOf(value, "name")) };
+          candidates[candidates.length] = { name: String(fieldOf(fieldOf(statement, "slot"), "name")), source: String(fieldOf(value, "name")), type: copyType, block: String(fieldOf(block, "id")) };
         }
       }
     }
   }
-  const copied: { name: string; source: string }[] = [];
+  const copied: CopyCandidate[] = [];
   for (const copy of candidates) {
     if (writes.has(copy.source) || writes.has(copy.name)) continue;
     if (buffers.has(copy.source) || buffers.has(copy.name)) continue;
@@ -2743,53 +2742,84 @@ function propagateCopies(body: Body): boolean {
     copied[copied.length] = copy;
   }
   if (copied.length === 0) return false;
-  // Keyed by the read of the copy rather than by the read it becomes, because
-  // that is the node `replaceValues` finds. A copy of a copy — `let b = a;
-  // let c = b` — is a chain, and the read of `c` becomes a read of `b`, which
-  // is a name this pass is dropping. A value that has already been replaced is
-  // not looked at again, so the read of `b` inside the value `c` was replaced
-  // by would survive it and be left naming nothing. Each copy is therefore
-  // resolved against the copies recorded before it, which is every name its
-  // value can read: a value reads what is declared above it, and every copy
-  // above it has been resolved already.
-  const reads = new Map<string, SemanticValue>();
-  // A name a loop walks is written as a bare string rather than as a value, so
-  // replacing the values of the statement does not reach it. The chain of
-  // copies is resolved here so the loop keeps naming a buffer the function has.
-  const sources = new Map<string, string>();
-  for (const copy of copied) {
-    const type = localTypeOf(body, copy.name);
-    const source = { k: "local", type, name: copy.source } as const;
-    reads.set(valueKey({ k: "local", type, name: copy.name }), replaceValues(source, reads) as SemanticValue);
-    sources.set(copy.name, sources.get(copy.source) ?? copy.source);
-  }
-  const walk = (block: SemanticBlock): void => {
+  // The binding a name is read as is decided by the block it is declared in:
+  // two branches may each declare `let held = ...` over a different value, and
+  // a name is neither the other branch's binding nor an enclosing block's. The
+  // walk carries the bindings in scope, copies them into each nested block, and
+  // adds one as it passes the declaration it drops, so a read above the
+  // declaration still names what the source said and a sibling block starts
+  // from what its parent had.
+  //
+  // A declaration is found by the block it was written in and the name it
+  // binds, not by the statement object: rewriting the statement that holds the
+  // block builds a new one, so the object a declaration was collected as is
+  // not the object the walk is handed.
+  const dropped = new Map<string, CopyCandidate>();
+  const declarationKey = (block: string, name: string): string => `${block}\u0000${name}`;
+  for (const copy of copied) dropped.set(declarationKey(copy.block, copy.name), copy);
+  const walk = (block: SemanticBlock, inheritedReads: Map<string, SemanticValue>, inheritedCopies: Map<string, CopyBinding>): void => {
+    const blockId = String(fieldOf(block, "id"));
+    // Keyed by the read of the copy rather than by the read it becomes, because
+    // that is the node `replaceValues` finds. A copy of a copy — `let b = a;
+    // let c = b` — is a chain, and the read of `c` becomes a read of `b`, which
+    // is a name this pass is dropping. A value that has already been replaced is
+    // not looked at again, so the read of `b` inside the value `c` was replaced
+    // by would survive it and be left naming nothing. Each copy is therefore
+    // resolved against the copies in scope before it, which is every name its
+    // value can read: a value reads what is declared above it, and every copy
+    // above it has been resolved already.
+    const reads = new Map(inheritedReads);
+    const copies = new Map(inheritedCopies);
     const next: SemanticStatement[] = [];
     for (const statement of fieldOf(block, "statements") as readonly SemanticStatement[]) {
-      if (statement.k === "let" && isCopied(copied, String(fieldOf(fieldOf(statement, "slot"), "name")))) continue;
+      const copy = statement.k === "let" ? dropped.get(declarationKey(blockId, String(fieldOf(fieldOf(statement, "slot"), "name")))) : undefined;
+      if (copy !== undefined) {
+        const source = { k: "local", type: copy.type, name: copy.source } as SemanticValue;
+        const replacement = replaceValues(source, reads) as SemanticValue;
+        reads.set(valueKey({ k: "local", type: copy.type, name: copy.name }), replacement);
+        copies.set(copy.name, { type: copy.type, replacement });
+        continue;
+      }
+      // A name this block declares is this block's own: a copy an enclosing
+      // block declared under the same spelling is a different binding, and its
+      // replacement is not what a read here names.
+      if (statement.k === "let") {
+        const name = String(fieldOf(fieldOf(statement, "slot"), "name"));
+        const shadowed = copies.get(name);
+        if (shadowed !== undefined) {
+          copies.delete(name);
+          reads.delete(valueKey({ k: "local", type: shadowed.type, name }));
+        }
+      }
       const replaced = replaceValues(statement, reads) as SemanticStatement;
+      // A name a loop walks is written as a bare string rather than as a value,
+      // so replacing the values of the statement does not reach it: the buffer
+      // is named from the bindings in scope here.
       if (replaced.k === "loop") {
         const loop = fieldOf(replaced, "loop") as SemanticLoop;
         if (loop.kind === "each") {
-          const source = sources.get(String(fieldOf(loop, "of")));
-          if (source !== undefined) setFieldOn(loop, "of", source);
+          const binding = copies.get(String(fieldOf(loop, "of")));
+          const replacement = binding === undefined ? undefined : binding.replacement;
+          if (replacement !== undefined && String(fieldOf(replacement, "k")) === "local") {
+            setFieldOn(loop, "of", String(fieldOf(replacement, "name")));
+          }
         }
       }
       next[next.length] = replaced;
+      // A nested block starts from the bindings this statement was read with,
+      // not from the ones a later statement of this block declares.
+      for (const nested of statementBlocksOf(replaced)) walk(nested, reads, copies);
     }
     setFieldOn(block, "statements", next);
-    for (const statement of next) {
-      for (const nested of statementBlocksOf(statement)) walk(nested);
-    }
     const end = fieldOf(block, "terminator") as SemanticBlock["terminator"];
     if (String(fieldOf(end, "k")) === "return" && fieldOf(end, "value") !== null) {
       setFieldOn(block, "terminator", { k: "return", value: replaceValues(fieldOf(end, "value") as SemanticValue, reads) });
     }
     const releases: string[] = [];
-    for (const name of fieldOf(block, "releases") as readonly string[]) if (!isCopied(copied, name)) releases[releases.length] = name;
+    for (const name of fieldOf(block, "releases") as readonly string[]) if (!copies.has(name)) releases[releases.length] = name;
     setFieldOn(block, "releases", releases);
   };
-  walk(entry);
+  walk(entry, new Map(), new Map());
   return true;
 }
 

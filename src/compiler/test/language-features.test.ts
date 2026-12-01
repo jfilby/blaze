@@ -2311,6 +2311,41 @@ test("a field of an unshaped reference is read by name", async () => {
   }
 });
 
+test("a field of an unshaped reference is written by name", async () => {
+  // Two layouts hold each field at a different offset, so the write has no
+  // static offset to store at. The record's descriptor names the field and its
+  // kind, and the runtime stores the text, the number and the reference as the
+  // kinds they are rather than as the bits of a handle.
+  const source = [
+    "class Inner { value: number = 1; }",
+    "class First { name: string = `a`; score: number = 1; child: Inner = new Inner(); }",
+    "class Second { pad: number = 0; name: string = `b`; score: number = 2; child: Inner = new Inner(); }",
+    "function writeText(o: any, text: string): void { o.name = text; }",
+    "function writeScore(o: any, score: number): void { o.score = score; }",
+    "function writeChild(o: any, child: Inner): void { o.child = child; }",
+    "function read(o: any): string { return o.name + `:` + String(o.score) + `:` + String(o.child.value); }",
+    "export function demo(): string {",
+    "  const first: any = new First();",
+    "  const second: any = new Second();",
+    "  const shared = new Inner();",
+    "  shared.value = 9;",
+    "  writeText(first, `hello`);",
+    "  writeText(second, `world`);",
+    "  writeScore(first, 7);",
+    "  writeScore(second, 8);",
+    "  writeChild(first, shared);",
+    "  writeChild(second, shared);",
+    "  return read(first) + ` ` + read(second);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "hello:7:9 world:8:9", `the ${backend} backend writes a field by name`);
+  }
+});
+
 test("a generator answers the list its yields write", async () => {
   // A generator is read as the list it yields: one `yield` writes an element,
   // `yield*` writes every element the delegated list holds, and the caller
@@ -6924,6 +6959,24 @@ test("a closure captures a wide number as the value it is", async () => {
   assert.equal(output.trim(), "1234567890abcdef,0,0,0");
 });
 
+test("a wide number left out is the zero of its four limbs", async () => {
+  // A wide number is a struct, so its absence is all four limbs zero rather
+  // than the null pointer a scalar or a reference is absent as.
+  const source = [
+    "function absent(value: u256 | null): boolean { return value === null; }",
+    "function demo(): string {",
+    "  const held: u256 | null = null;",
+    "  return String(absent(held)) + ` ` + String(absent(5n));",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "true false", `the ${backend} backend reads an absent wide number`);
+  }
+});
+
 test("the length of a walked element is the block it holds", async () => {
   // A loop element is a name the walk declares, not a buffer with a sidecar:
   // its length is the header the runtime put in front of the block.
@@ -6959,6 +7012,66 @@ test("a loop over a copied name walks the name it copied", async () => {
   for (const backend of ["c", "machine"] as const) {
     const output = await agreesWithNode(source, {}, backend);
     assert.equal(output.trim(), "6", `the ${backend} backend walks the copied name`);
+  }
+});
+
+test("a number in a radix keeps its sign and its fraction", async () => {
+  // A whole number in base sixteen carries the leading minus of a negative
+  // value, and a double is exact in a power of two: 255.5 is ff.8, and the
+  // fraction of 0.1 is the bits the double holds rather than a truncation.
+  const source = [
+    "function hex(value: number): string { return value.toString(16); }",
+    "function two(value: number): string { return value.toString(2); }",
+    "function demo(): string {",
+    "  return [hex(-255), hex(255.5), two(-5), hex(2 ** 63), hex(0.1)].join(` `);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "-ff ff.8 -101 8000000000000000 0.1999999999999a", `the ${backend} backend writes the radix`);
+  }
+});
+
+test("a wide number in a radix carries its sign", async () => {
+  // The signed wide formatter writes the magnitude with a leading minus rather
+  // than the two's complement limbs a negative number is held as.
+  const source = [
+    "function hex(value: u256): string { return value.toString(16); }",
+    "function demo(): string {",
+    "  const negative: i256 = -255n;",
+    "  return hex(0x1234n) + ` ` + negative.toString(16) + ` ` + negative.toString(2);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "1234 -ff -11111111", `the ${backend} backend writes a wide radix`);
+  }
+});
+
+test("a copy in one branch is not the copy of another", async () => {
+  // Two branches each declare `held` over a different name. The copy is the
+  // binding of the block it is declared in, so the loop and the reads of one
+  // branch never name the value the other branch copied.
+  const source = [
+    "function pick(flag: boolean, a: number[], b: number[]): number {",
+    "  let n = 0;",
+    "  if (flag) { const held = a; for (const x of held) n += x; }",
+    "  else { const held = b; for (const x of held) n += x * 10; }",
+    "  const held = b;",
+    "  return n + held[0];",
+    "}",
+    "const a = new Float64Array([1, 2]);",
+    "const b = new Float64Array([3, 4]);",
+    "console.log(pick(true, a, b), pick(false, a, b));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "6 73", `the ${backend} backend keeps each branch's copy`);
   }
 });
 

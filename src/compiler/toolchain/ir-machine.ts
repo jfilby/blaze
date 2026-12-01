@@ -470,6 +470,13 @@ const OBJECT_POINTER = 15;
 const WIDE_UNSIGNED: SemanticType = { kind: "primitive", name: "u256" };
 
 /**
+ * The wide type a signed whole number is widened into when it is written in a
+ * radix: the sign is the top bit of the four limbs, so the runtime's signed
+ * formatter writes the leading minus a negative number carries.
+ */
+const WIDE_SIGNED: SemanticType = { kind: "primitive", name: "i256" };
+
+/**
  * How a comparison of two whole numbers is spelled as a condition the machine
  * reads flags with.
  *
@@ -10609,26 +10616,42 @@ class Machine {
       return true;
     }
     if (digits !== null && digits < 0 && isFloatType(fieldOf(value, "type"))) {
-      throw machineError(
-        `${String(fieldOf(this.fn, "symbol"))} writes a fraction in hexadecimal, which this backend cannot do`,
-        "a hexadecimal form is written for a whole number; convert the value to one first",
-      );
+      // A double is exact in a power of two, so the runtime writes the bits it
+      // has rather than a whole number it was truncated to.
+      const base = digits === -2 ? 2 : 16;
+      const capacity = base === 2 ? 1200 : 320;
+      this.at(value, NUMBER);
+      const buffer = this.scratch(capacity, "blaze_radix_buffer");
+      this.code.movRegImm(RDI, BigInt(base));
+      this.code.lea(RSI, frame(buffer));
+      this.code.movRegImm(RDX, BigInt(capacity));
+      this.runtime("_format_number_radix");
+      if (measured !== null) this.code.movMemRegSized(frame(measured.offset), RAX, 8);
+      this.code.movRegReg(RCX, RAX);
+      this.code.lea(RDI, frame(buffer));
+      this.code.movRegReg(RSI, RCX);
+      this.runtime("_string_new");
+      return true;
     }
     if (isWideType(fieldOf(value, "type")) || (digits !== null && digits < 0 && isInteger(fieldOf(value, "type")))) {
       // A wide number is printed from its four limbs, and a narrow whole number
       // written in base sixteen is widened into the same four so one formatter
-      // writes both.
+      // writes both. The signed formatter writes a leading minus for a negative
+      // value rather than its two's complement limbs.
       const base = digits === null ? 10 : digits === -2 ? 2 : digits < 0 ? 16 : 10;
-      const slot = this.hold(isWideType(fieldOf(value, "type")) ? fieldOf(value, "type") : WIDE_UNSIGNED, "blaze_wide_text");
-      if (isWideType(fieldOf(value, "type"))) this.wideValue(value);
+      const sourceType = fieldOf(value, "type") as SemanticType;
+      const signed = isWideType(sourceType) ? String(fieldOf(sourceType, "name")) === "i256" : !isUnsigned(sourceType);
+      const slot = this.hold(signed ? WIDE_SIGNED : WIDE_UNSIGNED, "blaze_wide_text");
+      if (isWideType(sourceType)) this.wideValue(value);
       else this.wideFrom(value);
       this.wideStore(slot);
-      const buffer = this.scratch(80, "blaze_wide_text_buffer");
+      const capacity = base === 2 ? 512 : 128;
+      const buffer = this.scratch(capacity, "blaze_wide_text_buffer");
       this.code.leaMemReg(mem(RSP, slot.offset), RDI);
       this.code.movRegImm(RSI, BigInt(base));
       this.code.lea(RDX, frame(buffer));
-      this.code.movRegImm(RCX, 80n);
-      this.library("blaze_rt_u256_format");
+      this.code.movRegImm(RCX, BigInt(capacity));
+      this.library(signed ? "blaze_rt_format_i256_radix" : "blaze_rt_u256_format");
       if (measured !== null) this.code.movMemRegSized(frame(measured.offset), RAX, 8);
       // The buffer is this function's own, so the text is copied into the
       // managed heap before it is answered: a text a function returns outlives

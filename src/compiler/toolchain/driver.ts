@@ -114,10 +114,27 @@ static const char* program_wide_text(const blaze_u256* value) {
 
 /* The same number in a radix the source names, which is what x.toString(16)
    and x.toString(2) are: sixteen is the hexadecimal form and two the binary
-   one. */
+   one. The buffer holds every bit a wide number has, since base two writes
+   one character for each of them. */
 static const char* program_wide_radix_text(const blaze_u256* value, unsigned base) {
-  char text[80];
+  char text[512];
   const size_t written = ${RUNTIME_NAME}_u256_format(value, base, (unsigned char*)text, sizeof text);
+  return program_string(text, written);
+}
+
+/* The signed wide number in the radix, with the leading minus a negative value
+   carries rather than the two's complement limbs. */
+static const char* program_signed_wide_radix_text(const blaze_i256* value, unsigned base) {
+  char text[512];
+  const size_t written = ${RUNTIME_NAME}_format_i256_radix(value, base, (unsigned char*)text, sizeof text);
+  return program_string(text, written);
+}
+
+/* A double in the radix the source names. The value is exact in a power of
+   two, so the writing is the bits it has, sign and point included. */
+static const char* program_number_radix(double value, unsigned base) {
+  char text[1200];
+  const size_t written = ${RUNTIME_NAME}_format_number_radix(value, base, (unsigned char*)text, sizeof text);
   return program_string(text, written);
 }
 
@@ -2157,8 +2174,17 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       // source names: sixteen for `x.toString(16)` and two for
       // `x.toString(2)`. The value keeps its width either way.
       const base = digits === -2 ? 2 : 16;
-      if (isWideType(type)) return `({ blaze_u256 blaze_wide_value = ${value}; program_wide_radix_text(&blaze_wide_value, ${base}u); })`;
-      return `program_number_fixed((double)(${value}), 0)`;
+      if (isWideType(type)) {
+        return String(fieldOf(type,"name")) === "i256"
+          ? `({ blaze_i256 blaze_wide_value = ${value}; program_signed_wide_radix_text(&blaze_wide_value, ${base}u); })`
+          : `({ blaze_u256 blaze_wide_value = ${value}; program_wide_radix_text(&blaze_wide_value, ${base}u); })`;
+      }
+      if (isFloat(type)) return `program_number_radix((double)(${value}), ${base}u)`;
+      // A narrow whole number is widened into the four limbs the runtime's
+      // formatter reads, and the signed formatter keeps its leading minus.
+      return isUnsigned(type)
+        ? `({ blaze_u256 blaze_wide_value; ${RUNTIME_NAME}_u256_from_u64(&blaze_wide_value, (uint64_t)(${value})); program_wide_radix_text(&blaze_wide_value, ${base}u); })`
+        : `({ blaze_i256 blaze_wide_value; ${RUNTIME_NAME}_i256_from_i64(&blaze_wide_value, (int64_t)(${value})); program_signed_wide_radix_text(&blaze_wide_value, ${base}u); })`;
     }
     if (digits !== null) return `program_number_fixed((double)(${value}), ${digits})`;
     if (isFloat(type)) return `program_number_text((double)(${value}))`;
