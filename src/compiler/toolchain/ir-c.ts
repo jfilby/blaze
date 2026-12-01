@@ -546,6 +546,12 @@ function builtinExpression(name: string, args: string[]): string {
       return `blaze_rt_number_of_ref(blaze_value_from_dynamic(${args[0]}))`;
     case "blaze_rt_text_length":
       return `((double)blaze_rt_text_length(blaze_value_from_dynamic(${args[0]})))`;
+    case "blaze_rt_text_slice":
+      return `blaze_rt_text_slice(${args[0]}, (long long)(${args[1]}), (long long)(${args[2]}))`;
+    case "blaze_rt_object_get_from_handle":
+      return `blaze_rt_object_get_from_handle(${args[0]}, ${args[1]})`;
+    case "blaze_rt_object_set_from_handle":
+      return `blaze_rt_object_set_from_handle(${args[0]}, ${args[1]}, ${args[2]})`;
     case "encodeURIComponent":
       return `blaze_rt_encode_uri_component(${args[0]})`;
     case "process.execPath":

@@ -1030,6 +1030,16 @@ test("a shaped handle stored in a dynamic field is boxed from its pointer", asyn
   assert.equal(await lowered(fn, (name) => `printf("%g\\n", ${name}(0.0));`), "1\n");
 });
 
+test("a text slice builtin lowers to the runtime slice", async () => {
+  // Indexing a text is lowered by the resolver to the runtime's slice, not to
+  // the source's `text.slice`, so the C backend has to know the service even
+  // though the source wrote an index.
+  const fn = subject(TEXT, handsBack(called("blaze_rt_text_slice", [literal("hello"), number("1"), number("3")], TEXT)));
+  const c = generateFunctionC(fn);
+  assert.match(c, /blaze_rt_text_slice\([^,]+, \(long long\)/);
+  assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "el\n");
+});
+
 test("JSON descriptors escape written fields and keep their source order", async () => {
   const layout = "Weird";
   const shaped: SemanticType = { kind: "ref", of: null, name: layout };
