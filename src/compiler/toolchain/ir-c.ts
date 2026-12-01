@@ -1966,7 +1966,7 @@ class FunctionEmitter {
   /** A value read as the type a use fixes it at. */
   private expression(value: SemanticValue, as: SemanticType | null, depth: number): string {
     if (String(fieldOf(value,"k")) === "select") return this.selectExpression(value as SemanticValue & { k: "select" }, as, depth);
-    const written = this.raw(value, depth);
+    let written = this.raw(value, depth);
     // A local's read can be typed by its use, but its declaration is what says
     // how the value is represented in C. Conversions must follow the slot (a
     // dynamic handle stored under a name read as text), not relabel the read.
@@ -1974,6 +1974,17 @@ class FunctionEmitter {
     const carried = local !== null
       ? local.type ?? fieldOf(value,"type") as SemanticType
       : fieldOf(value, "type") as SemanticType;
+    // `blaze_pointer_of_handle` answers the address as the double its ABI
+    // carries, while the IR types the call as the reference it resolved. A
+    // shaped read is the pointer that address is; a dynamic read keeps the
+    // double, which is what a dynamic field stores.
+    const dynamicCarried = String(fieldOf(carried,"kind")) === "ref" &&
+      fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined;
+    if (String(fieldOf(value,"k")) === "call" &&
+      String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_pointer_of_handle" &&
+      isReference(carried) && !dynamicCarried) {
+      written = `(${declaredType(carried)})(uintptr_t)(${written})`;
+    }
     const promisedRecord = String(fieldOf(value,"k")) === "call" &&
       String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value" &&
       isReference(fieldOf(value,"type")) && fieldOf(fieldOf(value,"type"),"name") !== undefined;

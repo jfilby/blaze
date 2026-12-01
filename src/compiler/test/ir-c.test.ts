@@ -986,6 +986,50 @@ test("a selected text stored in a dynamic field is boxed at the write", async ()
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}("hello"));`), "hello\n");
 });
 
+test("a shaped handle stored in a dynamic field is boxed from its pointer", async () => {
+  // `blaze_pointer_of_handle` answers the address as a double. A dynamic field
+  // stores a value, so the double is cast through the pointer it is rather than
+  // straight to `void*`, which is not a C conversion.
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const CONTRACT: SemanticType = { kind: "ref", of: null, name: "Contract" };
+  const holderType: SemanticType = { kind: "ref", of: null, name: "Holder" };
+  const objects: Record<string, ObjectLayout> = {
+    Contract: { name: "Contract", fields: [{ name: "name", type: "text", offset: 0 }], size: 8, align: 8 },
+    Holder: { name: "Holder", fields: [{ name: "value", type: "ref<any>", offset: 0 }], size: 8, align: 8 },
+  };
+  const resolved: SemanticValue = {
+    k: "call",
+    type: CONTRACT,
+    call: {
+      callee: "blaze_pointer_of_handle",
+      builtin: true,
+      signature: { name: "blaze_pointer_of_handle", symbol: "blaze_pointer_of_handle", params: [{ name: "value", type: "f64" }], returns: "ref<any>" },
+      args: [{ k: "local", type: ANY, name: "unit" }],
+      argTypes: [F64],
+      returns: CONTRACT,
+      effects: [],
+      ownership: "none",
+      retain: false,
+    },
+  };
+  const built: SemanticValue = {
+    k: "newObject",
+    type: holderType,
+    layout: "Holder",
+    fields: [{ name: "value", value: resolved }],
+  };
+  const fn = subject(F64, {
+    id: "entry",
+    releases: [],
+    statements: [{ k: "let", slot: { kind: "object", name: "holder", mutable: true, type: holderType }, value: built, line: 1 }],
+    terminator: { k: "return", value: number("1") },
+  }, [{ kind: "value", name: "unit", mutable: false, type: ANY }], objects);
+  const c = generateFunctionC(fn);
+  assert.doesNotMatch(c, /blaze_value_ref\(\(void\*\)\(\(double\)/);
+  assert.match(c, /blaze_value_ref\(\(void\*\)\(\(struct Contract\*\)\(uintptr_t\)/);
+  assert.equal(await lowered(fn, (name) => `printf("%g\\n", ${name}(0.0));`), "1\n");
+});
+
 test("JSON descriptors escape written fields and keep their source order", async () => {
   const layout = "Weird";
   const shaped: SemanticType = { kind: "ref", of: null, name: layout };
