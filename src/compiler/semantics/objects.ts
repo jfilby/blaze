@@ -1452,11 +1452,16 @@ export function saysNothing(value: Inferred): boolean {
 /** A reference that says nothing about what it points at: `null`, or an `any`. */
 function unshapedReference(value: Inferred): boolean {
   const type = fieldOf(value,"type") as TypeExpr | undefined;
-  // A named reference says what it points at, so it is not the unshaped one
-  // two literals written from a `null` field may be folded through: two
-  // records holding different named references are two shapes, not one.
   return String(fieldOf(value,"kind")) === "type" && type !== undefined &&
-    String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
+    String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null;
+}
+
+/** The layout a reference names, where the source named one. */
+function referenceName(value: Inferred): string | undefined {
+  const type = fieldOf(value,"type") as TypeExpr | undefined;
+  if (String(fieldOf(value,"kind")) !== "type" || type === undefined) return undefined;
+  if (String(fieldOf(type,"kind")) !== "ref") return undefined;
+  return fieldOf(type,"name") as string | undefined;
 }
 
 /**
@@ -1494,6 +1499,12 @@ function sameShape(left: Shape, right: Shape): boolean {
     const fieldValue = fieldOf(field,"value") as Inferred;
     const knownValue = fieldOf(known,"value") as Inferred;
     if (describe(knownValue) === describe(fieldValue)) continue;
+    // A named reference says which record it points at. Two that name
+    // different layouts are two fields of two types, even though the shapes
+    // around them may otherwise be folded through an unshaped reference.
+    const knownLayout = referenceName(knownValue);
+    const fieldLayout = referenceName(fieldValue);
+    if (knownLayout !== undefined && fieldLayout !== undefined && knownLayout !== fieldLayout) return false;
     if (!pair) {
       if (unshapedReference(knownValue) || unshapedReference(fieldValue)) continue;
       return false;
