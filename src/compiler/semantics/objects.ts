@@ -2150,6 +2150,27 @@ export function resolveObjects(
     const name = names.get(at);
     if (name !== undefined) names.set(String(key), name);
   }
+  // A name an earlier round handed a shape can outlive the round that kept the
+  // shape: a key the last walk folded onto another still names the object the
+  // IR asks for, and the layout it named was not written. The IR reads the name
+  // it saw, so a surviving name is laid out from the shape it was given; a name
+  // with no shape left is dropped rather than answered with a layout nothing
+  // defines.
+  const everyShape = new Map<string, Shape>();
+  for (const [key, shape] of programShapes) everyShape.set(String(key), shape);
+  for (const body of bodies.values()) {
+    for (const [key, shape] of body.registered) everyShape.set(String(key), shape);
+  }
+  for (const [key, name] of [...names.entries()]) {
+    if (written[name] !== undefined) continue;
+    const shape = everyShape.get(String(remapped.get(key) ?? key));
+    if (shape === undefined) {
+      names.delete(key);
+      continue;
+    }
+    written[name] = layOut(name, shape, names, programReads(bodies));
+    addLayoutTags(name, shape);
+  }
   return { names, layouts: written, keys: literalKeys };
 }
 
