@@ -984,6 +984,32 @@ test("an awaited record keeps the payload's named layout", () => {
   assert.match(printSemanticFunction(fn), /load_field\[f64\] local\[ref<Result/, "the field is read at its declared type");
 });
 
+test("a named reference field is read by name when its layouts disagree", () => {
+  // An unshaped value's field read at a named reference type must not pick the
+  // first layout whose field is text: many layouts hold a field of that name at
+  // other offsets and types, so the read goes through the record's descriptor.
+  const source = [
+    'type Expr = { kind: "text"; text: string } | { kind: "number"; value: number };',
+    "interface RefA { value: Expr; pad: number }",
+    "interface RefB { pad: number; value: Expr }",
+    "interface TextPart { k: string; value: string }",
+    "function take(value: Expr): string { return value.kind; }",
+    "function part(p: TextPart): string { return p.value; }",
+    "function a(x: RefA): string { return take(x.value); }",
+    "function b(x: RefB): string { return take(x.value); }",
+    "function walk(pairs: any[]): string {",
+    '  let out = "";',
+    "  for (const pair of pairs) out += take(pair.value as Expr);",
+    "  return out;",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const fn = semanticsOf(phase)["walk"];
+  assert.ok(fn !== undefined, "walk is resolved");
+  const text = printSemanticFunction(fn);
+  assert.match(text, /blaze_rt_object_get_from_handle/);
+});
+
 test("an exhaustive switch over a tagged union leaves the function", () => {
   // The compiler's own scanners switch on a union's tag and return from every
   // arm. The frontend used to lower the chain without an else, so the IR

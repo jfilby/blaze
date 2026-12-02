@@ -1897,7 +1897,11 @@ class FunctionBody {
     // A reference to nothing in particular behind it: `p.x` in a body whose
     // `p` is an `any` asks what is behind `p`, not for a reference.
     const useType = fieldOfValue(use, "type") as TypeExpr;
-    const unshaped = String(fieldOfValue(use, "kind")) === "type" && useType.kind === "ref" && useType.of === null;
+    // A named reference says what the value points at; only a reference the
+    // contract could not name is a use of whatever the layouts hold. Reading a
+    // named one as unshaped let every layout with the field name answer the
+    // read, and the first one was a different record's text field.
+    const unshaped = String(fieldOfValue(use, "kind")) === "type" && useType.kind === "ref" && useType.of === null && useType.name === undefined;
     const candidates: { name: string; read: string }[] = [];
     for (const layout of Object.values((fieldOfValue(this, "objects") as Record<string, ObjectLayout>))) {
       const declared = (fieldOfValue(layout, "fields") as readonly { name: string; type: string; offset: number }[]).find((one) => one.name === field);
