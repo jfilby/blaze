@@ -19,6 +19,8 @@ import { test } from "node:test";
 import { runContractPhase } from "../semantics/program.ts";
 import { frontendFor } from "../semantics/frontend.ts";
 import { resolveFunction, type FunctionContext } from "../semantics/ir-function.ts";
+import { semanticFunctionProblems } from "../semantics/ir-validate.ts";
+import type { SemanticFunction } from "../core/semantic-ir.ts";
 import type { FunctionContract } from "../core/types.ts";
 
 const root = join(import.meta.dirname ?? ".", "..");
@@ -59,15 +61,25 @@ test("every compiler contract resolves into IR", () => {
     language: "typescript",
   };
 
-  let resolved = 0;
+  const resolvedFunctions = new Map<string, SemanticFunction>();
   for (const [name, contract] of Object.entries(functions)) {
     try {
-      resolveFunction(contract, context);
-      resolved += 1;
+      resolvedFunctions.set(name, resolveFunction(contract, context));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       assert.fail(`${name} does not resolve into IR: ${message}`);
     }
   }
-  assert.ok(resolved > 0, "the compiler has contracts to resolve");
+  assert.ok(resolvedFunctions.size > 0, "the compiler has contracts to resolve");
+  // Resolving is not the same as being lowerable: a missing layout, a field
+  // read at the wrong type or a body that falls past its end is refused here,
+  // and those are the failures the self-build would otherwise reach hours
+  // later. Validate every function with the whole resolved graph beside it.
+  const problems: string[] = [];
+  for (const [name, fn] of resolvedFunctions) {
+    const contract = functions[name];
+    if (contract === undefined) continue;
+    for (const problem of semanticFunctionProblems(fn, contract, resolvedFunctions)) problems.push(problem);
+  }
+  assert.deepEqual(problems.slice(0, 10), [], `${problems.length} compiler function(s) resolve but are not lowerable`);
 });

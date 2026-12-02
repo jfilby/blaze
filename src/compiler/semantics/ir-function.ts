@@ -3318,8 +3318,15 @@ class FunctionBody {
     const valueValue = fieldOfValue(value, "value") as SemanticValue;
     const valueInferred = fieldOfValue(value, "inferred") as Inferred;
     if (isText(valueValue.type)) return { kind: "text", name, mutable: true, boxed: true };
+    // A value the resolver read as a block of unshaped handles keeps that type
+    // even where the frontend named a synthetic layout: the slot is what a
+    // later walk reads its element from, and naming the layout made the loop
+    // declare an element the validator could not prove.
+    const keepsValue = annotation !== null && losesShape(valueInferred, annotation);
     const inferredType =
-      annotation !== null && String(fieldOfValue(valueInferred, "kind")) !== "object" ? this.typeOf(annotation, line) : this.typeOf(valueInferred, line);
+      annotation !== null && !keepsValue && String(fieldOfValue(valueInferred, "kind")) !== "object"
+        ? this.typeOf(annotation, line)
+        : this.typeOf(valueInferred, line);
     // A text codec is no value of its own: the name holds the zero it is, so
     // the slot is a number even though the read was typed as the codec for the
     // method written on the name — the same reading a closure capture gives it.
