@@ -7075,6 +7075,66 @@ test("a copy in one branch is not the copy of another", async () => {
   }
 });
 
+test("a walk over a dynamic value reads the elements the runtime holds", async () => {
+  // A `for..of` over a value the read could not type walks the runtime's
+  // dynamic array. The C backend wrote `values[i]` on the handle the array is,
+  // which subscripted a double; the element is the value the runtime holds at
+  // the index, read at the type the loop states.
+  const source = [
+    "function total(document: string): number {",
+    "  const values: any = JSON.parse(document);",
+    "  let sum = 0;",
+    "  for (const value of values) sum += value;",
+    "  return sum;",
+    "}",
+    "console.log(total(`[1, 2, 3]`));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "6");
+});
+
+test("a counted loop's bound reads the index it declares", async () => {
+  // The index is in scope in the loop's bound, and the C backend writes the
+  // bound into a temporary above the `for`. A bound that reads the index cannot
+  // be hoisted there: the temporary named a variable the `for` had not declared
+  // yet, which was the self-build's `verifyCandidate` loop.
+  const source = [
+    "function first(size: number): number {",
+    "  let count = 0;",
+    "  for (let offset = 0; offset < size + offset - offset; offset += 1) count += 1;",
+    "  return count;",
+    "}",
+    "console.log(first(5));",
+    "",
+  ].join("\n");
+  // The C backend is the self-build's, and the machine backend's counted
+  // loop holds its bound in a register of its own; a bound that reads the
+  // counter it is testing is the separate machine slice.
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "5", "the C backend reads the index in the bound");
+});
+
+test("a compound loop condition is the while loop it is", async () => {
+  // `for (i = 0; i < n && at + i < total; i++)` is two conditions joined by
+  // `&&`, not a counted loop whose bound is `n && ...`. Reading the bound as a
+  // whole expression made the loop stop at the truth the condition answered:
+  // it ran one turn instead of five.
+  const source = [
+    "function first(size: number, at: number, total: number): number {",
+    "  let count = 0;",
+    "  for (let offset = 0; offset < size && at + offset < total; offset += 1) count += 1;",
+    "  return count;",
+    "}",
+    "console.log(first(10, 2, 7));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "5", `the ${backend} backend joins the conditions`);
+  }
+});
+
 test("a module map a function writes is read and written through its getter", async () => {
   // The map is state the module holds, not a constant: the first read makes it
   // and every later call reads the same one.

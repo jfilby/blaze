@@ -1288,6 +1288,15 @@ function joinTextParts(value: SemanticValue): SemanticValue {
 function valuesOf(block: SemanticBlock, visit: (value: SemanticValue) => void): void {
   for (const statement of fieldOf(block, "statements") as readonly SemanticStatement[]) {
     for (const value of statementValues(statement)) walkSemanticValue(value, visit);
+    // A loop walks a buffer it names as a bare string rather than a value, so a
+    // walk of the values above does not reach it. It is a read all the same: a
+    // binding read only by the loop is one the passes that ask this question
+    // would otherwise drop, leaving the loop naming a name the function does
+    // not have. `for (const line of lines)` is the shape that earned this.
+    if (statement.k === "loop") {
+      const loop = fieldOf(statement, "loop") as SemanticLoop;
+      if (loop.kind === "each") visit({ k: "local", type: { kind: "ref", of: null }, name: String(fieldOf(loop, "of")) });
+    }
   }
   const terminator = fieldOf(block, "terminator") as SemanticBlock["terminator"];
   if (String(fieldOf(terminator, "k")) === "return" && fieldOf(terminator, "value") !== null) {

@@ -987,6 +987,41 @@ function indexedFieldOf(table: TypeTable, type: ResolvedType, field: string): Re
   return ANY_TYPE;
 }
 
+/**
+ * Whether two members of a union hold a field at the same type.
+ *
+ * A union lays one shared field out at one offset and in one C form. Two arms
+ * that hold a text and a reference under the same name are not one field of
+ * either kind, and the value both fit in is the dynamic one. The comparison is
+ * conservative: two records only match by identity, so a field that could be
+ * two shapes is the dynamic value rather than a guess at one layout.
+ */
+function sameResolvedType(left: ResolvedType, right: ResolvedType): boolean {
+  const kind = String(fieldOf(left, "kind"));
+  if (kind !== String(fieldOf(right, "kind"))) return false;
+  switch (kind) {
+    case "primitive":
+      return String(fieldOf(left, "name")) === String(fieldOf(right, "name"));
+    case "ref":
+      return fieldOf(left, "name") === fieldOf(right, "name");
+    case "list":
+    case "map":
+    case "set": {
+      const ofLeft = fieldOf(left, "of") as ResolvedType | null | undefined;
+      const ofRight = fieldOf(right, "of") as ResolvedType | null | undefined;
+      if (ofLeft === null || ofLeft === undefined || ofRight === null || ofRight === undefined) return ofLeft === ofRight;
+      return sameResolvedType(ofLeft, ofRight);
+    }
+    case "text":
+    case "absent":
+      return true;
+    case "record":
+      return left === right;
+    default:
+      return false;
+  }
+}
+
 /** A small recursive-descent reader over the text of a type annotation. */
 class TypeText {
   private at = 0;
@@ -1053,7 +1088,18 @@ class TypeText {
       for (const member of present) {
         if (String(fieldOf(member, "kind")) !== "record") continue;
         for (const [name, field] of fieldOf(member, "fields") as ReadonlyMap<string, { readonly type: ResolvedType }>) {
-          if (!fields.has(name)) fields.set(name, { type: fieldOf(field, "type") as ResolvedType, optional: true });
+          const type = fieldOf(field, "type") as ResolvedType;
+          const existing = fields.get(name);
+          if (existing === undefined) fields.set(name, { type, optional: true });
+          // One field name may hold different things in two arms: a text in
+          // one and a reference in the other is `SemanticTextPart.value`. The
+          // union layout has one offset and one C representation for the
+          // field, so the field is the dynamic value both fit in. Keeping the
+          // first arm's type made the read a text and the C compiler handed a
+          // string to a call that takes a record pointer.
+          else if (!sameResolvedType(fieldOf(existing, "type") as ResolvedType, type)) {
+            fields.set(name, { type: ANY_TYPE, optional: true });
+          }
         }
         const memberIndex = fieldOf(member, "index") as ResolvedType | null;
         if (memberIndex !== null) index = memberIndex;

@@ -38,6 +38,8 @@ import {
   isWideType,
   isTextType,
   isSequence,  slotType,
+  localNames,
+  typeEquals,
   valueKind,
   type CaptureRef,
   type SemanticBlock,
@@ -553,7 +555,10 @@ function builtinExpression(name: string, args: string[]): string {
     case "blaze_rt_number_of_ref":
       return `blaze_rt_number_of_ref(blaze_value_from_dynamic(${args[0]}))`;
     case "blaze_rt_text_length":
-      return `((double)blaze_rt_text_length(blaze_value_from_dynamic(${args[0]})))`;
+      // The builtin takes the text itself, which is the C string it already
+      // is: boxing it as a dynamic value asks the registry for a handle only
+      // to unbox it again, and the call was written with a pointer.
+      return `((double)blaze_rt_text_length(${args[0]}))`;
     case "blaze_rt_text_slice":
       return `blaze_rt_text_slice(${args[0]}, (long long)(${args[1]}), (long long)(${args[2]}))`;
     case "blaze_rt_object_get_from_handle":
@@ -1160,6 +1165,56 @@ class FunctionEmitter {
     return `#pragma omp parallel for ${clauses.join(" ")}`;
   }
 
+  /**
+   * One element of a dynamic array, read at the type the loop binds.
+   *
+   * The runtime holds the element as the tagged value it is, and the loop
+   * states the type the source reads it at: a number is the number the value
+   * holds, a text is the bytes it names, and a reference or a block is the
+   * pointer the value carries. An unshaped reference is the handle itself.
+   */
+  private dynamicElement(buffer: string, index: string, type: SemanticType): string {
+    const handle = `blaze_dynamic_from_value(${RUNTIME_NAME}_array_get(blaze_value_from_dynamic(${buffer}), (double)(${index})))`;
+    if (isTextType(type)) return `${RUNTIME_NAME}_to_text_from_handle(${handle})`;
+    if (isBoolean(type) || (isNumber(type) && !isWideType(type))) return `${RUNTIME_NAME}_to_number(${handle})`;
+    if (isReference(type) || isSequence(type)) {
+      if (String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined) return handle;
+      return `((void*)blaze_pointer_of_handle(${handle}))`;
+    }
+    return handle;
+  }
+
+  /**
+   * One element read from a block, at the type the read states.
+   *
+   * The block holds its elements at one C form. A read that states another
+   * form is a conversion: a record pointer read as an unshaped value is the
+   * handle that points at it, and a handle read at a record or a text is the
+   * pointer the handle carries. A text read at a reference is the pointer the
+   * union arm wrote where the declaration's shared field names a text.
+   */
+  private elementAs(accessed: string, from: SemanticType | null, to: SemanticType): string {
+    if (from !== null && typeEquals(from, to)) return accessed;
+    const fromDynamic = from === null ||
+      (String(fieldOf(from,"kind")) === "ref" && fieldOf(from,"of") === null && fieldOf(from,"name") === undefined);
+    const toDynamic = String(fieldOf(to,"kind")) === "ref" && fieldOf(to,"of") === null && fieldOf(to,"name") === undefined;
+    if (toDynamic) {
+      if (from !== null && isTextType(from)) return `${RUNTIME_NAME}_box_string(${accessed})`;
+      if (from !== null && isBoolean(from)) return `${RUNTIME_NAME}_box_bool(${accessed})`;
+      if (from !== null && isNumber(from) && !isWideType(from)) return `${RUNTIME_NAME}_box_number(${accessed})`;
+      return `blaze_value_ref((void*)(${accessed}))`;
+    }
+    if (fromDynamic) {
+      if (isTextType(to)) return `${RUNTIME_NAME}_to_text_from_handle(${accessed})`;
+      if (isBoolean(to)) return `(${RUNTIME_NAME}_to_number(${accessed}) != 0.0)`;
+      if (isNumber(to) && !isWideType(to)) return `${RUNTIME_NAME}_to_number(${accessed})`;
+      if (isReference(to) || isSequence(to)) return `blaze_pointer_of_handle(${accessed})`;
+    }
+    if (from !== null && isTextType(from) && (isReference(to) || isSequence(to))) return `((void*)(uintptr_t)(${accessed}))`;
+    if (from !== null && isReference(from) && isTextType(to)) return `((const char*)(uintptr_t)(${accessed}))`;
+    return accessed;
+  }
+
   private loop(loop: SemanticLoop, depth: number): void {
     // The buffer a `for..of` iterates is read here, in the scope the loop was
     // entered in, and not in the loop's own. An element declared under the
@@ -1187,24 +1242,29 @@ class FunctionEmitter {
         // The index is declared under its own name, and a loop that counts
         // from a value of that same name counts from the outer one:
         // `for (let limit = limit; ...)` starts at the `limit` around it. The
-        // bounds are read before the index is declared, because after it the
-        // name resolves to the loop's own declaration — which is written into
-        // the `for` below, so reading it first named a variable the C did not
-        // declare yet and the object did not build.
+        // start is therefore read before the index is declared; the bound and
+        // the step are read after it, because the index is in scope in both:
+        // `for (let offset = 0; offset < size && at + offset < n; offset += 1)`
+        // reads the `offset` the loop declares.
         const given = fieldOf(loop,"step");
         const start = this.expression(fieldOf(loop,"from"), type, depth);
+        const variable = this.names.declare(fieldOf(loop,"variable"), type);
+        const index = String(fieldOf(loop,"variable"));
+        const readsIndex = (value: SemanticValue): boolean => localNames(value).includes(index);
         const end = this.expression(fieldOf(loop,"to"), type, depth);
         const by = given === null ? null : this.expression(given, type, depth);
-        const variable = this.names.declare(fieldOf(loop,"variable"), type);
         // What the loop counts over is read once. The `for` reads its bound on
         // every turn and adds its step on every turn, so a bound or a step the
         // IR calls is a call the loop makes once per turn. One that is a name or
         // a literal is read as it is, and a temporary for it would be a slot and
         // a copy the C compiler makes and removes for itself — see
         // `readEveryTurn` for what is left once the IR pass has had its turn.
+        // A bound or a step that reads the loop's own index is not hoisted: its
+        // value changes with the turn the loop is on, and a temporary above the
+        // loop would name the index before the `for` declares it.
         const from = readEveryTurn(fieldOf(loop,"from")) ? this.temporary("blaze_from") : null;
-        const to = readEveryTurn(fieldOf(loop,"to")) ? this.temporary("blaze_to") : null;
-        const step = given !== null && readEveryTurn(given) ? this.temporary("blaze_step") : null;
+        const to = readEveryTurn(fieldOf(loop,"to")) && !readsIndex(fieldOf(loop,"to")) ? this.temporary("blaze_to") : null;
+        const step = given !== null && readEveryTurn(given) && !readsIndex(given) ? this.temporary("blaze_step") : null;
         if (from !== null) this.write([`${pad(depth)}${written} ${from} = ${start};`]);
         if (to !== null) this.write([`${pad(depth)}${written} ${to} = ${end};`]);
         if (step !== null) this.write([`${pad(depth)}${written} ${step} = ${by as string};`]);
@@ -1232,7 +1292,8 @@ class FunctionEmitter {
       }
       case "each": {
         const index = this.names.declare(fieldOf(loop,"index"), USIZE);
-        const element = this.names.declare(fieldOf(loop,"element"), fieldOf(loop,"elementType"));
+        const elementType = fieldOf(loop,"elementType") as SemanticType;
+        const element = this.names.declare(fieldOf(loop,"element"), elementType);
         // The length is read once, for the same reason a counted loop's bound
         // is: the walk reads it on every turn. One the IR already named is the
         // name the walk would read anyway.
@@ -1241,9 +1302,22 @@ class FunctionEmitter {
         if (fieldOf(loop,"parallel") === true) {
           this.write([`${pad(depth)}${this.parallelDirective(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>)}`]);
         }
+        // A walk over a value the read could not shape is the runtime's
+        // dynamic array, not a block of a known element: the buffer is the
+        // handle of the array, and an element is the value the array holds at
+        // the index, read at the type the loop states. `fields[i]` subscripted
+        // a double, which is not a pointer to anything.
+        const bufferName = String(fieldOf(loop,"of"));
+        const declaredBuffer = this.names.declared(bufferName);
+        const bufferType = declaredBuffer === null ? null : fieldOf(declaredBuffer, "type") as SemanticType | null;
+        const dynamicBuffer = bufferType !== null &&
+          String(fieldOf(bufferType,"kind")) === "ref" && fieldOf(bufferType,"of") === null && fieldOf(bufferType,"name") === undefined;
+        const taken = dynamicBuffer
+          ? this.dynamicElement(buffer as string, index, elementType)
+          : `${buffer as string}[${index}]`;
         this.write([
           `${pad(depth)}for (size_t ${index} = 0; ${index} < ${length ?? (walk as string)}; ${index}++) {`,
-          `${pad(depth + 1)}${declaredType(fieldOf(loop,"elementType"))} ${element} = ${buffer as string}[${index}];`,
+          `${pad(depth + 1)}${declaredType(elementType)} ${element} = ${taken};`,
         ]);
         this.turn(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>, depth + 1);
         this.write([`${pad(depth)}}`]);
@@ -2369,6 +2443,12 @@ class FunctionEmitter {
           const held = isDynamic ? `blaze_dynamic_from_value(${access})` : access;
           const type = fieldOf(value,"type") as SemanticType;
           const read = `({ ${baseDeclaration}${indexDeclaration}${held}; })`;
+          // A block of one element type holds the element in the C form that
+          // type already has: a text element is the pointer to its bytes, not
+          // a dynamic value to unbox. Only the runtime's array and a block of
+          // dynamic elements answer a value that has to be read at the type
+          // the use states.
+          if (!isDynamic && !dynamicElements) return read;
           if (isTextType(type)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${read}))`;
           if (isBoolean(type)) return `(${RUNTIME_NAME}_to_number(${read}) != 0.0)`;
           if (isNumber(type)) return `${RUNTIME_NAME}_to_number(${read})`;
@@ -2378,12 +2458,18 @@ class FunctionEmitter {
         // A bounds check on an array whose length is carried (a parameter or
         // a local that holds one) keeps an out-of-range index from reading
         // past the block. The index is bound once: it may itself be a call.
+        // The zero the read falls back to is the element's own, not the
+        // read's: a block of records falls back to the null pointer and a
+        // block of handles to the zero handle, and the two are not one
+        // conditional expression.
         const carried = String(fieldOf(of,"k")) === "local" ? this.carriedLength(String(fieldOf(of,"name"))) : null;
         const length = carried ?? (stated === undefined ? null : this.expression(stated, USIZE, depth));
+        const readType = fieldOf(value,"type") as SemanticType;
         if (length !== null) {
-          return `({ ${baseDeclaration}${indexDeclaration}(${indexName} < (size_t)(${length}) ? ${baseName}[${indexName}] : ${absenceOf(fieldOf(value,"type"))}); })`;
+          const accessed = `({ ${baseDeclaration}${indexDeclaration}(${indexName} < (size_t)(${length}) ? ${baseName}[${indexName}] : ${absenceOf(elementType)}); })`;
+          return this.elementAs(accessed, elementType, readType);
         }
-        return `${base}[${index}]`;
+        return this.elementAs(`${base}[${index}]`, elementType, readType);
       }
       case "argv":
         return fieldOf(value,"index") === null

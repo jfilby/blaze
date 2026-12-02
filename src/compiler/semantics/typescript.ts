@@ -4709,13 +4709,25 @@ class TypeScriptParser {
         // a contract can spell that, and what the map holds is kept beside the
         // name the handle is bound to.
         return NUMBER_RESULT;
-      case "record":
+      case "record": {
         // A record with an index is keyed by text, which is the dictionary the
         // runtime holds: the contract spells the handle. An object of fields is
         // the reference the layout pass names, so a caller that holds the
         // declaration reads its fields by the layout the declaration wrote.
         if ((fieldOf(shape, "index") as ResolvedType | null) !== null) return NUMBER_RESULT;
+        // A union that mixes a record with a member of another kind holds a
+        // number, a text or a truth as well as the record, and a named
+        // reference is the record's pointer: `Value = number | boolean |
+        // string | BufferValue` is the verifier's value, and a function that
+        // returns one C read as `struct Value *` handed back a truth. The
+        // contract spells a value the runtime owns as the untyped reference,
+        // and the arm the value is is its own tag.
+        const arms = fieldOf(shape, "arms") as ResolvedType[] | undefined;
+        if (arms !== undefined && arms.some((arm) => String(fieldOf(arm, "kind")) !== "record" && String(fieldOf(arm, "kind")) !== "ref")) {
+          return ANY_TYPE;
+        }
         return name === null ? ANY_TYPE : { kind: "ref", of: null, name };
+      }
       default:
         return ANY_TYPE;
     }
@@ -11021,8 +11033,15 @@ class TypeScriptParser {
     if (comparison.kind !== "punct" || !["<", "<=", ">", ">="].includes(comparison.text)) {
       return this.readGeneralFor(header);
     }
-    const to = this.readExpression();
-    this.expect(";");
+    // The right side of the comparison is a shift expression, which is what the
+    // grammar says follows a `<`: `for (i = 0; i < n && at + i < total; i++)`
+    // is `(i < n) && ...`, so the counted bound is `n` and the `&&` makes the
+    // loop the while it is. Reading a whole expression here took the `&&` as
+    // part of the bound, and the loop counted to the truth the compound
+    // condition answered instead of to the bound.
+    const to = this.readShift();
+    if (!this.at(";")) return this.readGeneralFor(header);
+    this.next();
     // A step that is not the index moving by one or by a count is the while
     // loop the source wrote as a for loop, with the step the body runs last:
     // `open = text.indexOf(...)` is not `open++`, and the header is read again

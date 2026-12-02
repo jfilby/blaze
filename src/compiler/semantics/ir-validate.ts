@@ -1964,11 +1964,17 @@ function oneCallProblems(prefix: string, call: SemanticCall, context: Context): 
   // dictionary is — may be typed by the read that called it as the reference
   // that handle carries: `m.get(k)` answers the list the map holds, and the
   // runtime function answers the block the list is. The ABI is the same
-  // pointer either way, and the read is what knows which.
+  // pointer either way, and the read is what knows which. A block of elements
+  // crosses the same way: `blaze_rt_dict_values_from_handle` answers the
+  // block a dynamic list holds, and the read that called it knows the element
+  // type. A fixed-size block is the one form `isReference` does not already
+  // hold, which is why the array `[f64; 0]` of an empty fallback arm is stated
+  // here as well as the slices and pointers of the other reads.
   const builtinReturns = effectiveBuiltin === null ? null : fieldOf(effectiveBuiltin, "returns") as TypeExpr;
+  const readReturns = fieldOf(call, "returns") as SemanticType;
   const carried = builtinReturns !== null &&
     builtinReturns.kind === "ref" && builtinReturns.of === null && builtinReturns.name === undefined &&
-    isReference(fieldOf(call, "returns") as SemanticType);
+    (isReference(readReturns) || isSequence(readReturns));
   if (returned === null) {
     problems.push(`${prefix}${callee} declares a return type that is not a type`);
   } else if (!carried && !anyValue && !wideStateRead && !typeEquals(returned, fieldOf(call, "returns") as SemanticType)) {

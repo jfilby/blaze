@@ -896,6 +896,28 @@ test("a deep copy of a list of untyped values validates", () => {
   assert.deepEqual(semanticFunctionProblems(fn, contract), [], "a list is a value the deep copy takes");
 });
 
+test("a union of a record and primitives is the dynamic value it is", () => {
+  // `Value = number | boolean | string | Bytes` is the verifier's value: a
+  // function that returns one may hand back a truth, a number, a text or the
+  // record. Naming the record's layout as the return type made the C function
+  // answer a `struct Value *` where the source answered `true`, and the
+  // self-build reached `parseScalar` exactly that way.
+  const source = [
+    "interface Bytes { data: number[] }",
+    "type Value = number | boolean | string | Bytes;",
+    "function parse(type: string, text: string): Value {",
+    "  if (type === `bool`) return text === `1`;",
+    "  if (type === `num`) return 3;",
+    "  return { data: [1] };",
+    "}",
+  ].join("\n");
+  const { fn, contract } = resolved(source, "parse");
+  assert.equal(fn.returns.kind, "ref", "the value is a reference");
+  assert.equal(fn.returns.of, null, "the reference names no element");
+  assert.equal(fn.returns.name, undefined, "the reference names no layout");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), []);
+});
+
 test("a union's shape does not type a numeric field read as the union", () => {
   // The compiler's own program parser reads `fieldOf(value, "offset")` where
   // `value` is a union with one variant holding a `ProgramValue` under that

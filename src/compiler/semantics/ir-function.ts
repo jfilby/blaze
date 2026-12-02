@@ -60,7 +60,7 @@ import { CompilerError } from "../core/errors.ts";
 import { ARGV, ARGV_LENGTH, PROMISE_REJECT, PROMISE_RESOLVE, builtinFor, type BuiltinSignature } from "./builtins.ts";
 import { rulesFor } from "./language.ts";
 import { ANY_REF, BOOL, F64, I64, USIZE, asField, bodyIgnoresCounter, bodyIndexesCounter, bodyIsWhole, coalesce, countsWholeNumber, describe, elementOf, numeric, saysNothing } from "./objects.ts";
-import { isInteger, isNumber, isWhole, isWide, isWideType, wholeOf } from "../core/semantic-ir.ts";
+import { elementTypeOf, isInteger, isNumber, isWhole, isWide, isWideType, wholeOf } from "../core/semantic-ir.ts";
 import { foldWhole, modularReduction, wholeConstant, wholePower, wholeText, wholeType } from "./whole-arithmetic.ts";
 import type { Inferred } from "./objects.ts";
 import type { PrimitiveTypeName } from "../core/types.ts";
@@ -1054,8 +1054,13 @@ class FunctionBody {
         const sourceInferred = fieldOfValue(source, "inferred") as Inferred;
         const sourceSlot = fieldOfValue(source, "slot") as SemanticSlot;
         const sourceName = String(fieldOfValue(source, "name"));
-        const element = elementOf(sourceInferred);
         const sourceType = slotType(sourceSlot);
+        // The element is the one the buffer holds. A cast or an untyped read
+        // may leave the inference at `any` while the name's own slot is the
+        // list the caller declared, and the loop binds what it reads out of
+        // that block: `[]ref<Record>` is a loop of references even where the
+        // annotation said `any[]`.
+        const element = elementTypeOf(sourceType) ?? elementOf(sourceInferred);
         const sourceLocal: SemanticValue = { k: "local", type: sourceType, name: sourceName };
         // A value the read could not type is walked at run time: the runtime
         // answers its length and its elements through its dynamic array.
@@ -3646,7 +3651,10 @@ function losesShape(inferred: Inferred, annotation: Inferred): boolean {
   if (String(fieldOfValue(inferred, "kind")) !== "type" || String(fieldOfValue(annotation, "kind")) !== "type") return false;
   const valueType = fieldOfValue(inferred, "type") as TypeExpr;
   const annotatedType = fieldOfValue(annotation, "type") as TypeExpr;
-  if (unshapedType(valueType)) return !unshapedType(annotatedType);
+  // A cast to a declared reference is the declaration the source promised:
+  // `value as Point` reads Point's fields. Only a sequence element keeps the
+  // unshaped handle, because the walk is the block the runtime carries and the
+  // annotation is the shape the field was declared with.
   const sequence = (type: TypeExpr): TypeExpr | null =>
     type.kind === "slice" || type.kind === "array" || type.kind === "ptr" ? type.of : null;
   const valueElement = sequence(valueType);

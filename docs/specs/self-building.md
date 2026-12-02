@@ -398,7 +398,32 @@ methods among them — and the fixes have small regressions in
 - a folded equality or `Array.isArray` truth carries its boolean marker, an
   absent conditional arm takes the present arm's type, a wide shift count
   narrows to the machine word, a wide result converts at a number return, and
-  a byte block passes where a file text is expected.
+  a byte block passes where a file text is expected;
+- a loop's buffer is a read, though the loop names it as a bare string: the
+  binding is not dropped while the `for..of` still walks it, and the C backend
+  reads an element of a dynamic value through the runtime's array;
+- a dynamic value read as a list states the element type the read called it
+  at, so the builtin's untyped reference and the block it answers are one
+  carried return type in the IR text;
+- a text codec a module holds is read at the zero the contract states, not at
+  a `ref<__TextEncoder>` layout no backend lays out;
+- a `for..of` element is the element the walked buffer holds, not the static
+  layout a cast wrote over it, so the loop binds the handles the runtime
+  carries;
+- a union that mixes a record with numbers, texts or truths is the dynamic
+  reference the source holds, and a counted loop's bound or step that reads
+  the index it declares is written in the `for` rather than hoisted above it;
+- a compound `for` condition is the while loop it is: `i < n && at + i < total`
+  tests both conditions instead of counting to the truth the second one
+  answered.
+
+The C preflight over the functions the stored self-build left unlowered still
+names fields of a union whose arms write the same name at different kinds: `SemanticTextPart.value` is
+a text in the written arm and a `SemanticValue` reference in the other, and a
+tag read through the `fieldOf` helper is not a test the frontend narrows
+through. The shared layout keeps the first arm's kind, so the C compiler sees a
+text passed where the record pointer is taken. The next slice is a tag read
+through the helper call, or a layout for each arm.
 
 The object layout pass and the C driver build: both read their statements,
 shapes, calls, callbacks and request records through keyed reads, and the
