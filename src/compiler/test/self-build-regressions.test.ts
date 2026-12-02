@@ -12,7 +12,8 @@ import { test } from "node:test";
 import { phaseOf, programOf, semanticsOf } from "./phase.ts";
 import { semanticFunctionProblems } from "../semantics/ir-validate.ts";
 import { readTypeScriptModule } from "../semantics/typescript.ts";
-import { printSemanticFunction } from "../semantics/ir-text.ts";
+import { parseSemanticFunction, printSemanticFunction } from "../semantics/ir-text.ts";
+import { optimizeSemanticFunction } from "../semantics/optimize-ir.ts";
 
 /** Contracts and resolves a program, returning the IR of one function. */
 function resolved(source: string, name: string) {
@@ -984,6 +985,28 @@ test("an awaited record keeps the payload's named layout", () => {
   assert.match(printSemanticFunction(fn), /load_field\[f64\] local\[ref<Result/, "the field is read at its declared type");
 });
 
+test("a walk over a union's list keeps its elements unshaped", () => {
+  // The list's element is an unshaped handle, but the synthetic local was
+  // bound to the frontend's layout for `{ value: string }`. The annotation then
+  // read `item.value` as text instead of asking the record it is.
+  const source = [
+    'type Node = { k: "list"; items: { value: string }[] } | { k: "text"; value: string };',
+    "function count(node: Node): number {",
+    "  let n = 0;",
+    '  if (node.k === "list") {',
+    "    for (const item of node.items) n += item.value.length;",
+    "  }",
+    "  return n;",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const fn = semanticsOf(phase)["count"];
+  assert.ok(fn !== undefined, "count is resolved");
+  const text = printSemanticFunction(fn);
+  assert.match(text, /for_of\[ref<any>\]/);
+  assert.doesNotMatch(text, /for_of\[ref<Record_value/);
+});
+
 test("a named reference field is read by name when its layouts disagree", () => {
   // An unshaped value's field read at a named reference type must not pick the
   // first layout whose field is text: many layouts hold a field of that name at
@@ -1129,6 +1152,95 @@ test("a loop that returns does not prove its caller never answers", () => {
   assert.ok(
     problems.some((one) => one.includes("the body returns nothing")),
     `the fallthrough is refused: ${problems.join("; ")}`,
+  );
+});
+
+test("a loop buffer is a read, so the binding it names survives", () => {
+  // A `for..of` names its buffer as a bare string rather than as a value, so a
+  // census of the values alone did not see the read. Hoisting the loop's length
+  // left the binding read only by the loop, and the pass that drops unread
+  // bindings dropped it: the IR then walked `__walk0`, which the function never
+  // declared. The compiler writes this shape as
+  // `for (const line of target.closeProgram(releases))`.
+  const source = [
+    "function pages(): any {",
+    '  return ["a", "b"];',
+    "}",
+    "function lines(): string {",
+    '  let text = "";',
+    "  for (const line of pages()) text += line;",
+    "  return text;",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const semantics = semanticsOf(phase);
+  const fn = semantics["lines"];
+  const contract = phase.program.files[0].functions["lines"];
+  assert.ok(fn !== undefined && contract !== undefined, "lines is resolved");
+  const optimized = optimizeSemanticFunction(fn, new Map(Object.entries(semantics)));
+  assert.deepEqual(semanticFunctionProblems(optimized, contract, new Map(Object.entries(semantics))), []);
+});
+
+test("a dynamic value read as a list states the list the call answers", () => {
+  // `for (const value of (fieldOf(service, "extra") as number[]) ?? [])` reads
+  // the runtime's dynamic block at the list type the other arm gives it. The
+  // block service answers the elements the value holds, so the call a read
+  // types as `[f64; 0]` is the carried form of the builtin's untyped
+  // reference, not a second return type. The text writes the element type and
+  // the read that called it, so the block it states has to read back.
+  const source = [
+    "function fieldOf(value: unknown, key: string): any {",
+    "  return (value as Record<string, unknown>)[key];",
+    "}",
+    "function total(service: any): number {",
+    "  let sum = 0;",
+    '  for (const value of (fieldOf(service, "extra") as number[] | undefined) ?? []) sum += value;',
+    "  return sum;",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const semantics = semanticsOf(phase);
+  const fn = semantics["total"];
+  const contract = phase.program.files[0].functions["total"];
+  assert.ok(fn !== undefined && contract !== undefined, "total is resolved");
+  assert.deepEqual(semanticFunctionProblems(fn, contract, new Map(Object.entries(semantics))), []);
+  const text = printSemanticFunction(fn);
+  assert.deepEqual(
+    semanticFunctionProblems(parseSemanticFunction(text, phase.program), contract, new Map(Object.entries(semantics))),
+    [],
+    "the call states the list the printed value is",
+  );
+});
+
+test("a text codec a module holds is the zero its contract states", () => {
+  // `new TextEncoder()` is a compile-time marker, and a module value built by
+  // a call is read through the getter the module writes for it. The getter
+  // returned `ref<__TextEncoder>`, a layout no contract can name, and the IR
+  // reader refused the text before the C backend could lower it.
+  const lib = [
+    "const ENCODER = new TextEncoder();",
+    "export function bytes(text: string): number {",
+    "  return ENCODER.encode(text).length;",
+    "}",
+  ].join("\n");
+  const phase = phaseOf(
+    "typescript",
+    { "1.ts": 'import { bytes } from "./lib.ts";\nconsole.log(bytes("x"));\n', "lib.ts": lib },
+    "1.ts",
+  );
+  const semantics = semanticsOf(phase);
+  const name = Object.keys(semantics).find((one) => one.startsWith("__value_ENCODER"));
+  assert.ok(name !== undefined, "the module wrote a getter for the encoder");
+  const fn = semantics[name as string];
+  const contract = phase.program.files.flatMap((file) => Object.entries(file.functions)).find(([one]) => one === name)?.[1];
+  assert.ok(fn !== undefined && contract !== undefined, "the getter is resolved");
+  assert.deepEqual(semanticFunctionProblems(fn, contract, new Map(Object.entries(semantics))), []);
+  const text = printSemanticFunction(fn);
+  assert.doesNotMatch(text, /__TextEncoder/, "the contract's number is what the getter holds");
+  assert.deepEqual(
+    semanticFunctionProblems(parseSemanticFunction(text, phase.program), contract, new Map(Object.entries(semantics))),
+    [],
+    "the printed IR reads back",
   );
 });
 

@@ -3510,6 +3510,14 @@ class FunctionBody {
   private readAs(value: SemanticValue, type: SemanticType): SemanticValue {
     const from = fieldOfValue(value, "type") as SemanticType;
     if (typeEquals(from, type)) return value;
+    // The text codecs are compile-time markers and not references: the name of
+    // one holds the zero it is, which the contract states as a number. A read
+    // at the marker's name is therefore the zero, not a pointer to a layout no
+    // backend laid out. A module value built from `new TextEncoder()` reaches
+    // here through the getter the module wrote for it.
+    if (type.kind === "ref" && (type.name === "__TextEncoder" || type.name === "__TextDecoder")) {
+      return { k: "const", type: F64, text: "0" };
+    }
     const dynamic = from.kind === "ref" && from.of === null && from.name === undefined;
     if (type.kind === "ref" && type.name !== undefined) {
       if (!dynamic && !(from.kind === "primitive" && from.name === "f64")) return value;
@@ -3611,7 +3619,40 @@ function asType(type: SemanticType): Inferred {
 /** What a name holds once it is declared: an object is what it was written as. */
 function bound(inferred: Inferred, annotation: Inferred | null): Inferred {
   if (String(fieldOfValue(inferred, "kind")) === "object" || annotation === null) return inferred;
+  // A synthetic local a walk declares is given the frontend's static layout for
+  // the element, while the value the resolver read is a list of unshaped
+  // handles. The annotation would make every element look like the layout that
+  // happened to write the field name first; the value's unshaped element is
+  // what the runtime actually carries.
+  if (losesShape(inferred, annotation)) return inferred;
   return annotation;
+}
+
+/** Whether an inferred type is a reference with no shape behind it. */
+function unshapedType(type: TypeExpr): boolean {
+  return type.kind === "ref" && type.of === null && type.name === undefined;
+}
+
+/**
+ * Whether the annotation names a shape where the value it is given carries an
+ * unshaped handle.
+ *
+ * The frontend infers a local from the static type of the field it copies,
+ * which is a named layout; the resolver's read of the same value may be an
+ * unshaped reference. Binding the named shape over the handle made a field read
+ * pick that layout's field instead of asking the record it actually is.
+ */
+function losesShape(inferred: Inferred, annotation: Inferred): boolean {
+  if (String(fieldOfValue(inferred, "kind")) !== "type" || String(fieldOfValue(annotation, "kind")) !== "type") return false;
+  const valueType = fieldOfValue(inferred, "type") as TypeExpr;
+  const annotatedType = fieldOfValue(annotation, "type") as TypeExpr;
+  if (unshapedType(valueType)) return !unshapedType(annotatedType);
+  const sequence = (type: TypeExpr): TypeExpr | null =>
+    type.kind === "slice" || type.kind === "array" || type.kind === "ptr" ? type.of : null;
+  const valueElement = sequence(valueType);
+  const annotatedElement = sequence(annotatedType);
+  return valueElement !== null && annotatedElement !== null &&
+    unshapedType(valueElement) && !unshapedType(annotatedElement);
 }
 
 /** Who owns what a call of a type hands back. */
