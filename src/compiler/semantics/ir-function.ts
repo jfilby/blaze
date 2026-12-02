@@ -1823,13 +1823,25 @@ class FunctionBody {
       }
       throw error;
     }
-    // The program lays out no object with that field at all, so it says
-    // nothing about what is behind the reference. The reference is then the
-    // only value of the object the IR can name, and it is the one every body
-    // that reaches it is asking about: whether the caller handed over an
-    // object at all. Naming a layout here would be naming one the program does
-    // not have.
-    if (layouts.length === 0) return { value: object, inferred: ANY };
+    if (layouts.length === 0) {
+      // Where the program writes the field, at a kind this use is not, the
+      // record still carries it: the read is asked of the record by name, as
+      // the other ambiguous reads are, rather than answered with the
+      // reference itself, which would drop the field the source read.
+      const written = Object.values(this.objects).some((layout) =>
+        (fieldOfValue(layout, "fields") as readonly { name: string }[]).some((one) => String(fieldOfValue(one, "name")) === fieldName));
+      if (written) {
+        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: fieldName }] };
+        return this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF);
+      }
+      // The program lays out no object with that field at all, so it says
+      // nothing about what is behind the reference. The reference is then the
+      // only value of the object the IR can name, and it is the one every body
+      // that reaches it is asking about: whether the caller handed over an
+      // object at all. Naming a layout here would be naming one the program
+      // does not have.
+      return { value: object, inferred: ANY };
+    }
     const layout = layouts[0] as string;
     const asks = String(fieldOfValue(expression, "field"));
     const present = (this.objects[layout] === undefined ? [] : fieldOfValue(this.objects[layout], "fields") as readonly { name: string }[]) ?? [];
@@ -3638,7 +3650,7 @@ function isBoolean(type: SemanticType): boolean {
 
 /** The reference that names the layout it points at, where one does. */
 function layoutOf(type: SemanticType): SemanticType | null {
-  return type.kind === "ref" && String(fieldOfValue(type, "name")) !== undefined ? type : null;
+  return type.kind === "ref" && fieldOfValue(type, "name") !== undefined ? type : null;
 }
 
 /**

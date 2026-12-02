@@ -6544,6 +6544,25 @@ test("a conditional of a named reference and null keeps the declaration", () => 
   assert.match(ir, /load_field\[f64\] local\[ref<Point__[^>]+>\] chosen Point__[^ ]+ x/);
 });
 
+test("a conditional of an unshaped reference and a named one keeps the named layout", () => {
+  // The unshaped arm says nothing about what it points at, so the answer is the
+  // declaration the other arm names: keeping the unshaped reference made a
+  // field read through the choice a dynamic one and lost the layout's offsets.
+  const source = [
+    "interface Point { pad: number; x: number; }",
+    "function pick(flag: boolean, value: any, point: Point): number {",
+    "  const chosen = flag ? value : point;",
+    "  return chosen.x;",
+    "}",
+    "console.log(pick(true, { pad: 0, x: 1 }, { pad: 0, x: 2 }));",
+    "",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "main.ts": source }, "main.ts");
+  const ir = printSemanticFunction(semanticsOf(phase)["pick"]);
+  assert.match(ir, /let object\[ref<Point__[^>]+>\] chosen/);
+  assert.match(ir, /load_field\[f64\] local\[ref<Point__[^>]+>\] chosen Point__[^ ]+ x/);
+});
+
 test("a loop over a module value reads the value's getter", () => {
   // `as const` makes the list state the module holds, so a function that walks
   // it reads the getter the module offers rather than a name it does not hold.

@@ -1452,8 +1452,11 @@ export function saysNothing(value: Inferred): boolean {
 /** A reference that says nothing about what it points at: `null`, or an `any`. */
 function unshapedReference(value: Inferred): boolean {
   const type = fieldOf(value,"type") as TypeExpr | undefined;
+  // A named reference says what it points at, so it is not the unshaped one
+  // two literals written from a `null` field may be folded through: two
+  // records holding different named references are two shapes, not one.
   return String(fieldOf(value,"kind")) === "type" && type !== undefined &&
-    String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null;
+    String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
 }
 
 /**

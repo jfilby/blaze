@@ -195,6 +195,33 @@ test("a list field is one field whatever the literal held", () => {
   ]);
 });
 
+test("two literals that hold different named references are two objects", () => {
+  // A `null` field says nothing about what it points at, so it folds into a
+  // literal that writes a reference there. Two named references say what they
+  // point at, and folding those together gave one layout a link typed at the
+  // other record: a read through the link then took that record's offsets.
+  const phase = phaseOf(
+    "typescript",
+    {
+      "1.ts": [
+        "interface A { x: number }",
+        "interface B { pad: number; y: number }",
+        "function one(a: A): any { return { link: a, tag: 1 }; }",
+        "function two(b: B): any { return { link: b, tag: 1 }; }",
+        "main();",
+        "",
+      ].join("\n"),
+    },
+    "1.ts",
+  );
+  assert.equal(new Set(Object.values(phase.objectNames)).size, 4, "the two outer literals are two layouts");
+  const links = Object.values(phase.objectLayouts)
+    .map((layout) => layout.fields.find((field) => field.name === "link")?.type)
+    .filter((type) => type !== undefined)
+    .sort();
+  assert.deepEqual(links, ["ref<A__1>", "ref<B__1>"], "each layout holds the reference it was written with");
+});
+
 test("a field name that reads like another shape's key does not give two objects one layout", () => {
   // `{ a: 1, b: 2 }` and `{ "a:f64,b": 2 }` hold different fields, and one
   // key gave both the same eight bytes: `two` then wrote its second double

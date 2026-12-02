@@ -1006,8 +1006,33 @@ test("a named reference field is read by name when its layouts disagree", () => 
   const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
   const fn = semanticsOf(phase)["walk"];
   assert.ok(fn !== undefined, "walk is resolved");
+  const contract = phase.program.files[0].functions["walk"];
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the descriptor read is a value the call takes");
   const text = printSemanticFunction(fn);
   assert.match(text, /blaze_rt_object_get_from_handle/);
+});
+
+test("a named reference field no layout holds at its kind is read by name", () => {
+  // The layouts write `value` only as text, so filtering the read to the
+  // reference's kind leaves no candidate. Answering with the reference itself
+  // dropped the field: `take(pair.value as Expr)` passed `pair`. The record
+  // still carries the field, so the read is asked of it by name.
+  const source = [
+    "interface Expr { kind: string }",
+    "interface TextPart { k: string; value: string }",
+    "function take(value: Expr): string { return value.kind; }",
+    "function walk(pairs: any[]): string {",
+    '  let out = "";',
+    "  for (const pair of pairs) out += take(pair.value as Expr);",
+    "  return out;",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const fn = semanticsOf(phase)["walk"];
+  assert.ok(fn !== undefined, "walk is resolved");
+  const contract = phase.program.files[0].functions["walk"];
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the descriptor read is a value the call takes");
+  assert.match(printSemanticFunction(fn), /blaze_rt_object_get_from_handle/);
 });
 
 test("an exhaustive switch over a tagged union leaves the function", () => {
