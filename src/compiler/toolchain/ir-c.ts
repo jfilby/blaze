@@ -866,7 +866,7 @@ class FunctionEmitter {
       const type = slotType(param);
       const name = this.names.declare(fieldOf(param,"name"), type);
       const boxed = String(fieldOf(param,"kind")) === "text" && fieldOf((param as { boxed?: boolean }),"boxed") === true;
-      if (boxed) this.boxedTexts.add(fieldOf(param,"name"));
+      if (boxed) this.boxedTexts.add(name);
       parameters.push(boxed ? `char **${name}` : `${declaredType(type)} ${name}`);
       // A function's array parameter carries its length beside it, so the body
       // can ask for it and join arrays at run time. The length is a hidden
@@ -976,7 +976,7 @@ class FunctionEmitter {
         const type = slotType(fieldOf(statement,"slot"));
         const name = this.names.declare(fieldOf(fieldOf(statement,"slot"),"name"), type);
         const boxed = String(fieldOf(fieldOf(statement,"slot"),"kind")) === "text" && fieldOf((fieldOf(statement,"slot") as { boxed?: boolean }),"boxed") === true;
-        if (boxed) this.boxedTexts.add(fieldOf(fieldOf(statement,"slot"),"name"));
+        if (boxed) this.boxedTexts.add(name);
         if (isNumber(type) && this.dynamicHandleValue(fieldOf(statement,"value"))) this.dynamicHandles.add(name);
         if (boxed) {
           this.write([`${pad(depth)}char **${name} = (char **)malloc(sizeof(char *));`]);
@@ -999,7 +999,7 @@ class FunctionEmitter {
       case "set": {
         const type = this.names.typeOf(fieldOf(statement,"name"), fieldOf(fieldOf(statement,"value"),"type"));
         const baseTarget = this.names.read(fieldOf(statement,"name"));
-        const target = (isTextType(type) && this.boxedTexts.has(fieldOf(statement,"name"))) ? `*${baseTarget}` : baseTarget;
+        const target = (isTextType(type) && this.boxedTexts.has(baseTarget)) ? `*${baseTarget}` : baseTarget;
         if (String(fieldOf(statement,"op")) === "=" && isNumber(type) && this.dynamicHandleValue(fieldOf(statement,"value"))) {
           this.dynamicHandles.add(baseTarget);
         } else {
@@ -1592,7 +1592,7 @@ class FunctionEmitter {
       // is read through the cell — passing the cell made the callee a pointer
       // where a string was expected.
       const parameter = builtin !== null ? null : fieldOf((fieldOf(fieldOf(call,"signature"),"params") as FunctionParam[])[index] ?? {}, "type");
-      if (String(fieldOf(argument,"k")) === "local" && isTextType(fieldOf(argument,"type")) && this.boxedText(fieldOf(argument,"name")) && String(parameter) === "boxedtext") {
+      if (String(fieldOf(argument,"k")) === "local" && isTextType(fieldOf(argument,"type")) && this.boxedText(this.names.read(String(fieldOf(argument,"name")))) && String(parameter) === "boxedtext") {
         args.push(this.nameOf(fieldOf(argument,"name")));
       } else {
         args.push(this.expression(argument, targetType, depth));
@@ -2312,7 +2312,7 @@ class FunctionEmitter {
       case "functionRef":
         return cSymbolName(String(fieldOf(value,"symbol") ?? fieldOf(value,"name")));
       case "local":
-        if (isTextType(fieldOf(value,"type")) && this.boxedTexts.has(fieldOf(value,"name"))) {
+        if (isTextType(fieldOf(value,"type")) && this.boxedTexts.has(this.names.read(fieldOf(value,"name")))) {
           return `*${this.names.read(fieldOf(value,"name"))}`;
         }
         return this.names.read(fieldOf(value,"name"));

@@ -6935,6 +6935,23 @@ test("a class method named call is the method, not Function.prototype.call", asy
   assert.equal(output.trim(), "5");
 });
 
+test("a loop variable shadows a boxed text of the same name", async () => {
+  // The local `key` is a boxed text; the loop's `key` is the element itself.
+  // Tracking the box by source name made the element read `*key` and the C
+  // compiler refused a char where a string was expected.
+  const output = await agreesWithNode([
+    "function collect(names: string[]): string {",
+    '  let key = "first";',
+    '  let out = "";',
+    "  for (const key of names) out += key;",
+    "  return key + out;",
+    "}",
+    'console.log(collect(["a", "b"]));',
+    "",
+  ].join("\n"), {}, "c");
+  assert.equal(output.trim(), "firstab");
+});
+
 test("a number is written at the digits the source asked for", async () => {
   const output = await agreesWithNode([
     "function hex(value: number): string { return value.toString(16); }",
