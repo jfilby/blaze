@@ -22532,11 +22532,17 @@ class TypeScriptParser {
         this.report("an object field is named", `near "${key.text}"`, key);
       } else if (this.accept(":")) {
         // A field written as an empty list is built at the field's declared
-        // type, which the object's own annotation or result type states.
+        // type, which the object's own annotation or result type states. A
+        // value of a `Record` is read at the type its index declares: the
+        // literal's fields are the dictionary's entries, and each entry holds
+        // the value the record names.
         const declared = (fieldOfOptional(expected, "fields") as Map<string, ResolvedField>)?.get(name);
-        const value = declared === undefined
-          ? this.readExpression()
-          : this.readAt(this.typeExprOfShape(declared.type), () => this.readExpression(), this.shapeForRead(declared.type));
+        const index = declared === undefined && expected !== null && expected.index !== null ? expected.index : null;
+        const value = declared !== undefined
+          ? this.readAt(this.typeExprOfShape(declared.type), () => this.readExpression(), this.shapeForRead(declared.type))
+          : index !== null
+            ? this.readAt(this.typeExprOfShape(index), () => this.readExpression(), this.shapeForRead(index))
+            : this.readExpression();
         put(name, value);
       } else if (key.kind === "ident") {
         // `{ line }` is `{ line: line }`: the field is named by the name the

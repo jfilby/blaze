@@ -867,6 +867,29 @@ test("a record passed to a Record parameter is read by key", async () => {
   assert.equal(output.trim(), "1 boolean");
 });
 
+test("a Record literal in a function builds its values at the record they name", async () => {
+  // The option table's values are records, not nested dictionaries: the
+  // field's declared value type is the shape each value is written at.
+  const output = await agreesWithNode([
+    "interface Opt { type: string; short?: string }",
+    "function read(options: Record<string, Opt>): string {",
+    "  let found = `none`;",
+    "  for (const candidate of Object.keys(options)) {",
+    "    const declared = options[candidate];",
+    "    if (declared !== undefined && declared.short === `h`) found = candidate;",
+    "  }",
+    "  return found;",
+    "}",
+    "function demo(): string {",
+    "  const opts = { help: { type: `boolean`, short: `h` } };",
+    "  return read(opts);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "help");
+});
+
 test("a list a call answers is handed to a function with its length", async () => {
   // The driver passes the pointer and the hidden length. A call has no name
   // whose length sidecar exists, so the length is the count the block's header
