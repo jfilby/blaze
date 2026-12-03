@@ -836,6 +836,24 @@ test("a union of a class and a bigint is a value typeof names at run time", asyn
   assert.equal(output.trim(), "big");
 });
 
+test("a record passed to a Record parameter is read by key", async () => {
+  // `Record<string, T>` is the dictionary handle; a compiled record passed
+  // there is the same pointer carried as a handle, and the dictionary
+  // services read its descriptor's fields.
+  const output = await agreesWithNode([
+    "interface Opt { type: string }",
+    "function read(options: Record<string, Opt>): string {",
+    "  const spec = options[`help`];",
+    "  const keys = Object.keys(options);",
+    "  return `${keys.length} ${spec === undefined ? `none` : spec.type}`;",
+    "}",
+    "const opts = { help: { type: `boolean` } };",
+    "console.log(read(opts));",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "1 boolean");
+});
+
 test("a list a call answers is handed to a function with its length", async () => {
   // The driver passes the pointer and the hidden length. A call has no name
   // whose length sidecar exists, so the length is the count the block's header

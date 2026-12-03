@@ -5477,13 +5477,21 @@ double blaze_rt_box_string(const char* value);
    field's name, the offset it sits at and the type it holds. A value the read
    cannot name may be such a record, and its entries are the fields the layout
    names. */
-static const char* blaze_rt_record_layout(double handle) {
-  /* The pointer, if this value names one at all, is a key into the registry.
-     The kind and the descriptor are in the entry, not in a word read from the
-     memory in front of an address. */
-  const BlazeValue value = blaze_pointer_value((const void*)(uintptr_t)handle);
+static void* blaze_rt_record_object(double handle, const char** layout) {
+  /* A handle carries the registry index, not the address, and a legacy
+     lowering may carry the address itself. The dynamic bridge reads both. */
+  const BlazeValue value = blaze_value_from_dynamic(handle);
   if (!blaze_value_is_handle(&value, BLAZE_HANDLE_RECORD)) return NULL;
-  return blaze_rt_registry[blaze_value_index(&value) - 1].descriptor;
+  void* object = blaze_pointer_of_value(&value, BLAZE_HANDLE_RECORD, "blaze_rt_record");
+  if (object == NULL) return NULL;
+  if (layout != NULL) *layout = blaze_rt_header_of(object)->descriptor;
+  return object;
+}
+
+static const char* blaze_rt_record_layout(double handle) {
+  const char* layout = NULL;
+  blaze_rt_record_object(handle, &layout);
+  return layout;
 }
 
 /* How many fields the layout of a record names. */
@@ -5622,6 +5630,21 @@ double blaze_rt_dict_get(BlazeValue dictValue, const char* key) {
     const int at = blaze_rt_dynamic_field(object, key);
     return at < 0 ? 0.0 / 0.0 : ((double*)object->items)[at * 2 + 1];
   }
+  if (dict != 0.0 && key != NULL) {
+    const char* layout = NULL;
+    unsigned char* object = (unsigned char*)blaze_rt_record_object(dict, &layout);
+    if (object != NULL && layout != NULL) {
+      const int count = blaze_rt_record_count(layout);
+      for (int at = 0; at < count; at += 1) {
+        size_t where = 0;
+        const char* kind = NULL;
+        const char* name = blaze_rt_record_field(layout, at, &where, &kind);
+        if (name == NULL || kind == NULL || strcmp(name, key) != 0) continue;
+        return blaze_rt_record_value(object + where, kind);
+      }
+      return 0.0 / 0.0; /* NaN: the record has no such field */
+    }
+  }
   blaze_rt_dict* d = blaze_rt_dict_of(dict);
   if (d == NULL || key == NULL) return 0.0 / 0.0; /* NaN */
   blaze_rt_dict_entry* e = blaze_rt_dict_find(d, key);
@@ -5633,6 +5656,17 @@ double blaze_rt_dict_has(BlazeValue dictValue, const char* key) {
   const double dict = blaze_dyn_untagged(dictValue);
   blaze_dyn* object = NULL;
   if (blaze_rt_dict_dynamic(dict, &object)) return blaze_rt_dynamic_field(object, key) >= 0 ? 1.0 : 0.0;
+  if (dict != 0.0 && key != NULL) {
+    const char* layout = blaze_rt_record_layout(dict);
+    if (layout != NULL) {
+      const int count = blaze_rt_record_count(layout);
+      for (int at = 0; at < count; at += 1) {
+        const char* name = blaze_rt_record_field(layout, at, NULL, NULL);
+        if (name != NULL && strcmp(name, key) == 0) return 1.0;
+      }
+      return 0.0;
+    }
+  }
   blaze_rt_dict* d = blaze_rt_dict_of(dict);
   if (d == NULL || key == NULL) return 0.0;
   return blaze_rt_dict_find(d, key) != NULL ? 1.0 : 0.0;
@@ -5827,12 +5861,13 @@ double blaze_rt_dict_value_at(BlazeValue dictValue, double index) {
     return at >= d->count ? 0.0 : d->entries[at].value;
   }
   if (dict != 0.0) {
-    const char* layout = blaze_rt_record_layout(dict);
-    if (layout != NULL) {
+    const char* layout = NULL;
+    unsigned char* object = (unsigned char*)blaze_rt_record_object(dict, &layout);
+    if (object != NULL && layout != NULL) {
       size_t where = 0;
       const char* kind = NULL;
       if (blaze_rt_record_field(layout, (int)index, &where, &kind) == NULL) return 0.0;
-      const unsigned char* at = (const unsigned char*)(uintptr_t)dict + where;
+      const unsigned char* at = object + where;
       if (strcmp(kind, "f64") == 0) { double number = 0; memcpy(&number, at, sizeof number); return number; }
       if (strcmp(kind, "f32") == 0) { float small = 0; memcpy(&small, at, sizeof small); return (double)small; }
       if (strcmp(kind, "text") == 0) { const char* text = NULL; memcpy(&text, at, sizeof text); return blaze_dynamic_from_value(blaze_pointer_value(text)); }
@@ -5849,12 +5884,13 @@ double blaze_rt_dict_value_at_ref(BlazeValue dictValue, double index) {
   // read. A dictionary is read before the record test, for the reason the length
   // is.
   if (dict == 0.0 || blaze_rt_dict_known(dict) != NULL) return blaze_rt_dict_value_at(blaze_value_from_dynamic(dict), index);
-  const char* layout = blaze_rt_record_layout(dict);
-  if (layout != NULL) {
+  const char* layout = NULL;
+  unsigned char* object = (unsigned char*)blaze_rt_record_object(dict, &layout);
+  if (object != NULL && layout != NULL) {
     size_t where = 0;
     const char* kind = NULL;
     if (blaze_rt_record_field(layout, (int)index, &where, &kind) == NULL) return 0.0;
-    return blaze_rt_record_value((const unsigned char*)(uintptr_t)dict + where, kind);
+    return blaze_rt_record_value(object + where, kind);
   }
   return blaze_rt_dict_value_at(blaze_value_from_dynamic(dict), index);
 }
@@ -5872,14 +5908,15 @@ const char* blaze_rt_dict_value_at_text(BlazeValue dictValue, double index) {
     return at >= d->count ? "" : (const char*)(uintptr_t)d->entries[at].value;
   }
   if (dict != 0.0) {
-    const char* layout = blaze_rt_record_layout(dict);
-    if (layout != NULL) {
+    const char* layout = NULL;
+    unsigned char* object = (unsigned char*)blaze_rt_record_object(dict, &layout);
+    if (object != NULL && layout != NULL) {
       size_t where = 0;
       const char* kind = NULL;
       if (blaze_rt_record_field(layout, (int)index, &where, &kind) == NULL) return "";
       if (strcmp(kind, "text") != 0) return "";
       const char* text = NULL;
-      memcpy(&text, (const unsigned char*)(uintptr_t)dict + where, sizeof text);
+      memcpy(&text, object + where, sizeof text);
       return text == NULL ? "" : text;
     }
   }

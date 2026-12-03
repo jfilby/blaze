@@ -1190,7 +1190,13 @@ class ProgramEmitter {
         // box it here once; expression(argument, dynamic) may already have boxed
         // it, and boxing that handle again replaces the pointer with its bits.
         const text = boxRecord ? this.raw(argument, null) : this.expression(argument, type);
-        const written = boxRecord
+        // A `Record` parameter is the dictionary handle, which is a number in
+        // the contract. A compiled record passed there is the same pointer
+        // carried as the handle the dictionary services read.
+        const argumentType = fieldOf(argument, "type") as SemanticType;
+        const recordAsDictionary = typeKind === "primitive" && fieldOf(type, "name") === "f64" &&
+          String(fieldOf(argumentType, "kind")) === "ref" && fieldOf(argumentType, "name") !== undefined;
+        const written = boxRecord || recordAsDictionary
           ? `blaze_value_ref((void*)(${text}))`
           : String((fieldOf(this.target, "argument") as (...args: any[]) => any).call(this.target, type, text));
         argumentsText.push(written);
