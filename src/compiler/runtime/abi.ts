@@ -2343,6 +2343,7 @@ export const HANDLE_WRAPPER_SYMBOLS: readonly string[] = [
   "blaze_rt_to_text_from_handle",
   "blaze_rt_type_of_from_handle",
   "blaze_rt_object_has_field_from_handle",
+  "blaze_rt_pointer_or_handle",
   "blaze_rt_handle_of_pointer",
   "blaze_rt_state_get_handle",
   "blaze_rt_state_set_handle",
@@ -2448,6 +2449,7 @@ typedef struct blaze_i256 {
 
 const HEADER_EPILOGUE = `
 extern BlazeValue blaze_current_promise;
+double blaze_rt_pointer_or_handle(double handle);
 double blaze_rt_handle_of_pointer(void* pointer);
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
 double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value);
@@ -6945,6 +6947,18 @@ void* blaze_pointer_of_handle(double handle) {
   uint64_t bits = 0;
   memcpy(&bits, &handle, sizeof bits);
   return (void*)(uintptr_t)bits;
+}
+
+/* A named reference read from a dynamic value. A record is the address its
+   fields are read through; a dictionary is the handle its keyed reads take, and
+   the handle is already the word the lowering holds. */
+double blaze_rt_pointer_or_handle(double handle) {
+  const BlazeValue value = blaze_value_from_dynamic(handle);
+  if (value.tag == BLAZE_VALUE_HANDLE && value.kind == BLAZE_HANDLE_RECORD) {
+    void* object = blaze_pointer_of_value(&value, BLAZE_HANDLE_RECORD, "blaze_rt_pointer_or_handle");
+    return (double)(uintptr_t)object;
+  }
+  return handle;
 }
 
 static blaze_dyn* blaze_dyn_lookup(double h) {

@@ -3566,7 +3566,10 @@ class FunctionBody {
     const dynamic = from.kind === "ref" && from.of === null && from.name === undefined;
     if (type.kind === "ref" && type.name !== undefined) {
       if (!dynamic && !(from.kind === "primitive" && from.name === "f64")) return value;
-      const pointer = fieldOfValue(this.runtimeCall("blaze_pointer_of_handle", [value], ANY_REF), "value") as SemanticValue;
+      // A record is the pointer a field is read through, while a dictionary
+      // is the handle its keyed reads take. The runtime answers the first as
+      // the address and leaves the second the handle it is.
+      const pointer = fieldOfValue(this.runtimeCall("blaze_rt_pointer_or_handle", [value], ANY_REF), "value") as SemanticValue;
       return { ...pointer, type } as SemanticValue;
     }
     if (type.kind === "text") return dynamic || (from.kind === "primitive" && from.name === "f64") ? this.asText(value) : value;
