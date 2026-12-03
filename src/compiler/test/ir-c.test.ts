@@ -1040,6 +1040,21 @@ test("a text slice builtin lowers to the runtime slice", async () => {
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "el\n");
 });
 
+test("an element of a block a call answers is read at its element type", () => {
+  // The runtime answers the block as `void*`; indexing that directly is not C.
+  // The read binds the block at the declared element pointer first.
+  const RECORD: SemanticType = { kind: "ref", of: null, name: "Record" };
+  const BLOCK: SemanticType = { kind: "slice", of: RECORD };
+  const objects: Record<string, ObjectLayout> = {
+    Record: { name: "Record", fields: [{ name: "n", type: "f64", offset: 0 }], size: 8, align: 8 },
+  };
+  const block = called("blaze_rt_dict_values_from_handle", [number("0")], BLOCK);
+  const read: SemanticValue = { k: "element", type: RECORD, of: block, index: number("0") };
+  const c = generateFunctionC(subject(RECORD, handsBack(read), [], objects));
+  assert.match(c, /struct Record\*\* blaze_base_/);
+  assert.doesNotMatch(c, /\(\(void\*\)[^;\n]*\)\[/);
+});
+
 test("JSON descriptors escape written fields and keep their source order", async () => {
   const layout = "Weird";
   const shaped: SemanticType = { kind: "ref", of: null, name: layout };

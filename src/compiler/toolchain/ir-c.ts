@@ -2469,7 +2469,11 @@ class FunctionEmitter {
           const accessed = `({ ${baseDeclaration}${indexDeclaration}(${indexName} < (size_t)(${length}) ? ${baseName}[${indexName}] : ${absenceOf(elementType)}); })`;
           return this.elementAs(accessed, elementType, readType);
         }
-        return this.elementAs(`${base}[${index}]`, elementType, readType);
+        // The base may be a call the runtime answers as `void*`; the declared
+        // type is what says how wide one element is. Binding it (and the index)
+        // to a temporary is also what keeps a call from running twice when the
+        // read is a bounds question.
+        return this.elementAs(`({ ${baseDeclaration}${indexDeclaration}${baseName}[${indexName}]; })`, elementType, readType);
       }
       case "argv":
         return fieldOf(value,"index") === null
