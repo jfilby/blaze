@@ -2282,6 +2282,15 @@ class FunctionEmitter {
       if (!isTextType(wanted) && (isTextType(one.type) || String(fieldOf(one,"k")) === "text")) {
         return `${RUNTIME_NAME}_box_string(${this.raw(one, depth)})`;
       }
+      // An empty block has no element to read, and an arm written as `[]` may
+      // carry the element type the context gave it rather than the other arm's:
+      // `Array.isArray(x) ? x : []` answers the list `x` is. The block is a
+      // pointer and it holds nothing, so the one cast is between two pointers
+      // to zero elements.
+      const values = String(fieldOf(one,"k")) === "buffer" ? fieldOf(one,"values") as SemanticValue[] : null;
+      if (values !== null && values.length === 0 && fieldOf(one,"count") === null && fieldOf(one,"view") === null && isSequence(wanted)) {
+        return `(${declaredType(wanted)})(uintptr_t)(${this.expression(one, wanted, depth)})`;
+      }
       return this.expression(one, wanted, depth);
     };
     return `((${this.condition(value.condition, depth)}) ? ${arm(value.then)} : ${arm(value.otherwise)})`;

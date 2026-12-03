@@ -1040,6 +1040,29 @@ test("a text slice builtin lowers to the runtime slice", async () => {
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "el\n");
 });
 
+test("an empty select arm takes the element type of the other", async () => {
+  // `Array.isArray(x) ? x : []` has two pointer arms; the empty block carries
+  // whichever element type the context wrote, and the conditional must still
+  // be one C type.
+  const A: SemanticType = { kind: "ref", of: null, name: "A" };
+  const B: SemanticType = { kind: "ref", of: null, name: "B" };
+  const ARR_A: SemanticType = { kind: "slice", of: A };
+  const ARR_B: SemanticType = { kind: "array", of: B, length: 0 };
+  const objects: Record<string, ObjectLayout> = {
+    A: { name: "A", fields: [{ name: "n", type: "f64", offset: 0 }], size: 8, align: 8 },
+    B: { name: "B", fields: [{ name: "n", type: "f64", offset: 0 }], size: 8, align: 8 },
+  };
+  const select: SemanticValue = {
+    k: "select",
+    type: ARR_A,
+    condition: { k: "bool", type: BOOL, value: true },
+    then: { k: "local", type: ARR_A, name: "items" },
+    otherwise: { k: "buffer", type: ARR_B, element: B, length: 0, count: null, view: null, values: [] },
+  };
+  const fn = subject(ARR_A, handsBack(select), [{ kind: "value", name: "items", mutable: false, type: ARR_A }], objects);
+  assert.equal(await lowered(fn, (name) => `printf("%d\\n", ${name}(NULL, 0) == NULL);`), "1\n");
+});
+
 test("an element of a block a call answers is read at its element type", () => {
   // The runtime answers the block as `void*`; indexing that directly is not C.
   // The read binds the block at the declared element pointer first.
