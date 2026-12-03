@@ -11754,6 +11754,15 @@ class Machine {
       this.callForeign("blaze_pointer_of_handle");
       return;
     }
+    if (callee === "blaze_rt_pointer_or_handle" && argument !== undefined) {
+      // The machine backend holds a reference as the address its fields are
+      // read through; the runtime answers that pointer from the handle.
+      this.value(argument);
+      this.code.movdXmm(XMM0, RAX);
+      this.external("blaze_pointer_of_handle");
+      this.callForeign("blaze_pointer_of_handle");
+      return;
+    }
     if (callee === "blaze_rt_number_of_ref" && argument !== undefined) {
       this.value(argument);
       this.code.movdXmm(XMM0, RAX);

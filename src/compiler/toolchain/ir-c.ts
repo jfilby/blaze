@@ -2165,6 +2165,13 @@ class FunctionEmitter {
       }
     }
     if (asAny) {
+      // The bridge already answers the word a dynamic value is: an address for
+      // a record, the handle for a dictionary. Boxing it again cast a handle's
+      // bits through a pointer the value never named.
+      if (String(fieldOf(value,"k")) === "call" &&
+          String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_rt_pointer_or_handle") {
+        return written;
+      }
       // A name a cell holds is declared at its own width even where the use
       // erases it to an untyped reference — a call inlined into a module getter
       // leaves the wide value under a name whose read says `ref<any>`. The
