@@ -1154,6 +1154,10 @@ class ProgramEmitter {
       return result;
     }
     const argumentsText: string[] = [];
+    // A sequence argument that is not a name has no length beside it yet: the
+    // block it answers carries the count in its header, and the call is bound
+    // once so the value and its length do not run it twice.
+    const bindings: { name: string; type: string; value: string }[] = [];
     const signature = fieldOf(call, "signature") as FunctionSignature;
     const signatureParams = fieldOf(signature, "params") as readonly { readonly type: string }[];
     const argTypes = fieldOf(call, "argTypes") as readonly SemanticType[];
@@ -1206,14 +1210,21 @@ class ProgramEmitter {
         } else if (argument.k === "buffer") {
           argumentsText.push(String((fieldOf(argument, "values") as readonly SemanticValue[]).length));
         } else {
-          argumentsText.push("0");
+          this.buildCounter += 1;
+          const bound = `blaze_arg_${this.buildCounter}`;
+          const element = elementTypeOf(paramType);
+          bindings.push({ name: bound, type: this.target.type(paramType), value: argumentsText[argumentsText.length - 1] as string });
+          argumentsText[argumentsText.length - 1] = bound;
+          argumentsText.push(element === null ? "0" : `(size_t)(${RUNTIME_NAME}_object_size(${bound}) / sizeof(${this.target.type(element)}))`);
         }
       }
     }
     const expression = (value: SemanticValue, as: SemanticType | null = null): string => this.expression(value, as);
-    return fieldOf(call, "builtin") === true
+    const emitted = fieldOf(call, "builtin") === true
       ? String((fieldOf(this.target, "builtin") as (...args: any[]) => any).call(this.target, this.readCaptures(call), argumentsText, expression))
       : String((fieldOf(this.target, "call") as (...args: any[]) => any).call(this.target, call, argumentsText));
+    if (bindings.length === 0) return emitted;
+    return `({ ${bindings.map((binding) => `${binding.type} ${binding.name} = ${binding.value};`).join(" ")} ${emitted}; })`;
   }
 
   /**

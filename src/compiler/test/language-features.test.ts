@@ -836,6 +836,23 @@ test("a union of a class and a bigint is a value typeof names at run time", asyn
   assert.equal(output.trim(), "big");
 });
 
+test("a list a call answers is handed to a function with its length", async () => {
+  // The driver passes the pointer and the hidden length. A call has no name
+  // whose length sidecar exists, so the length is the count the block's header
+  // measures, and the call is bound once.
+  const output = await agreesWithNode([
+    "function make(): number[] { return [1, 2, 3]; }",
+    "function total(values: number[]): number {",
+    "  let sum = 0;",
+    "  for (const value of values) sum += value;",
+    "  return sum;",
+    "}",
+    "console.log(`${total(make())}`);",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "6");
+});
+
 test("JSON.stringify boxes the list it is handed", async () => {
   // A list is a block pointer, not the handle the runtime reads: the value
   // crosses to the dynamic argument as the block boxed element by element.
