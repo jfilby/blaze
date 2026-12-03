@@ -852,6 +852,35 @@ function withFields(fields: ReadonlyMap<string, ResolvedField>, add: ReadonlyMap
   return merged;
 }
 
+/**
+ * One field of a union's shared layout.
+ *
+ * The layout has one offset and one C representation for a field, however many
+ * arms write it. The first arm's type holds the field where every arm writes
+ * it at that type; where two arms write different things under one name, the
+ * value both fit in is the dynamic one. Keeping the first arm's type made a
+ * `setElement` statement's index a text and a `fill` statement's index a
+ * reference, and the C compiler was handed one where the layout stated the
+ * other.
+ */
+export function mergeUnionField(fields: Map<string, ResolvedField>, name: string, field: ResolvedField): void {
+  const existing = fields.get(name);
+  if (existing === undefined) {
+    const optional: ResolvedField = { type: fieldOf(field, "type") as ResolvedType, optional: true };
+    const literal = fieldOf(field, "literal") as string | undefined;
+    if (literal !== undefined) setFieldOn(optional, "literal", literal);
+    const literals = fieldOf(field, "literals") as readonly string[] | undefined;
+    if (literals !== undefined) setFieldOn(optional, "literals", literals);
+    const unlinked = fieldOf(field, "unlinked") as readonly string[] | undefined;
+    if (unlinked !== undefined) setFieldOn(optional, "unlinked", unlinked);
+    fields.set(name, optional);
+    return;
+  }
+  if (!sameResolvedType(fieldOf(existing, "type") as ResolvedType, fieldOf(field, "type") as ResolvedType)) {
+    fields.set(name, { type: ANY_TYPE, optional: true });
+  }
+}
+
 /** The union record of a list of arms, with the fields they share. */
 function unionOfArms(arms: readonly ResolvedType[]): ResolvedType {
   if (arms.length === 1) return arms[0] as ResolvedType;
@@ -860,16 +889,7 @@ function unionOfArms(arms: readonly ResolvedType[]): ResolvedType {
   for (const member of arms) {
     if (String(fieldOf(member, "kind")) !== "record") continue;
     for (const [name, field] of fieldOf(member, "fields") as ReadonlyMap<string, ResolvedField>) {
-      if (!fields.has(name)) {
-        const optional: ResolvedField = { type: fieldOf(field, "type") as ResolvedType, optional: true };
-        const literal = fieldOf(field, "literal") as string | undefined;
-        if (literal !== undefined) setFieldOn(optional, "literal", literal);
-        const literals = fieldOf(field, "literals") as readonly string[] | undefined;
-        if (literals !== undefined) setFieldOn(optional, "literals", literals);
-        const unlinked = fieldOf(field, "unlinked") as readonly string[] | undefined;
-        if (unlinked !== undefined) setFieldOn(optional, "unlinked", unlinked);
-        fields.set(name, optional);
-      }
+      mergeUnionField(fields, name, field);
     }
     const memberIndex = fieldOf(member, "index") as ResolvedType | null;
     if (memberIndex !== null) index = memberIndex;
@@ -1087,25 +1107,23 @@ class TypeText {
       let index: ResolvedType | null = null;
       for (const member of present) {
         if (String(fieldOf(member, "kind")) !== "record") continue;
-        for (const [name, field] of fieldOf(member, "fields") as ReadonlyMap<string, { readonly type: ResolvedType }>) {
-          const type = fieldOf(field, "type") as ResolvedType;
-          const existing = fields.get(name);
-          if (existing === undefined) fields.set(name, { type, optional: true });
-          // One field name may hold different things in two arms: a text in
-          // one and a reference in the other is `SemanticTextPart.value`. The
-          // union layout has one offset and one C representation for the
-          // field, so the field is the dynamic value both fit in. Keeping the
-          // first arm's type made the read a text and the C compiler handed a
-          // string to a call that takes a record pointer.
-          else if (!sameResolvedType(fieldOf(existing, "type") as ResolvedType, type)) {
-            fields.set(name, { type: ANY_TYPE, optional: true });
-          }
+        for (const [name, field] of fieldOf(member, "fields") as ReadonlyMap<string, ResolvedField>) {
+          mergeUnionField(fields, name, field);
         }
         const memberIndex = fieldOf(member, "index") as ResolvedType | null;
         if (memberIndex !== null) index = memberIndex;
       }
       return { kind: "record", fields, index, arms: present };
     }
+    // A class is a layout the class table names rather than a record this
+    // table holds, so a union of a class and a wide whole number has no record
+    // arm to merge. The two are still not one word: `Held | bigint` is the
+    // dynamic value, and the `typeof` guard the source writes names the arm.
+    const wide = present.some((member) => String(fieldOf(member, "kind")) === "primitive" &&
+      ["bigint", "i64", "u64", "i256", "u256"].includes(String(fieldOf(member, "name"))));
+    const numeric = present.every((member) => String(fieldOf(member, "kind")) === "primitive" &&
+      ["f64", "f32", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bigint", "i256", "u256"].includes(String(fieldOf(member, "name"))));
+    if (wide && !numeric) return ANY_TYPE;
     const mixed = present.some((member) => String(fieldOf(member, "kind")) === "list") && present.some((member) => String(fieldOf(member, "kind")) !== "list");
     if (mixed) return ANY_TYPE;
     return present[0] as ResolvedType;

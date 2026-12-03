@@ -2184,6 +2184,7 @@ const U256_DECLARATIONS: readonly string[] = [
   "int blaze_rt_u256_parse(blaze_u256* out, const char* text, size_t length)",
   "void blaze_rt_print_u256(const blaze_u256* value)",
   "void blaze_rt_print_u256_hex(const blaze_u256* value)",
+  "double blaze_rt_box_u256(const blaze_u256* value)",
 ];
 
 /* The prototypes of the signed wide integer kernel. A blaze_i256 holds the
@@ -2213,6 +2214,7 @@ const I256_DECLARATIONS: readonly string[] = [
   "int blaze_rt_i256_parse(blaze_i256* out, const char* text, size_t length)",
   "void blaze_rt_print_i256(const blaze_i256* value)",
   "void blaze_rt_print_i256_hex(const blaze_i256* value)",
+  "double blaze_rt_box_i256(const blaze_i256* value)",
 ];
 
 /**
@@ -2341,6 +2343,7 @@ export const HANDLE_WRAPPER_SYMBOLS: readonly string[] = [
   "blaze_rt_to_text_from_handle",
   "blaze_rt_type_of_from_handle",
   "blaze_rt_object_has_field_from_handle",
+  "blaze_rt_handle_of_pointer",
   "blaze_rt_state_get_handle",
   "blaze_rt_state_set_handle",
   "blaze_rt_sha256_digest_handle",
@@ -2445,6 +2448,7 @@ typedef struct blaze_i256 {
 
 const HEADER_EPILOGUE = `
 extern BlazeValue blaze_current_promise;
+double blaze_rt_handle_of_pointer(void* pointer);
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
 double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value);
 double blaze_rt_state_get_handle(const char* key);
@@ -2455,6 +2459,8 @@ double blaze_rt_sha256_create_handle(void);
 double blaze_rt_sha256_update_handle(double hasher, const char* text);
 double blaze_rt_box_u256_text(const blaze_u256* value);
 double blaze_rt_box_i256_text(const blaze_i256* value);
+double blaze_rt_box_u256(const blaze_u256* value);
+double blaze_rt_box_i256(const blaze_i256* value);
 void blaze_rt_unbox_u256_text(double handle, blaze_u256* out);
 void blaze_rt_unbox_i256_text(double handle, blaze_i256* out);
 #endif
@@ -5375,7 +5381,7 @@ ${guarded ? "  if (pointer == NULL) return 0;" : ""}
 
 
 /* Dynamic value representation. */
-typedef enum { BLAZE_DYN_NULL, BLAZE_DYN_NUMBER, BLAZE_DYN_BOOL, BLAZE_DYN_TEXT, BLAZE_DYN_ARRAY, BLAZE_DYN_OBJECT, BLAZE_DYN_HASHER } blaze_dyn_kind;
+typedef enum { BLAZE_DYN_NULL, BLAZE_DYN_NUMBER, BLAZE_DYN_BOOL, BLAZE_DYN_TEXT, BLAZE_DYN_ARRAY, BLAZE_DYN_OBJECT, BLAZE_DYN_HASHER, BLAZE_DYN_BIGINT } blaze_dyn_kind;
 typedef struct blaze_dyn {
   blaze_dyn_kind kind;
   double number;
@@ -6796,6 +6802,7 @@ static uint32_t blaze_dyn_kind_of(const blaze_dyn* d) {
     case BLAZE_DYN_TEXT: return BLAZE_HANDLE_STRING;
     case BLAZE_DYN_ARRAY: return BLAZE_HANDLE_ARRAY;
     case BLAZE_DYN_OBJECT: return BLAZE_HANDLE_OBJECT;
+    case BLAZE_DYN_BIGINT: return BLAZE_HANDLE_BIGINT;
     default: return BLAZE_HANDLE_CLOSURE;
   }
 }
@@ -6911,7 +6918,7 @@ static blaze_dyn* blaze_dyn_lookup(double h) {
   const uint32_t kind = entry->kind;
   if (kind != BLAZE_HANDLE_NUMBER && kind != BLAZE_HANDLE_BOOLEAN && kind != BLAZE_HANDLE_NIL &&
       kind != BLAZE_HANDLE_STRING && kind != BLAZE_HANDLE_ARRAY && kind != BLAZE_HANDLE_OBJECT &&
-      kind != BLAZE_HANDLE_CLOSURE) return NULL;
+      kind != BLAZE_HANDLE_CLOSURE && kind != BLAZE_HANDLE_BIGINT) return NULL;
   return (blaze_dyn*)entry->pointer;
 }
 
@@ -7051,6 +7058,7 @@ double blaze_rt_to_number(double value) {
   if (!d) return value;
   if (d->kind == BLAZE_DYN_NUMBER || d->kind == BLAZE_DYN_BOOL) return d->number;
   if (d->kind == BLAZE_DYN_TEXT && d->text) return atof(d->text);
+  if (d->kind == BLAZE_DYN_BIGINT && d->text) return atof(d->text);
   return value;
 }
 /* The name typeof answers for a value the compiler could not read the type
@@ -7059,9 +7067,10 @@ double blaze_rt_to_number(double value) {
    text sits at. A null is an object in the language, and every other kind a
    program can hold is one too. */
 double blaze_rt_is_array(BlazeValue value) {
-  if (!blaze_value_is_handle(&value, BLAZE_HANDLE_ARRAY)) return 0.0;
-  blaze_dyn* d = blaze_dyn_lookup(blaze_dyn_untagged(value));
-  return d != NULL && d->kind == BLAZE_DYN_ARRAY ? 1.0 : 0.0;
+  // A typed array is a block the runtime registered as an array, and a list
+  // the program built is the dynamic array of its elements. Both are arrays
+  // to the language, whether or not a dynamic entry stands behind the handle.
+  return blaze_value_is_handle(&value, BLAZE_HANDLE_ARRAY) ? 1.0 : 0.0;
 }
 const char* blaze_rt_type_of(BlazeValue value) {
   if (value.tag == BLAZE_VALUE_NUMBER) return "number";
@@ -7076,6 +7085,7 @@ const char* blaze_rt_type_of(BlazeValue value) {
       value.kind == BLAZE_HANDLE_ARRAY || value.kind == BLAZE_HANDLE_OBJECT) return "object";
   if (value.kind == BLAZE_HANDLE_NUMBER) return "number";
   if (value.kind == BLAZE_HANDLE_BOOLEAN) return "boolean";
+  if (value.kind == BLAZE_HANDLE_BIGINT) return "bigint";
   return "number";
 }
 const char* blaze_rt_to_text(BlazeValue value) {
@@ -7114,6 +7124,7 @@ const char* blaze_rt_to_text(BlazeValue value) {
     return d->number ? "true" : "false";
   }
   if (d->kind == BLAZE_DYN_TEXT) return d->text ? d->text : "";
+  if (d->kind == BLAZE_DYN_BIGINT) return d->text ? d->text : "0";
   if (d->kind == BLAZE_DYN_NULL) return blaze_rt_text_style == 1 ? "None" : "null";
   if (d->kind == BLAZE_DYN_ARRAY) {
     size_t cap = 64, len = 0;
@@ -10153,6 +10164,25 @@ double blaze_rt_box_i256_text(const blaze_i256* value) {
   text[written] = '\\0';
   return blaze_rt_box_string((const char*)text);
 }
+/* A wide whole number as the dynamic value a union arm holds. It is registered
+   under the bigint kind with the decimal the limbs write, so typeof answers
+   "bigint" and a read back as four limbs parses the same digits. */
+double blaze_rt_box_u256(const blaze_u256* value) {
+  unsigned char text[80];
+  size_t written = blaze_rt_u256_format(value, 10u, text, sizeof text - 1u);
+  blaze_dyn* d = blaze_dyn_new(BLAZE_DYN_BIGINT);
+  d->text = blaze_dyn_text((const char*)text, written);
+  d->count = written;
+  return blaze_dyn_register(d);
+}
+double blaze_rt_box_i256(const blaze_i256* value) {
+  unsigned char text[80];
+  size_t written = blaze_rt_i256_format(value, 10u, text, sizeof text - 1u);
+  blaze_dyn* d = blaze_dyn_new(BLAZE_DYN_BIGINT);
+  d->text = blaze_dyn_text((const char*)text, written);
+  d->count = written;
+  return blaze_dyn_register(d);
+}
 void blaze_rt_unbox_u256_text(double handle, blaze_u256* out) {
   /* An absent handle is the absence of the number, which is the zero of the
      four limbs. Leaving out unwritten answered whatever the caller's frame
@@ -10243,8 +10273,30 @@ double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field,
   return handle;
 }
 
+/* The handle a pointer a cast carried was made from. A compiled record is in
+   the pointer index; a document's dynamic object is not, and is registered
+   again as the dynamic value its kind says it is. */
+double blaze_rt_handle_of_pointer(void* pointer) {
+  if (pointer == NULL) return 0.0;
+  const uint32_t slot = blaze_pointer_find(pointer);
+  if (slot != 0) {
+    const blaze_rt_entry* entry = &blaze_rt_registry[slot - 1];
+    const uint64_t payload = ((uint64_t)entry->generation << 32) | slot;
+    double number = 0.0;
+    memcpy(&number, &payload, sizeof number);
+    return number;
+  }
+  blaze_dyn* d = (blaze_dyn*)pointer;
+  if (d->kind < BLAZE_DYN_NULL || d->kind > BLAZE_DYN_BIGINT) return 0.0;
+  return blaze_dyn_register(d);
+}
+
 double blaze_rt_object_get_from_handle(double handle, const char* field) {
   BlazeValue owner = blaze_value_from_dynamic(handle);
+  /* A document parsed at run time is a dynamic object rather than a compiled
+     layout: its fields are the (key, value) pairs the parser kept. */
+  if (owner.tag == BLAZE_VALUE_HANDLE && owner.kind == BLAZE_HANDLE_OBJECT) return blaze_rt_json_get(handle, field);
+  if (owner.tag != BLAZE_VALUE_HANDLE || owner.kind != BLAZE_HANDLE_RECORD) return 0.0;
   void* object = blaze_pointer_of_value(&owner, BLAZE_HANDLE_RECORD, "blaze_rt_object_get");
   if (object == NULL) return 0.0;
   const char* kind = NULL;
@@ -10261,6 +10313,13 @@ double blaze_rt_object_get_from_handle(double handle, const char* field) {
     return blaze_dynamic_from_value(blaze_value_number((double)small));
   }
   if (strcmp(kind, "bool") == 0) return blaze_dynamic_from_value(blaze_value_boolean(at[0] != 0));
+  /* An unshaped field holds a dynamic handle, which is already the double a
+     value of it is. Reading its word as a pointer named nothing. */
+  if (strcmp(kind, "ref<any>") == 0) {
+    double held = 0;
+    memcpy(&held, at, sizeof held);
+    return held;
+  }
   if (strcmp(kind, "text") == 0) {
     /* A text field is the pointer to the bytes it names. A literal written by
        the source was never registered, so the pointer names no entry: the

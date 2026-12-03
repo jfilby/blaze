@@ -792,6 +792,79 @@ test("`in` on a union reads the arm the value is", async () => {
   assert.equal(output.trim(), "no|7");
 });
 
+test("a union lays one field name out once when two arms write different types", async () => {
+  // `index` is a text in a `fill` statement and a value in a `setElement` one.
+  // The union layout has one offset for the field, so the value both fit in is
+  // the dynamic one: the arm the tag names decides how the read is converted.
+  const output = await agreesWithNode([
+    "type Item = { k: `text`; data: string } | { k: `record`; data: { n: number } };",
+    "function pick(flag: boolean): Item {",
+    "  if (flag) return { k: `text`, data: `hello` };",
+    "  return { k: `record`, data: { n: 5 } };",
+    "}",
+    "export function demo(): string {",
+    "  const text = pick(true);",
+    "  const record = pick(false);",
+    "  const first = text.k === `text` ? text.data : `none`;",
+    "  const second = record.k === `record` ? `${record.data.n}` : `none`;",
+    "  return `${first}|${second}`;",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "hello|5");
+});
+
+test("a union of a class and a bigint is a value typeof names at run time", async () => {
+  // The class arm is a pointer and the bigint is four limbs, so the two are
+  // held as the dynamic value. The boxed bigint keeps the kind `typeof`
+  // answers, and a read in the bigint arm parses the digits back into limbs.
+  const output = await agreesWithNode([
+    "class Held { n = 1; }",
+    "function pick(flag: boolean): Held | bigint {",
+    "  if (flag) return 7n;",
+    "  return new Held();",
+    "}",
+    "export function demo(): string {",
+    "  const a = pick(true);",
+    "  if (typeof a !== `bigint`) return `wrong`;",
+    "  return a === 7n ? `big` : `wrong`;",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n"), {}, "c");
+  assert.equal(output.trim(), "big");
+});
+
+test("JSON.stringify boxes the list it is handed", async () => {
+  // A list is a block pointer, not the handle the runtime reads: the value
+  // crosses to the dynamic argument as the block boxed element by element.
+  const output = await agreesWithNode([
+    "function demo(): string {",
+    "  const words = [`a`, `b`];",
+    "  return JSON.stringify(words);",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n"), {}, "c");
+  assert.equal(output.trim(), '["a","b"]');
+});
+
+test("a bigint in a file whose values fit the machine word is the machine word", async () => {
+  // `BigInt(value)` and the `1n` beside it are both the `i64` the file's
+  // bigints are: the field and the shift are one width.
+  const output = await agreesWithNode([
+    "function has(value: number): boolean {",
+    "  let bits = 0n;",
+    "  bits |= 1n << BigInt(value);",
+    "  return (bits & (1n << BigInt(value))) !== 0n;",
+    "}",
+    "console.log(`${has(3)} ${has(63)}`);",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "true true");
+});
+
 test("a call to a function another module declares answers what it says", async () => {
   // A runtime import binds a name, and the function is compiled by the module
   // that writes it. The graph reads that module, so the call answers the

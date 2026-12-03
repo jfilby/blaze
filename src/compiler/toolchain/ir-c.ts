@@ -121,6 +121,11 @@ function declaredType(type: SemanticType | null): string {
   return cDeclarationType(type);
 }
 
+/** True for a type C carries as one pointer. */
+function pointerForm(type: SemanticType | null): boolean {
+  return type !== null && (isTextType(type) || isReference(type) || isSequence(type));
+}
+
 /**
  * The text of the zero a value of this type compares against.
  *
@@ -1503,20 +1508,21 @@ class FunctionEmitter {
       // index of a value some other part of the program registered.
       const value = (fieldOf(call,"args") as SemanticValue[])[0];
       const valueType = fieldOf(value,"type") as SemanticType;
-      const raw = this.expression(value, null, depth);
       if (isReference(valueType) && fieldOf(valueType,"name") !== undefined) {
         const promised = String(fieldOf(value,"k")) === "call" &&
           String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value";
+        const raw = this.expression(value, null, depth);
         const held = promised ? raw : `blaze_value_ref((void*)(${raw}))`;
         return `${RUNTIME_NAME}_json_object(${held}, 0.0)`;
       }
+      // Everything else crosses to the runtime the way any use of an unshaped
+      // reference does: a list is the block boxed element by element, and a
+      // text or number is boxed as itself. Reading only the argument's
+      // declared type left a `text[]` handed over as its raw block pointer.
+      const dynamic: SemanticType = { kind: "ref", of: null };
       const written =
         String(fieldOf(value,"k")) === "nothing" ? `${RUNTIME_NAME}_box_null()`
-          : this.dynamicHandleValue(value) ? raw
-            : isTextType(valueType) || String(fieldOf(value,"k")) === "text" ? `${RUNTIME_NAME}_box_string(${raw})`
-              : isBoolean(valueType) ? `${RUNTIME_NAME}_box_bool(${raw} ? 1 : 0)`
-                : isNumber(valueType) ? `${RUNTIME_NAME}_box_number(${raw})`
-                  : raw;
+          : this.expression(value, dynamic, depth);
       // A text is a C string at this point, which the runtime takes directly;
       // the boxed form is a handle and `value_from_text` does not read one.
       // A boxed text is a dynamic string the JSON writer reads as text; a
@@ -2086,6 +2092,13 @@ class FunctionEmitter {
   private expression(value: SemanticValue, as: SemanticType | null, depth: number): string {
     if (String(fieldOf(value,"k")) === "select") return this.selectExpression(value as SemanticValue & { k: "select" }, as, depth);
     let written = this.raw(value, depth);
+    // A block service states the element type of the block it answers, but
+    // the C it returns is the pointer the runtime allocated: a text block is
+    // `char**`, and a local read as one is `const char**`. The read is the
+    // cast between the two pointers.
+    if (as !== null && String(fieldOf(value,"k")) === "call" && isSequence(as) && isSequence(fieldOf(value,"type"))) {
+      written = `(${declaredType(as)})(uintptr_t)(${written})`;
+    }
     // A local's read can be typed by its use, but its declaration is what says
     // how the value is represented in C. Conversions must follow the slot (a
     // dynamic handle stored under a name read as text), not relabel the read.
@@ -2150,11 +2163,11 @@ class FunctionEmitter {
       // declaration is what says how the value is carried.
       if (isWideType(carried)) {
         // A wide number is four limbs and not the one word the number boxer
-        // takes. Its decimal text is the handle a dynamic value holds, which is
-        // also what a module cell keeps for it.
+        // takes. It is boxed under the bigint kind, which carries the decimal
+        // for `typeof` and for the read back into limbs.
         const tmp = this.temporary("blaze_wide_box");
         const wide = String(fieldOf(carried,"name")) === "i256" ? "blaze_i256" : "blaze_u256";
-        const box = String(fieldOf(carried,"name")) === "i256" ? `${RUNTIME_NAME}_box_i256_text` : `${RUNTIME_NAME}_box_u256_text`;
+        const box = String(fieldOf(carried,"name")) === "i256" ? `${RUNTIME_NAME}_box_i256` : `${RUNTIME_NAME}_box_u256`;
         return `({ ${wide} ${tmp} = ${written}; ${box}(&${tmp}); })`;
       }
       if (isTextType(carried) || String(fieldOf(value, "k")) === "text") {
@@ -2191,6 +2204,21 @@ class FunctionEmitter {
     // not converted.
     if (fromDynamic && as !== null && isTextType(as)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
     if (fromDynamic && as !== null && isBoolean(as)) return `(${RUNTIME_NAME}_to_number(${written}) != 0.0)`;
+    // A dictionary key may be a number read as the text that spells it: the
+    // contract says a number is convertible to text, and the runtime renders
+    // the value the same way an interpolation does.
+    if (as !== null && isTextType(as) && isNumber(carried) && !isTextType(carried)) {
+      return `${RUNTIME_NAME}_to_text(blaze_value_number(${written}))`;
+    }
+    if (as !== null && isTextType(as) && isBoolean(carried)) {
+      return `${RUNTIME_NAME}_to_text(blaze_value_boolean(${written} ? 1 : 0))`;
+    }
+    // A text and a reference are one pointer at a use that says either. A
+    // union field shared by arms with different pointer types is exactly that,
+    // and the cast keeps the bits the writing arm meant.
+    if (as !== null && pointerForm(as) && pointerForm(carried) && declaredType(as) !== declaredType(carried)) {
+      return `(${declaredType(as)})(uintptr_t)(${written})`;
+    }
     if (as === null || isTextType(carried) || isTextType(as)) {
       // A string a use reads as a number is the number its text states: the
       // language reads the '+text' written in front of one as the number it
@@ -2226,6 +2254,12 @@ class FunctionEmitter {
       // direction. A cast straight from a double is not a C conversion.
       return `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
     }
+    // A loop over a value the read could not shape declares its element at the
+    // number the dynamic handle is; a use that knows the element is a record
+    // reads the handle back as the pointer it carries.
+    if (isNumber(carried) && !isWideType(carried) && isReference(as)) {
+      return `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
+    }
     // A reference read at a number is the address it is. The runtime's handles
     // are the doubles their addresses say, so a layout question a value the
     // read could not shape is asked of a record is asked with this.
@@ -2236,6 +2270,21 @@ class FunctionEmitter {
         : `(${declaredType(as)})(${written})`;
     }
     if (isReference(carried) && isReference(as)) return `(${declaredType(as)})(uintptr_t)(${written})`;
+    // Two sequences are the same block of machine words; only the element type
+    // an arm wrote differs, as the empty list a context gives an element type
+    // differs from the list it stands beside. Reading the block at the use's
+    // element pointer is the cast between two pointers to elements of one
+    // width, not a conversion of the words.
+    if (as !== null && isSequence(as) && isSequence(carried) && declaredType(as) !== declaredType(carried)) {
+      return `(${declaredType(as)})(uintptr_t)(${written})`;
+    }
+    // A union arm and the layout a shared field was written at may disagree
+    // about which pointer the one word is: `SemanticStatement`'s `index` is a
+    // text for a `fill` and a value reference for a `setElement`, and the arm
+    // that is read says which. Both are pointers, so the read is the cast.
+    if (pointerForm(as) && pointerForm(carried)) {
+      return `(${declaredType(as)})(uintptr_t)(${written})`;
+    }
     return written;
   }
 
@@ -2400,8 +2449,41 @@ class FunctionEmitter {
         return this.call(fieldOf(value,"call"), depth);
       case "newObject":
         return this.buildObject(value as SemanticValue & { k: "newObject" });
-      case "loadField":
-        return `((struct ${fieldOf(value,"layout")}*)(uintptr_t)(${this.objectPointer(fieldOf(value,"object") as SemanticValue, depth)}))->${cMemberName(fieldOf(value,"field"))}`;
+      case "loadField": {
+        const layout = String(fieldOf(value,"layout"));
+        const field = String(fieldOf(value,"field"));
+        const member = cMemberName(field);
+        const object = this.objectPointer(fieldOf(value,"object") as SemanticValue, depth);
+        const declared = this.declaredField(layout, field);
+        const read = fieldOf(value,"type") as SemanticType;
+        // A field the layout holds as the dynamic word may be a text, a list
+        // or a record in the object the pointer really names. The record
+        // carries its descriptor, so the read by name is what knows which;
+        // reading the cast's word directly kept a list pointer in a double.
+        if (declared !== null && String(fieldOf(declared,"kind")) === "ref" &&
+            fieldOf(declared,"of") === null && fieldOf(declared,"name") === undefined) {
+          const held = this.temporary("blaze_dynamic_object");
+          return `({ struct ${layout}* ${held} = (struct ${layout}*)(uintptr_t)(${object}); ${RUNTIME_NAME}_object_get_from_handle(${RUNTIME_NAME}_handle_of_pointer((void*)(${held})), ${cStringLiteral(field)}); })`;
+        }
+        // A field the layout wrote at a machine whole, read by a use that says
+        // it is wide, is widened by the kernel. Relabelling the read left the
+        // narrow field's bytes in the wide value: `integer.low` is an `i64`
+        // and the comparison beside it is `u256`, and a negative bound is its
+        // sign extended over the four limbs.
+        if (declared !== null && isWideType(read) && isNumber(declared) && !isWideType(declared)) {
+          const wide = String(fieldOf(read,"name")) === "i256" ? "blaze_i256" : "blaze_u256";
+          const out = this.temporary("blaze_wide_field");
+          const held = this.temporary("blaze_field");
+          if (String(fieldOf(read,"name")) === "i256") {
+            return `({ ${wide} ${out}; ${RUNTIME_NAME}_i256_from_i64(&${out}, (int64_t)(((struct ${layout}*)(uintptr_t)(${object}))->${member})); ${out}; })`;
+          }
+          if (isInteger(declared) && !isUnsigned(declared)) {
+            return `({ const int64_t ${held} = (int64_t)(((struct ${layout}*)(uintptr_t)(${object}))->${member}); const uint64_t ${out}_high = ${held} < 0 ? UINT64_MAX : 0; ${wide} ${out}; ${RUNTIME_NAME}_u256_from_u64x4(&${out}, (uint64_t)${held}, ${out}_high, ${out}_high, ${out}_high); ${out}; })`;
+          }
+          return `({ ${wide} ${out}; ${RUNTIME_NAME}_u256_from_u64(&${out}, (uint64_t)(((struct ${layout}*)(uintptr_t)(${object}))->${member})); ${out}; })`;
+        }
+        return `((struct ${layout}*)(uintptr_t)(${object}))->${member}`;
+      }
       case "global": {
         const slot = fieldOf(value, "slot");
         if (typeof slot !== "number") throw new Error(`a global without a resolved slot: ${String(fieldOf(value, "id"))}`);
@@ -2435,7 +2517,12 @@ class FunctionEmitter {
         const base = this.raw(of, depth);
         const localBase = String(fieldOf(of,"k")) === "local";
         const baseName = localBase ? base : this.temporary("blaze_base");
-        const baseDeclaration = localBase ? "" : `${declaredType(ofType)} ${baseName} = ${base}; `;
+        // The call a block comes from answers the pointer the runtime
+        // allocated — `char**` for a text block — while the IR names the
+        // element type it is read at. The temporary is the declared pointer,
+        // and binding it is the cast.
+        const declaredBase = localBase ? base : `(${declaredType(ofType)})(uintptr_t)(${base})`;
+        const baseDeclaration = localBase ? "" : `${declaredType(ofType)} ${baseName} = ${declaredBase}; `;
         const indexName = this.temporary("blaze_index");
         const index = this.expression(fieldOf(value,"index"), USIZE, depth);
         const indexDeclaration = `size_t ${indexName} = (size_t)(${index}); `;
@@ -2502,7 +2589,10 @@ class FunctionEmitter {
           const zero = this.temporary("blaze_wide_zero");
           return `({ ${wide} ${held} = ${this.raw(operand, depth)}; const ${wide} ${zero} = (${wide}){0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL}; ${RUNTIME_NAME}_${signed ? "i256" : "u256"}_equal(&${held}, &${zero})${fieldOf(value,"negate") ? " == 0" : " != 0"}; })`;
         }
-        return `((${this.raw(operand, depth)}) ${fieldOf(value,"negate") ? "!=" : "=="} ${absenceOf(type)})`;
+        // The operand crosses the same conversion a use makes: a call the
+        // runtime answers as a handle is a pointer when its IR type names a
+        // record, and comparing the raw double with NULL is not C.
+        return `((${this.expression(operand, type, depth)}) ${fieldOf(value,"negate") ? "!=" : "=="} ${absenceOf(type)})`;
       }
       case "unary": {
         const operand = this.expression(fieldOf(value,"operand"), fieldOf(value,"type"), depth);
@@ -2772,9 +2862,18 @@ class FunctionEmitter {
       }
     });
     const slot = this.temporary("blaze_closure");
+    // A call through a field the read typed as text is a closure the pair
+    // layout held one word wide: the text pointer is the handle's bits, and
+    // the call reads them back as the number the runtime handed over.
+    let callable = this.raw(through, depth);
+    if (isTextType(fieldOf(through,"type"))) {
+      const bits = this.temporary("blaze_closure_bits");
+      const handle = this.temporary("blaze_closure_handle");
+      callable = `({ const char* ${bits} = ${callable}; double ${handle}; memcpy(&${handle}, &${bits}, sizeof ${handle}); ${handle}; })`;
+    }
     const forwarded = args.length === 0 ? "" : `, ${args.join(", ")}`;
     return (
-      `({ blaze_fn_closure_t *${slot} = ${this.closurePointer(this.raw(through, depth))}; ` +
+      `({ blaze_fn_closure_t *${slot} = ${this.closurePointer(callable)}; ` +
       `((${declaredType(fieldOf(call,"returns"))} (*)(${types.join(", ")}))${slot}->code)(blaze_value_ref((void*)(${slot}))${forwarded}); })`
     );
   }

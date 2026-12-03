@@ -323,6 +323,10 @@ function widePairProblem(left: SemanticValue, right: SemanticValue, result: Sema
     if ((isWideType(left.type) && dynamic(right.type)) || (isWideType(right.type) && dynamic(left.type))) return null;
     return `a ${typeText(left.type)} and a ${typeText(right.type)} are read as a ${typeText(result)}, and a wide number is not a machine word`;
   }
+  // A dynamic value beside a wide number is read at the wide width: the
+  // runtime holds the whole, and a `typeof x === "bigint"` arm is that value.
+  const dynamicOperand = (t: SemanticType): boolean => t.kind === "ref" && t.of === null && t.name === undefined;
+  if ((isWideType(left.type) && dynamicOperand(right.type)) || (isWideType(right.type) && dynamicOperand(left.type))) return null;
   // The left side is the value being operated on and the right one is the
   // value it is operated with, except in a shift, where the right one is a
   // count of bits: that is the machine word the source wrote the shift by, and

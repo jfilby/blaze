@@ -228,6 +228,13 @@ export interface FunctionDefinition {
   /** The function reads the arguments the program was given. */
   readsArgv: boolean;
   /**
+   * True when the file's bigints are the wide carrier. A `bigint` the file
+   * annotates and a `BigInt(x)` it calls are then one width: the layout pass
+   * lays a `bigint` field out as the wide number, and the call has to answer
+   * the same width the field holds.
+   */
+  wideBigint?: boolean;
+  /**
    * Every call the body makes, in the order it first makes each, with the
    * strategy the outline chose for it.
    */

@@ -1413,6 +1413,13 @@ class FunctionBody {
         if (literal !== null && (literal > I64_MAX || literal < I64_MIN)) {
           return { value: { k: "const", type: U256, text: String(fieldOfValue(expression, "text")) }, inferred: asType(U256) };
         }
+        // A bigint held in a dynamic value keeps the kind `typeof` answers:
+        // the machine word a number and a narrow bigint share cannot say
+        // which one it is, so the union arm boxes four limbs.
+        if (literal !== null && expect !== null && expect.kind === "type" &&
+            expect.type.kind === "ref" && expect.type.of === null && expect.type.name === undefined) {
+          return { value: { k: "const", type: U256, text: String(fieldOfValue(expression, "text")) }, inferred: asType(U256) };
+        }
         return { value: { k: "const", type: I64, text: String(fieldOfValue(expression, "text")) }, inferred: asType(I64) };
       }
       case "ident": {
@@ -2672,8 +2679,15 @@ class FunctionBody {
     // A dynamic operand — a field read off a value the source did not type —
     // is read at the number the runtime holds in it, so an add or a product
     // over it is a number operation rather than one over two references.
-    const leftNumber = this.asNumber(fieldOfValue(left, "value") as SemanticValue);
-    const rightNumber = this.asNumber(fieldOfValue(right, "value") as SemanticValue);
+    // A dynamic operand beside a wide result is read at the wide width, not
+    // converted to a double first: the runtime value is the whole the kernel
+    // takes. Converting it to a number and then widening that is one width too
+    // late, and a `typeof x === "bigint"` arm is exactly this value.
+    const dynamicType = (t: SemanticType): boolean => t.kind === "ref" && t.of === null && t.name === undefined;
+    const leftRaw = fieldOfValue(left, "value") as SemanticValue;
+    const rightRaw = fieldOfValue(right, "value") as SemanticValue;
+    const leftNumber = isWideType(type) && dynamicType(leftRaw.type) ? leftRaw : this.asNumber(leftRaw);
+    const rightNumber = isWideType(type) && dynamicType(rightRaw.type) ? rightRaw : this.asNumber(rightRaw);
     const leftWide = this.wideOperand(leftNumber, type, line);
     // A shift's right side is the machine word of count, not the shifted
     // value's width: it is read as one above and is not widened with it.
@@ -3390,6 +3404,14 @@ class FunctionBody {
     // them refuses every short-circuit operator over a condition.
     if (isBoolean(left) && isBoolean(right)) return left;
     if (isText(left) && isText(right)) return TEXT;
+    // A dynamic value beside a wide number is the wide number: the runtime
+    // value is the whole the kernel reads, as a `typeof x === "bigint"` guard
+    // leaves the name. Reading the dynamic side as a double would pair two
+    // widths no backend has one operation for.
+    const dynamic = (type: SemanticType): boolean =>
+      type.kind === "ref" && type.of === null && type.name === undefined;
+    if (dynamic(left) && isWideType(right)) return right;
+    if (dynamic(right) && isWideType(left)) return left;
     const number = commonNumber(left, right);
     if (number !== null) return number;
     // Two arrays of one element type are one array, and a conditional of two

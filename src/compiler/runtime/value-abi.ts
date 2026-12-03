@@ -31,6 +31,10 @@ export const HANDLE_KINDS = {
   boolean: 8,
   nil: 9,
   dictionary: 10,
+  /* A wide whole number the value model holds. It is registered by the
+     decimal text the limbs write, but the kind is what `typeof` answers and
+     what reads it back as four limbs rather than as a string. */
+  bigint: 11,
 } as const;
 
 /** What an external value owns. A resource entry carries the same number. */

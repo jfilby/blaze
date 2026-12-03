@@ -75,6 +75,7 @@ import {
   collectionOfType,
   elementOfType,
   fieldOfType,
+  mergeUnionField,
   promisePayloadText,
   resolveAnnotation,
   resolveTypeName,
@@ -599,12 +600,7 @@ function withoutTag(shape: ResolvedType & { kind: "record" }, field: string, lit
   for (const member of rest) {
     if (member.kind !== "record") continue;
     for (const [name, declared] of fieldOf(member, "fields")) {
-      if (fields.has(name)) continue;
-      fields.set(name, {
-        type: declared.type,
-        optional: true,
-        ...(declared.literal === undefined ? {} : { literal: declared.literal }),
-      });
+      mergeUnionField(fields, name, declared);
     }
     if (member.index !== null) index = member.index;
   }
@@ -4053,6 +4049,15 @@ class TypeScriptParser {
   /** The map or the set each name of the function holds, when it holds one. */
   private valueCollections = new Map<string, CollectionValue>();
   /**
+   * The collection a class field's initialiser writes.
+   *
+   * `private seen = new Map<string, number>()` names no type on the field, so
+   * a method that reads `this.seen` has only the initialiser to say the field
+   * is a dictionary: without it the field was the handle's number and a
+   * `for (const [k, v] of this.seen)` walked it as an array of pairs.
+   */
+  private classFieldCollections = new Map<string, CollectionValue>();
+  /**
    * The entry a dictionary read is, by the expression the read lowered to.
    *
    * `t[k]` on a dictionary is a call that reads one entry, and the write
@@ -4813,6 +4818,12 @@ class TypeScriptParser {
         const scanned = this.constantCollection(value.name);
         if (scanned !== null) return scanned;
       }
+    }
+    if (value.k === "member" && value.base.k === "ident" &&
+        (value.base.name === "this" || value.base.name === this.selfName) &&
+        this.currentClass !== null) {
+      const known = this.classFieldCollections.get(`${this.currentClass.name}.${value.field}`);
+      if (known !== undefined) return known;
     }
     if (value.k === "call") {
       const answered = this.declaredCollections.get(value.name);
@@ -6279,6 +6290,11 @@ class TypeScriptParser {
           this.shapeForName(String(fieldOf(field, "typeName"))),
         ),
       );
+      // A field's annotation may name no type and its initialiser may still
+      // write a map or a set. The read records it here so a method that walks
+      // the field knows which collection it is.
+      const fieldCollection = this.collectionOfExpression(value);
+      if (fieldCollection !== null) this.classFieldCollections.set(`${info.name}.${fieldName}`, fieldCollection);
       body[body.length] = { kind: "memberAssign", base: instance, field: fieldName, op: "=", value, line: Number(fieldOf(field, "line")) };
     }
     const constructorSource = own ?? (fieldOfOptional(inherited, "body") as ClassMethod | null | undefined) ?? null;
@@ -8717,6 +8733,15 @@ class TypeScriptParser {
       else if (text === ">>>") depth -= 3;
       else if (depth === 0 && (text === "&" || text === "extends" || text === "?")) return ANY_TYPE;
     }
+    // A union that names a wide whole number beside something that is not one
+    // is a value the read cannot hold at either member: `Held | bigint` is a
+    // record pointer in one arm and four limbs in the other. The value is the
+    // dynamic one, and the `typeof` guard the source writes decides which arm
+    // it is. A union of two numbers is still the wider number below.
+    const wide = new Set(["bigint", "i256", "u256"]);
+    const numeric = new Set(["number", "bigint", "i256", "u256"]);
+    const written = members.map((member) => String(this.tokens[member.start]?.text ?? ""));
+    if (written.some((member) => wide.has(member)) && !written.every((member) => numeric.has(member))) return ANY_TYPE;
     // A union is held at the one member that holds both, as `number | bigint`
     // is the bigint: the wider numeric member, and otherwise the first one.
     let name = first.text;
@@ -26593,6 +26618,7 @@ export const typeScriptFrontend: Frontend = {
         allocates: usage.allocates,
         prints: usage.prints,
         readsArgv: usage.readsArgv,
+        wideBigint: analysis.wideBigint === true,
       },
       input,
     });

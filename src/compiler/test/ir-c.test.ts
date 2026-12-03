@@ -355,7 +355,7 @@ test("the C code removes a tree and copies a file", async () => {
             returns: "f64",
           },
           args,
-          argTypes: args.map(() => TEXT),
+          argTypes: args.map((_, at) => at === 1 && callee === "removePath" ? F64 : TEXT),
           returns: F64,
           effects: [],
           ownership: "none",

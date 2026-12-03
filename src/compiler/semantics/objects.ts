@@ -300,6 +300,13 @@ class BodyTypes {
    * the layout pass laid out, which is what this asks.
    */
   private readonly layoutField: ((layout: string, field: string) => Inferred | null) | null;
+  /**
+   * True when the file's bigints are the wide carrier. A literal then fills a
+   * four-limb field even when its value fits a machine word: the declaration
+   * says the field is wide, and a layout that wrote the literal narrow would
+   * hand the wide comparison beside it a machine word.
+   */
+  private readonly wideBigint: boolean;
 
   constructor(
     path: string,
@@ -308,12 +315,14 @@ class BodyTypes {
     callees: Map<string, TypeExpr>,
     table: TypeTable | null = null,
     layoutField: ((layout: string, field: string) => Inferred | null) | null = null,
+    wideBigint = false,
   ) {
     this.path = path;
     this.functionName = functionName;
     this.callees = callees;
     this.table = table;
     this.layoutField = layoutField;
+    this.wideBigint = wideBigint;
     for (const param of params) this.environment.set(fieldOf(param,"name"), { kind: "type", type: fieldOf(param,"type") });
   }
 
@@ -528,7 +537,7 @@ class BodyTypes {
         return { kind: "type", type: fieldOf(expression,"boolean") ? BOOL : F64 };
       case "bigint": {
         const trimmed = fieldOf(expression,"text").trim();
-        return { kind: "type", type: fitsMachineWord(trimmed) ? I64 : { kind: "primitive", name: "u256" } };
+        return { kind: "type", type: this.wideBigint || !fitsMachineWord(trimmed) ? { kind: "primitive", name: "u256" } : I64 };
       }
       case "null":
         return { kind: "type", type: ANY_REF };
@@ -1899,6 +1908,7 @@ export function resolveObjects(
           const known = shapeFields(shape).find((entry) => String(fieldOf(entry,"name")) === field);
           return known === undefined ? null : fieldOf(known,"value") as Inferred;
         },
+        fieldOf(definition,"wideBigint") === true,
       );
       const statements = fieldOf(definition,"statements") as Statement[];
       body.statements(statements);
@@ -1921,6 +1931,11 @@ export function resolveObjects(
     // bound the value to, and a traversal that reads a field through a name bound
     // before the fold would look the old key up and find nothing.
     remapped = uniteShapes(shapes);
+    // A declaration's layout is the authority on the fields a value of it
+    // holds. A body literal padded from the declaration is the same key, and
+    // folding that key onto a narrower literal would undo the dynamic field
+    // the union shares: the declaration keeps the key it was read at.
+    for (const key of declaredShapes.keys()) if (remapped.has(key)) remapped.set(key, key);
     for (const [key, root] of remapped) {
       if (key !== root) foldedKeys.set(key, root);
     }
@@ -1995,8 +2010,10 @@ export function resolveObjects(
     }
   }
   // A declaration's shape is not a literal a body wrote, so the rounds do not
-  // keep it: a type nothing constructs is still a layout the reads name.
-  for (const [key, shape] of declaredShapes) if (!shapes.has(key)) shapes.set(key, shape);
+  // keep it: a type nothing constructs is still a layout the reads name. It
+  // replaces a literal shape of the same key rather than deferring to it: the
+  // declaration is what a field of the type is read as.
+  for (const [key, shape] of declaredShapes) shapes.set(key, shape);
   for (const key of shapes.keys()) if (!names.has(key)) names.set(key, `Object${names.size + 1}`);
   // A shape no body of the last round wrote is a shape an earlier round read
   // with an answer it did not yet have: it is not an object the program has.
