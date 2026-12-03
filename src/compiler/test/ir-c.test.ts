@@ -1030,6 +1030,38 @@ test("a shaped handle stored in a dynamic field is boxed from its pointer", asyn
   assert.equal(await lowered(fn, (name) => `printf("%g\\n", ${name}(0.0));`), "1\n");
 });
 
+test("a pointer-or-handle bridge read at a number keeps its dynamic word", async () => {
+  // The bridge answers an address for a record and a handle for a dictionary,
+  // both as the double a dynamic value is. Boxed through `(void*)`, the double
+  // is not a C conversion at all, and the record's field read then takes the
+  // address of a number rather than the dynamic value that names it.
+  const ANY: SemanticType = { kind: "ref", of: null };
+  const CONTRACT: SemanticType = { kind: "ref", of: null, name: "Contract" };
+  const objects: Record<string, ObjectLayout> = {
+    Contract: { name: "Contract", fields: [{ name: "name", type: "text", offset: 0 }], size: 8, align: 8 },
+  };
+  const bridged: SemanticValue = {
+    k: "call",
+    type: CONTRACT,
+    call: {
+      callee: "blaze_rt_pointer_or_handle",
+      builtin: true,
+      signature: { name: "blaze_rt_pointer_or_handle", symbol: "blaze_rt_pointer_or_handle", params: [{ name: "handle", type: "f64" }], returns: "ref<any>" },
+      args: [{ k: "local", type: ANY, name: "unit" }],
+      argTypes: [F64],
+      returns: CONTRACT,
+      effects: [],
+      ownership: "none",
+      retain: false,
+    },
+  };
+  const fn = subject(F64, handsBack(bridged), [{ kind: "value", name: "unit", mutable: false, type: ANY }], objects);
+  const c = generateFunctionC(fn);
+  assert.doesNotMatch(c, /blaze_value_ref\(\(void\*\)\(blaze_rt_pointer_or_handle/);
+  assert.match(c, /return blaze_rt_pointer_or_handle\(/);
+  assert.equal(await lowered(fn, (name) => `printf("%.17g", ${name}(0.0));`), "0");
+});
+
 test("a text slice builtin lowers to the runtime slice", async () => {
   // Indexing a text is lowered by the resolver to the runtime's slice, not to
   // the source's `text.slice`, so the C backend has to know the service even
