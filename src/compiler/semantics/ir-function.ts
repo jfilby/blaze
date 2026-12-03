@@ -2023,8 +2023,19 @@ class FunctionBody {
         ? (fieldOfValue(layout, "fields") as readonly { name: string; type: string }[]).find((one) => one.name === field)
         : undefined;
       if (declared !== undefined) {
-        const type = parseType(String(fieldOfValue(declared, "type")));
+        const declaredType = String(fieldOfValue(declared, "type"));
         const object = fieldOfValue(base, "value") as SemanticValue;
+        // The layout's field type is the one the object pass settled on. A use
+        // that asks for another type is asking the record it actually holds, as
+        // the name `fieldOf` says: the layout named for the field was only one
+        // record with a field of that name, and the value may be another. The
+        // runtime's descriptor answers the field the record was laid out with.
+        if (expect !== null && !holds(declaredType, expect)) {
+          const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: field as string }] };
+          const read = fieldOfValue(this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF), "value") as SemanticValue;
+          return { value: this.readAs(read, this.typeOf(expect, line)), inferred: expect };
+        }
+        const type = parseType(declaredType);
         const read: SemanticValue = { k: "loadField", type, object, layout: named as string, field: field as string };
         return { value: read, inferred: asType(type) };
       }
