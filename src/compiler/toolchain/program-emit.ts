@@ -860,7 +860,7 @@ class ProgramEmitter {
           (fieldOf(this.target, "assignField") as (...args: any[]) => any).call(this.target,
             this.expression(fieldOf(statement, "object") as SemanticValue, fieldOf(fieldOf(statement, "object"), "type") as SemanticType),
             String(fieldOf(statement, "layout")),
-            (fieldOf(this.target, "escape") as (...args: any[]) => any).call(this.target, String(fieldOf(statement, "field"))),
+            String(fieldOf(statement, "field")),
             this.expression(fieldOf(statement, "value") as SemanticValue, fieldOf(fieldOf(statement, "value"), "type") as SemanticType),
           ),
         );
@@ -1382,7 +1382,7 @@ class ProgramEmitter {
         for (const field of fieldOf(value, "fields") as readonly { readonly name: string; readonly value: SemanticValue }[]) {
           const held = fieldOf(field, "value") as SemanticValue;
           fields[fields.length] = {
-            field: String(this.target.escape(String(fieldOf(field, "name")))),
+            field: String(fieldOf(field, "name")),
             name: String(fieldOf(field, "name")),
             value: this.expression(held, fieldOf(held, "type") as SemanticType),
           };
@@ -1395,7 +1395,7 @@ class ProgramEmitter {
         return String((fieldOf(this.target, "field") as (...args: any[]) => any).call(this.target,
           this.expression(fieldOf(value, "object") as SemanticValue, fieldOf(fieldOf(value, "object"), "type") as SemanticType),
           String(fieldOf(value, "layout")),
-          (fieldOf(this.target, "escape") as (...args: any[]) => any).call(this.target, String(fieldOf(value, "field"))),
+          String(fieldOf(value, "field")),
         ));
       case "toText": {
         const of = fieldOf(value, "of") as SemanticValue;

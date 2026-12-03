@@ -836,6 +836,19 @@ test("a union of a class and a bigint is a value typeof names at run time", asyn
   assert.equal(output.trim(), "big");
 });
 
+test("a field named with a C keyword is written in the program body", async () => {
+  // The driver's object writer escapes a member name once; the program body
+  // used to escape it before handing it over, which made `short` a member
+  // named after its own escape.
+  const output = await agreesWithNode([
+    "interface Opt { type: string; short: string }",
+    "const opts = { help: { type: `boolean`, short: `h` } };",
+    "console.log(`${opts.help.short}`);",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "h");
+});
+
 test("a record passed to a Record parameter is read by key", async () => {
   // `Record<string, T>` is the dictionary handle; a compiled record passed
   // there is the same pointer carried as a handle, and the dictionary
