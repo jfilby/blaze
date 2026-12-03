@@ -253,8 +253,12 @@ export function cEscape(name: string, reserved: Readonly<Record<string, true>>):
  * the ELF name too; an asm label back to the raw source name would let `rename`
  * capture libc or let `blaze_rt_*` capture the runtime at link time.
  */
+// The headers are the same for every symbol of a build, so their names are
+// collected once beside the keywords rather than once per function.
+const SYMBOL_RESERVED: Readonly<Record<string, true>> = { ...C_KEYWORDS, ...cHeaderNames() };
+
 export function cSymbolName(symbol: string): string {
-  return cEscape(symbol, { ...C_KEYWORDS, ...cHeaderNames() });
+  return cEscape(symbol, SYMBOL_RESERVED);
 }
 
 /** Kept for callers that used to append a raw-symbol asm label. */
@@ -268,8 +272,14 @@ export function cSymbolLabel(_symbol: string): string {
  * does not collide with `long_`. Typedefs remain available as member names,
  * while keywords and header macros do not.
  */
+// The names a member may not take are the language keywords and the C macros,
+// and they are the same for every field of every object. Building that table
+// once rather than per field is what makes writing the layouts of a whole
+// program linear in its fields: the self-build's object tables are megabytes.
+const MEMBER_RESERVED: Readonly<Record<string, true>> = { ...C_KEYWORDS, ...cMacroNames() };
+
 export function cMemberName(name: string): string {
-  return cEscape(name, { ...C_KEYWORDS, ...cMacroNames() });
+  return cEscape(name, MEMBER_RESERVED);
 }
 
 /**

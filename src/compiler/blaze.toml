@@ -8,6 +8,10 @@ mode = "debug"
 # fixed point's oracle. The delivered compiler is still checked by stage 2.
 verifyCandidates = false
 benchmarkCandidates = false
+# The delivered compiler is checked by stage 2, not by running it against the
+# Node source here. Program verification also keeps the build on one process:
+# the worker path is taken only when the program is delivered unchecked.
+verifyProgram = false
 # Keep lowered objects in a permanent content-addressed cache. The key is the
 # generated C and its compile flags, not the review fingerprint, so a frontend
 # or IR edit reuses every function whose object did not change.
