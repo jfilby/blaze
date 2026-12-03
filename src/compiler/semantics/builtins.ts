@@ -206,6 +206,7 @@ function builtinTable(): Map<string, BuiltinSignature> {
   table.set("blaze_rt_object_set_from_handle", { params: [F64, TEXT, F64], returns: { kind: "ref", of: null }, arity: 3 });
 
   table.set("blaze_pointer_of_handle", { params: [F64], returns: ANY, arity: 1 });
+  table.set("blaze_rt_pointer_or_handle", { params: [F64], returns: ANY, arity: 1 });
 
   table.set("blaze_rt_dict_len", { params: [F64], returns: F64, arity: 1 });
 
