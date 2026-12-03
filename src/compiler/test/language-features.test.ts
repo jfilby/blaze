@@ -890,6 +890,24 @@ test("a Record literal in a function builds its values at the record they name",
   assert.equal(output.trim(), "help");
 });
 
+test("a function named for a POSIX call does not capture the runtime's call", async () => {
+  // The runtime's file services call `stat` by its bare name. A source function
+  // called `stat` must keep a C name of its own, or `blaze_rt_file_exists` calls
+  // the source function and the source function the file service, forever.
+  const source = [
+    "function stat(path: string): boolean {",
+    "  return fs.existsSync(path);",
+    "}",
+    "console.log(stat(`/etc/passwd`) ? `yes` : `no`);",
+    "console.log(stat(`/definitely/not/there/blaze`) ? `yes` : `no`);",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, "yes\nno\n");
+});
+
 test("a list a call answers is handed to a function with its length", async () => {
   // The driver passes the pointer and the hidden length. A call has no name
   // whose length sidecar exists, so the length is the count the block's header

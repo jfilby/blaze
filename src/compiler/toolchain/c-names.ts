@@ -122,6 +122,60 @@ export function cHeaderNames(): Record<string, true> {
     "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal", "pthread_cond_broadcast",
     "PTHREAD_MUTEX_INITIALIZER", "PTHREAD_COND_INITIALIZER", "PTHREAD_ONCE_INIT",
   ]);
+  // The POSIX headers the runtime includes. A program function keeps its
+  // source spelling unless it is in this table, and the runtime calls these by
+  // their bare names: `stat`, `open` and `read` are the calls the runtime makes
+  // while running the host services a program asks for. A source function
+  // called `stat` that kept its name would take the runtime's `stat` call at
+  // link time, so the file service would call the source function and the
+  // source function the file service.
+  take([
+    // <unistd.h>
+    "_exit", "access", "alarm", "chdir", "chown", "close", "dup", "dup2",
+    "environ", "execl", "execle", "execlp", "execv", "execve", "execvp",
+    "fchdir", "fchown", "fdatasync", "fork", "fpathconf", "fsync", "ftruncate",
+    "getcwd", "getegid", "geteuid", "getgid", "getgroups", "gethostname",
+    "getlogin", "getlogin_r", "getopt", "getopt_long", "getopt_long_only",
+    "getpgid", "getpid", "getppid", "getsid", "getuid", "isatty", "lchown",
+    "link", "linkat", "lockf", "lseek", "pathconf", "pause", "pipe", "pipe2",
+    "pread", "pwrite", "read", "readlink", "readlinkat", "rmdir", "setegid",
+    "seteuid", "setgid", "sethostname", "setpgid", "setpgrp", "setsid",
+    "setuid", "sleep", "symlink", "symlinkat", "sync", "syncfs", "sysconf",
+    "tcgetpgrp", "tcsetpgrp", "truncate", "ttyname", "ttyname_r", "unlink",
+    "unlinkat", "usleep", "vfork", "write",
+    // <sys/stat.h>
+    "chmod", "fchmod", "fchmodat", "fstat", "fstatat", "futimens", "lstat",
+    "mkdir", "mkdirat", "mkfifo", "mkfifoat", "mknod", "mknodat", "stat",
+    "statx", "umask", "utimensat",
+    // <dirent.h>
+    "alphasort", "closedir", "dirfd", "fdopendir", "opendir", "readdir",
+    "readdir_r", "rewinddir", "scandir", "seekdir", "telldir", "versionsort",
+    // <fcntl.h>
+    "creat", "fallocate", "fcntl", "flock", "open", "openat", "posix_fadvise",
+    "posix_fallocate", "splice", "tee", "vmsplice", "copy_file_range",
+    // <poll.h>
+    "poll", "ppoll",
+    // <signal.h>
+    "bsd_signal", "gsignal", "kill", "killpg", "psiginfo", "psignal", "raise",
+    "sigaction", "sigaddset", "sigaltstack", "sigblock", "sigdelset",
+    "sigemptyset", "sigfillset", "sighold", "sigignore", "siginterrupt",
+    "sigismember", "sigpause", "sigpending", "sigprocmask", "sigqueue",
+    "sigrelse", "sigset", "sigsetmask", "sigstack", "sigsuspend", "sigtimedwait",
+    "sigvec", "sigwait", "sigwaitinfo", "ssignal", "sysv_signal",
+    // <sys/wait.h>
+    "wait", "wait3", "wait4", "waitid", "waitpid",
+    // <time.h>
+    "asctime", "asctime_r", "clock", "clock_getcpuclockid", "clock_getres",
+    "clock_gettime", "clock_nanosleep", "clock_settime", "ctime", "ctime_r",
+    "difftime", "gmtime", "gmtime_r", "localtime", "localtime_r", "mktime",
+    "nanosleep", "strftime", "strptime", "time", "timegm", "timelocal",
+    "timespec_get", "timespec_getres", "timer_create", "timer_delete",
+    "timer_getoverrun", "timer_gettime", "timer_settime", "tzset",
+    // <stdlib.h> and <string.h> POSIX additions
+    "drand48", "erand48", "initstate", "jrand48", "lrand48", "mkdtemp",
+    "mkstemp", "mkstemps", "mrand48", "nrand48", "putenv", "random", "realpath",
+    "setenv", "setstate", "srand48", "srandom", "strdup", "strndup", "unsetenv",
+  ]);
   // <math.h>.
   take(["M_E", "M_LOG2E", "M_LOG10E", "M_LN2", "M_LN10", "M_PI", "M_PI_2", "M_PI_4"]);
   take(["M_1_PI", "M_2_PI", "M_2_SQRTPI", "M_SQRT2", "M_SQRT1_2"]);
