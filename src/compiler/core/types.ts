@@ -529,6 +529,16 @@ export interface SourceInput {
   benchmarkCandidates?: boolean;
   /** Generate independent function shards in worker processes, then link in the parent. */
   workerProcesses?: boolean | number;
+  /**
+   * Keep lowered objects in a permanent content-addressed cache.
+   *
+   * The cache is keyed by the generated C and the flags it is compiled with, not
+   * by the review fingerprint, so a frontend or IR edit reuses every function
+   * whose object is unchanged. It is for builds that do not verify candidates
+   * against vectors: a cached object answers the IR validation that was done on
+   * the build that wrote it.
+   */
+  objectCache?: boolean;
   /** What lowers the IR. Absent when the output kind implies it. */
   backend?: BackendKind;
   /**

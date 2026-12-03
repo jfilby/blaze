@@ -21,7 +21,8 @@
 import { benchmarkCandidate, selectBenchmarkVector, type BenchmarkRequest } from "./toolchain/benchmark.ts";
 import { buildModule, describeModule } from "./toolchain/ir-wasm.ts";
 import { buildObject as buildMachineObject, describeMachineObject } from "./toolchain/ir-machine.ts";
-import { compileFunctionC } from "./toolchain/ir-c.ts";
+import { compileFunctionC, generateFunctionC } from "./toolchain/ir-c.ts";
+import { objectCacheKey, readCachedObject, writeCachedObject } from "./core/object-cache.ts";
 import { parseSemanticFunction, printSemanticFunction } from "./semantics/ir-text.ts";
 import { validateSemanticFunction } from "./semantics/ir-validate.ts";
 import { applyProposal, inlineCalls, type RepairContext } from "./semantics/repair.ts";
@@ -76,7 +77,7 @@ export interface PreparedLibrary {
   headerPath: string;
   objectPath: string;
 }
-import { monotonicTimeNs, readFile, readFileSync, stat, writeFile, dirname } from "./core/platform.ts";
+import { copyFile, monotonicTimeNs, readFile, readFileSync, stat, writeFile, dirname } from "./core/platform.ts";
 import { CompilerError, toCompilerError } from "./core/errors.ts";
 import type { SemanticBlock, SemanticFunction } from "./core/semantic-ir.ts";
 import { run, GENERATED_HEAP_BYTES, type RunResult } from "./core/process.ts";
@@ -561,6 +562,14 @@ export interface CandidateEvaluationRequest {
   benchmark: BenchmarkConfig;
   runtime: RuntimeKind;
   /**
+   * Where a permanent object cache lives, when this build keeps one. Its entries
+   * are keyed by the generated C and the flags it is compiled with, so an edit
+   * to the frontend or the IR keeps every object whose C did not change.
+   */
+  objectCache?: string;
+  /** What a C object is compiled against apart from the generated C. */
+  objectCacheFingerprint?: string;
+  /**
    * Writes and compiles the compiler runtime, once for the whole build. Every
    * native candidate links against the same runtime, and candidates can be
    * generated at the same time, so two of them writing the same header would
@@ -860,6 +869,46 @@ async function materialize(
   // IR: only the last is the same for every candidate a review changed
   // nothing in, so a size objective weighs the text below instead.
   const deliversAssembly = output === "asm" || (output === "machine" && lowering === "c");
+  const includeDirectories = runtime === undefined ? [] : [dirname(String(fieldOf(runtime, "headerPath")))];
+  // A permanent cache of the objects the C backend wrote. The key is the C
+  // itself and the flags it is compiled with, so a frontend or IR edit — which
+  // changes the review fingerprint of every function — reuses the object of
+  // every function whose generated C is unchanged. It is asked only where the
+  // build does not verify candidates against vectors: the candidate IR is still
+  // validated above, and a cached object is the one an earlier run of the same
+  // C proved.
+  const cacheRoot = fieldOf(request, "objectCache") as string | undefined;
+  const cacheFingerprint = String(fieldOf(request, "objectCacheFingerprint") ?? "");
+  let cacheKey: string | null = null;
+  let cacheSource: string | null = null;
+  if (lowering === "c" && cacheRoot !== undefined && vectors === null && fieldOf(request, "verifyCandidates") === false) {
+    cacheSource = generateFunctionC(fn);
+    cacheKey = objectCacheKey({
+      version: 1,
+      source: cacheSource,
+      target,
+      mode: String(fieldOf(request, "mode")),
+      output,
+      objective: String(fieldOf(fieldOf(contract, "optimize"), "primary")),
+      runtime: String(fieldOf(request, "runtime")),
+      threads,
+      includes: includeDirectories,
+      sourcePath: String(fieldOf(paths, "loweredSource")),
+      compile: cacheFingerprint,
+    });
+    const cached = await readCachedObject(cacheRoot, cacheKey);
+    if (cached !== null) {
+      await copyFile(cached.objectPath, String(fieldOf(paths, "object")));
+      await writeFile(String(fieldOf(paths, "loweredSource")), cached.source, "utf8");
+      return {
+        runner: null,
+        sizeBytes: Number(fieldOf(await stat(String(fieldOf(paths, "object"))), "size")),
+        threads,
+        textSizeBytes: cached.textSizeBytes,
+        implementationPath: String(fieldOf(paths, "implementation")),
+      };
+    }
+  }
   let lowered: Awaited<ReturnType<typeof buildMachineObject>> | Awaited<ReturnType<typeof compileFunctionC>>;
   if (lowering === "machine") {
     lowered = await buildMachineObject({
@@ -881,9 +930,14 @@ async function materialize(
       target,
       sourcePath: String(fieldOf(paths, "loweredSource")),
       objectPath: String(fieldOf(paths, "object")),
-      ...(runtime === undefined ? {} : { includeDirectories: [dirname(String(fieldOf(runtime, "headerPath")))] }),
+      ...(includeDirectories.length === 0 ? {} : { includeDirectories }),
       ...(deliversAssembly ? { assemblyPath: String(fieldOf(paths, "lowered")) } : {}),
     });
+  }
+  // The object this run built is the one the next build of the same C uses. It
+  // is written after the object is complete and checked, never before.
+  if (cacheKey !== null && cacheSource !== null && cacheRoot !== undefined) {
+    await writeCachedObject(cacheRoot, cacheKey, cacheSource, String(fieldOf(paths, "object")), Number(fieldOf(lowered, "textSizeBytes")));
   }
   const textSizeBytes = output === "ir" ? Number(fieldOf(await stat(String(fieldOf(paths, "implementation"))), "size")) : Number(fieldOf(lowered, "textSizeBytes"));
   const objectSizeBytes = Number(fieldOf(lowered, "objectSizeBytes"));

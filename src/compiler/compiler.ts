@@ -117,7 +117,7 @@ import {
 import { run } from "./core/process.ts";
 import { toolchainForTarget } from "./core/toolchain.ts";
 
-import { COMPILER_VERSION, engineStamp, toolchainFingerprints } from "./core/version.ts";
+import { COMPILER_VERSION, compileFingerprint, engineStamp, toolchainFingerprints } from "./core/version.ts";
 import {
   type ProgramMismatch,
   DEFAULT_BENCHMARK,
@@ -2059,6 +2059,13 @@ export async function runBuild(
   const toolchain = await toolchainFingerprints();
   const toolchainFields = toolchain as unknown as Record<string, unknown>;
   const engine = engineStamp(toolchain);
+  // A permanent object cache is asked for by a build that does not verify
+  // candidates, which is the self-build. Its key is the C writer's output and
+  // the compile flags, so it is independent of the review fingerprint.
+  const objectCache = inputFields["objectCache"] === true
+    ? join(join(join(String(fields["cwd"]), STATE_DIRECTORY), "cache"), "objects")
+    : undefined;
+  const objectCacheFingerprint = objectCache === undefined ? "" : await compileFingerprint();
   // A record written by a different engine is a proof about a compiler that
   // no longer exists, and every function in it has to be asked for again, so
   // it is the one change that costs a build its whole cache. It is announced
@@ -2575,6 +2582,7 @@ export async function runBuild(
         test,
         verifyCandidates: inputFields["verifyCandidates"] !== false,
         benchmarkCandidates: inputFields["benchmarkCandidates"] !== false,
+        ...(objectCache === undefined ? {} : { objectCache, objectCacheFingerprint }),
         benchmark: benchmarkConfig,
         prepareRuntime,
         workspace,

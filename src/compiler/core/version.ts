@@ -169,6 +169,48 @@ export async function toolchainFingerprints(): Promise<Fingerprints> {
 }
 
 /**
+ * The sources a lowered C function is compiled against: the header it includes,
+ * the runtime symbols it may call, and the flags the toolchain is invoked with.
+ *
+ * The generated C is hashed into the object cache on its own, so an edit to the
+ * C writer that does not change a function's C does not invalidate that
+ * function's object. These sources are not in the C text — a header is included
+ * by name, and a flag is passed beside the source — so they are hashed here.
+ */
+const COMPILE_ONLY: Record<string, true> = {
+  "runtime/abi.ts": true,
+  "runtime/symbols.ts": true,
+  "runtime/standalone.ts": true,
+  "core/toolchain.ts": true,
+  "core/target.ts": true,
+  "toolchain/assembler.ts": true,
+  "toolchain/asm-text.ts": true,
+};
+
+/**
+ * The fingerprint of what a C object is compiled against, apart from the C
+ * itself. A function's object cache entry is keyed by this and by its generated
+ * C, so a frontend edit keeps every object while a header or a compile flag
+ * invalidates them all.
+ */
+export async function compileFingerprint(): Promise<string> {
+  const hash = createHash("sha256");
+  const names = Object.keys(COMPILE_ONLY).sort();
+  for (const name of names) {
+    let contents: string;
+    try {
+      contents = await readFile(join(PACKAGE_ROOT, name), "utf8");
+    } catch (cause) {
+      // An unreadable source is not the tree this build is: the fingerprint must
+      // not match a cache entry a readable tree made.
+      contents = `unreadable:${cause instanceof Error ? cause.message : String(cause)}`;
+    }
+    hash.update(`${name} ${contents} `);
+  }
+  return hash.digest("hex");
+}
+
+/**
  * The engine one build ran on: the release, and the fingerprint of the sources
  * that decide what a function is. A build record carries it and the next run
  * compares it, which is what lets `blaze build` say that the compiler moved
