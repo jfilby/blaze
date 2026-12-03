@@ -992,6 +992,13 @@ class FunctionEmitter {
         const initial = isNumber(type) && this.dynamicHandleValue(value)
           ? this.expression(value, null, depth)
           : this.expression(value, type, depth);
+        // C has no void variable, and a body may bind the result of a call
+        // that answers nothing to name it. The name is a word the call runs
+        // for, so it is a double the comma leaves at zero.
+        if (String(fieldOf(type,"kind")) === "void") {
+          this.write([`${pad(depth)}double ${name} = (${initial}, 0.0);`]);
+          return;
+        }
         this.write([`${pad(depth)}${declaredType(type)} ${name} = ${initial};`]);
         if (isSequence(type)) {
           // An array local carries its length beside it, so a later `length`
@@ -2326,9 +2333,13 @@ class FunctionEmitter {
   /** A choice lowered at the type its use declares, not merely the type of its arms. */
   private selectExpression(value: SemanticValue & { k: "select" }, as: SemanticType | null, depth: number): string {
     const wanted = as ?? value.type;
+    const wantedDynamic = String(fieldOf(wanted,"kind")) === "ref" && fieldOf(wanted,"of") === null && fieldOf(wanted,"name") === undefined;
     const arm = (one: SemanticValue): string => {
       if (String(fieldOf(one,"k")) === "nothing") return absenceOf(wanted);
-      if (!isTextType(wanted) && (isTextType(one.type) || String(fieldOf(one,"k")) === "text")) {
+      // A text is boxed only where the choice is the dynamic word. A shaped
+      // reference stores a pointer, and the text the read gave is the same
+      // word the other layout named a record with.
+      if (wantedDynamic && (isTextType(one.type) || String(fieldOf(one,"k")) === "text")) {
         return `${RUNTIME_NAME}_box_string(${this.raw(one, depth)})`;
       }
       // An empty block has no element to read, and an arm written as `[]` may

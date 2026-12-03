@@ -59,12 +59,21 @@ cannot become a valid reference to a later allocation.
 
 ```
 typedef enum {
-  BLAZE_HANDLE_STRING  = 1,
-  BLAZE_HANDLE_RECORD  = 2,
-  BLAZE_HANDLE_ARRAY   = 3,
-  BLAZE_HANDLE_OBJECT  = 4,  /* a parsed document or dictionary */
-  BLAZE_HANDLE_CLOSURE = 5,
-  BLAZE_HANDLE_BUFFER  = 6,
+  BLAZE_HANDLE_STRING     = 1,
+  BLAZE_HANDLE_RECORD     = 2,
+  BLAZE_HANDLE_ARRAY      = 3,
+  BLAZE_HANDLE_OBJECT     = 4,  /* a parsed document or dictionary */
+  BLAZE_HANDLE_CLOSURE    = 5,
+  BLAZE_HANDLE_BUFFER     = 6,
+  /* A value the runtime boxes for a union arm or a dynamic field. */
+  BLAZE_HANDLE_NUMBER     = 7,
+  BLAZE_HANDLE_BOOLEAN    = 8,
+  BLAZE_HANDLE_NIL        = 9,
+  BLAZE_HANDLE_DICTIONARY = 10,
+  /* A wide whole number, whose decimal text is held beside the kind so that
+     typeof answers "bigint" and a read back into limbs parses the same
+     digits. */
+  BLAZE_HANDLE_BIGINT    = 11,
 } BlazeHandleKind;
 ```
 

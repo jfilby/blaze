@@ -10288,6 +10288,14 @@ double blaze_rt_handle_of_pointer(void* pointer) {
   }
   blaze_dyn* d = (blaze_dyn*)pointer;
   if (d->kind < BLAZE_DYN_NULL || d->kind > BLAZE_DYN_BIGINT) return 0.0;
+  /* The kinds that do not use the number word keep the handle registered for
+     them, so a field read in a loop does not fill the registry with aliases. */
+  if (d->kind != BLAZE_DYN_NUMBER && d->kind != BLAZE_DYN_BOOL && d->kind != BLAZE_DYN_NULL && d->kind != BLAZE_DYN_HASHER) {
+    if (d->number != 0.0) return d->number;
+    const double handle = blaze_dyn_register(d);
+    d->number = handle;
+    return handle;
+  }
   return blaze_dyn_register(d);
 }
 
