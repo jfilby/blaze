@@ -1,7 +1,10 @@
 language = "typescript"
 sourceFile = "cli.ts"
-output = "machine"
-backend = "machine"
+# The compiler is delivered as native C for the fixed point: every function is
+# checked through the C emitter, and the program driver is the same C for both
+# stages. The machine backend remains a target for the programs it compiles.
+output = "c"
+backend = "c"
 mode = "debug"
 # Every function has already passed the IR validator; interpreting each contract
 # against random vectors is the slowest part of a self-build and is not the
