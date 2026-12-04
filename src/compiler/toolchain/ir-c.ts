@@ -2311,7 +2311,21 @@ class FunctionEmitter {
     // is the pointer the parameter takes. The read comes before the branch
     // below, which hands an untyped value straight through because a text is
     // not converted.
-    if (fromDynamic && as !== null && isTextType(as)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
+    if (fromDynamic && as !== null && isTextType(as)) {
+      // A dictionary read at a text is the dictionary's own text read: it
+      // answers the text a record field or an entry holds without boxing it
+      // into a value the text conversion has to unbox again.
+      if (String(fieldOf(value,"k")) === "call" &&
+          String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_rt_dict_get_ref") {
+        const args = fieldOf(fieldOf(value,"call"),"args") as SemanticValue[];
+        if (args.length === 2) {
+          const dict = this.expression(args[0] as SemanticValue, null, depth);
+          const key = this.expression(args[1] as SemanticValue, null, depth);
+          return `${RUNTIME_NAME}_dict_get_text(blaze_value_from_dynamic(${dict}), ${key})`;
+        }
+      }
+      return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
+    }
     if (fromDynamic && as !== null && isBoolean(as)) return `(${RUNTIME_NAME}_to_number(${written}) != 0.0)`;
     // A dictionary key may be a number read as the text that spells it: the
     // contract says a number is convertible to text, and the runtime renders
