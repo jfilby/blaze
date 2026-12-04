@@ -4716,10 +4716,12 @@ class TypeScriptParser {
         return NUMBER_RESULT;
       case "record": {
         // A record with an index is keyed by text, which is the dictionary the
-        // runtime holds: the contract spells the handle. An object of fields is
-        // the reference the layout pass names, so a caller that holds the
-        // declaration reads its fields by the layout the declaration wrote.
-        if ((fieldOf(shape, "index") as ResolvedType | null) !== null) return NUMBER_RESULT;
+        // runtime holds: the value is the handle the keyed reads take, not a
+        // number. A dynamic reference keeps the handle through a use that
+        // erases the type; an object of fields is the reference the layout
+        // pass names, so a caller that holds the declaration reads its fields
+        // by the layout the declaration wrote.
+        if ((fieldOf(shape, "index") as ResolvedType | null) !== null) return ANY_TYPE;
         // A union that mixes a record with a member of another kind holds a
         // number, a text or a truth as well as the record, and a named
         // reference is the record's pointer: `Value = number | boolean |
