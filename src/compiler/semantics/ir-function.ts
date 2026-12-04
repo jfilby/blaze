@@ -1168,6 +1168,26 @@ class FunctionBody {
     try {
       layout = this.layoutForWrite(base, fieldName, writtenInferred, line);
     } catch (error) {
+      // A name held as a dictionary has no layout of fields: every key is an
+      // entry, and the write is the dictionary's own by the key the source
+      // wrote. The value is stored by what it is, as a map's set stores it.
+      const inferredType = String(fieldOfValue(baseInferred, "kind")) === "type"
+        ? fieldOfValue(baseInferred, "type") as SemanticType
+        : null;
+      const dictionary = inferredType !== null &&
+        String(fieldOfValue(inferredType, "kind")) === "ref" &&
+        fieldOfValue(inferredType, "name") === undefined;
+      if (dictionary) {
+        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: fieldName }] };
+        const setter = writtenValue.type.kind === "text"
+          ? "blaze_rt_dict_set_text"
+          : isReference(writtenValue.type) || isSequence(writtenValue.type)
+            ? "blaze_rt_dict_set_ref"
+            : "blaze_rt_dict_set";
+        const set = fieldOfValue(this.runtimeCall(setter, [object, name, writtenValue], { kind: "primitive", name: "f64" }), "value") as SemanticValue;
+        if (set.k === "call") this.write({ k: "call", call: fieldOfValue(set, "call") as SemanticCall, line });
+        return;
+      }
       // Many layouts may hold the field at different offsets. The record says
       // which layout it was written with, so the write goes through the field
       // name instead of a guessed offset. A boxed capture is written before

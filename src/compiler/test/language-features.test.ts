@@ -917,6 +917,31 @@ test("a Record argument keeps a key that is not an identifier", async () => {
   assert.equal(delivered.stdout.trim(), "help");
 });
 
+test("a static member write on a Record is a dictionary entry", async () => {
+  // `copy.error = value` on a `Record<string, V>` names an entry, not a field
+  // of a layout: the dictionary has no fields to lay out, and a key is any
+  // text the source writes.
+  const source = [
+    "function keep(value: unknown): Record<string, unknown> {",
+    "  const copy: Record<string, unknown> = {};",
+    "  copy[`error`] = value;",
+    "  copy.error = value;",
+    "  return copy;",
+    "}",
+    "function main(): void {",
+    "  const copy = keep({ code: `bad` });",
+    "  const fields = copy as Record<string, unknown>;",
+    "  console.log(typeof fields[`error`] === `object` ? `object` : `other`);",
+    "}",
+    "main();",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "object");
+});
+
 test("a dictionary value read at a text is the text the value prints as", async () => {
   // `parseArgs` stores a flag as a boxed truth. The dictionary's text read
   // says `true`, which is what the comparison against the literal writes, so
