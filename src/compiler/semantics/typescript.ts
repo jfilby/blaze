@@ -3162,21 +3162,7 @@ function objectConstants(tokens: readonly Token[], open: number, close: number, 
       index += 2;
       continue;
     }
-    if (depth === 0 && token.kind === "ident" && (tokens[index + 1]?.text === "(" || tokens[index + 1]?.text === "<")) {
-      total += 1;
-      names.push(token.text);
-      index += 1;
-      continue;
-    }
-    // A spread and a computed key are fields the source did not write with a
-    // constant name and value. The object is state rather than a value that can
-    // be copied into the module that imports it.
-    if (depth === 0 && (token.text === "..." || token.text === "[")) {
-      total += 1;
-      index += 1;
-      continue;
-    }
-    if (depth === 0 && token.kind === "ident" && (tokens[index + 1]?.text === "," || tokens[index + 1]?.text === "}")) {
+    if (depth === 0 && token.kind === "ident" && (tokens[index - 1]?.text === "{" || tokens[index - 1]?.text === ",") && (tokens[index + 1]?.text === "(" || tokens[index + 1]?.text === "<")) {
       total += 1;
       names.push(token.text);
       index += 1;
