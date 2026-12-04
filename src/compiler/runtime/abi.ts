@@ -10525,9 +10525,14 @@ double blaze_rt_object_get_from_handle(double handle, const char* field) {
   if (owner.tag != BLAZE_VALUE_HANDLE || owner.kind != BLAZE_HANDLE_RECORD) return 0.0;
   void* object = blaze_pointer_of_value(&owner, BLAZE_HANDLE_RECORD, "blaze_rt_object_get");
   if (object == NULL) return 0.0;
+  // A field the layout does not name is the absence the source reads, not a
+  // fault: a cast to an optional field asks about a name the record may not
+  // have, and the answer is nothing.
+  const blaze_rt_header* header = blaze_rt_header_of(object);
+  size_t offset = 0;
   const char* kind = NULL;
-  unsigned char* at = blaze_rt_object_field(object, field, &kind);
-  if (at == NULL) return 0.0;
+  if (header->descriptor == NULL || !blaze_rt_layout_find(header->descriptor, field, &offset, &kind)) return 0.0;
+  unsigned char* at = (unsigned char*)object + offset;
   if (strcmp(kind, "f64") == 0) {
     double number = 0;
     memcpy(&number, at, sizeof number);

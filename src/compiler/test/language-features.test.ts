@@ -2763,6 +2763,28 @@ test("a field of an unshaped reference is read by name", async () => {
   }
 });
 
+test("an optional field a record does not have is absent, not a fault", async () => {
+  // A cast to an optional field asks about a name the value's own layout may
+  // not hold. The read answers the absence the source tests, the same way a
+  // plain object's missing property does. A JSON writer asks a record whether
+  // it has a toJSON method this way, and a record without one is no fault.
+  const source = [
+    "function read(value: unknown): string {",
+    "  if (typeof value === `object` && value !== null) {",
+    "    const extra = (value as { missing?: unknown }).missing;",
+    "    return typeof extra === `function` ? `function` : `none`;",
+    "  }",
+    "  return `none`;",
+    "}",
+    "console.log(read({ present: 1 }));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend, false);
+    assert.equal(output.trim(), "none", `the ${backend} backend reads a field the record does not have as absent`);
+  }
+});
+
 test("a field of an unshaped reference is written by name", async () => {
   // Two layouts hold each field at a different offset, so the write has no
   // static offset to store at. The record's descriptor names the field and its

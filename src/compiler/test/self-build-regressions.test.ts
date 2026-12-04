@@ -61,6 +61,26 @@ test("a dynamic value is read as a truth beside a boolean", () => {
   assert.deepEqual(semanticFunctionProblems(fn, contract), []);
 });
 
+test("an exported object with a method is state read through its getter", () => {
+  // A method in an object literal is code the defining module runs, not a const
+  // value another module can copy. The scanner counts it as a field so the
+  // object is state: the defining module writes the getter that builds the
+  // whole literal, methods included. Missing it made `typeScriptFrontend` a
+  // constant with only its one data field.
+  const source = [
+    "interface Tools { value: number; double(n: number): number }",
+    "export const tools: Tools = {",
+    "  value: 4,",
+    "  double(n: number) { return n * 2; },",
+    "};",
+  ].join("\n");
+  const read = readTypeScriptModule(source, "module.ts", false);
+  assert.equal(read.count, 0, read.refused.map((one) => `${one.line}: ${one.message}`).join("; "));
+  assert.equal((read.analysis.state as ReadonlySet<string> | undefined)?.has("tools"), true, "the object is state");
+  assert.equal((read.analysis.valueGetters as ReadonlyMap<string, unknown> | undefined)?.has("tools"), true, "the module writes a getter for it");
+  assert.equal((read.analysis.constants as ReadonlyMap<string, unknown> | undefined)?.has("tools"), false, "the object is not a constant another module can copy");
+});
+
 test("a member read through a cast keeps the field's type", () => {
   // A cast to a declared type names its layout (`Piece__module`), while the
   // declaration is held under the bare name. The field a member read takes
