@@ -28,6 +28,11 @@ function calls(value: SemanticValue) {
   return found;
 }
 
+/** A dynamic value read at a named reference crosses through one of the bridges. */
+function crossesReference(one: { call: { callee: string } }): boolean {
+  return one.call.callee === "blaze_pointer_of_handle" || one.call.callee === "blaze_rt_pointer_or_handle";
+}
+
 /** Every call in a function's statements and return value. */
 function functionCalls(fn: SemanticFunction) {
   const found: Extract<SemanticValue, { k: "call" }>[] = [];
@@ -106,20 +111,20 @@ test("named-record reads convert the typed value for elements, choices, coalesce
     ["field", "loadField"],
     ["dynamic", "call"],
   ] as const) {
-    const pointers = functionCalls(semantics[name] as SemanticFunction).filter((one) => one.call.callee === "blaze_pointer_of_handle");
+    const pointers = functionCalls(semantics[name] as SemanticFunction).filter(crossesReference);
     assert.ok(pointers.some((one) => one.call.args[0]?.k === shape), `${name} crosses the handle carried by ${shape}`);
   }
 
   const declaration = semantics.declaration?.entry.statements.find((one) => one.k === "let");
   assert.ok(declaration?.k === "let");
-  assert.ok(calls(declaration.value).some((one) => one.call.callee === "blaze_pointer_of_handle" && one.call.args[0]?.k === "element"));
+  assert.ok(calls(declaration.value).some((one) => crossesReference(one) && one.call.args[0]?.k === "element"));
 
   const argument = returned(semantics.argument as SemanticFunction);
   assert.equal(argument.k, "call");
   if (argument.k !== "call") throw new Error("expected a call");
   assert.equal(argument.call.callee, "read");
   assert.equal(argument.call.args[0]?.k, "call");
-  assert.ok(calls(argument.call.args[0] as SemanticValue).some((one) => one.call.callee === "blaze_pointer_of_handle"));
+  assert.ok(calls(argument.call.args[0] as SemanticValue).some(crossesReference));
 });
 
 test("numeric-key array reads keep a dynamic handle and convert at text, number, bool and record uses", () => {
@@ -159,7 +164,7 @@ test("numeric-key array reads keep a dynamic handle and convert at text, number,
   assert.ok(boolBinding?.k === "let");
   if (boolBinding?.k === "let") assert.equal(boolBinding.value.k, "select");
   assert.ok(calls(boolBinding?.value as SemanticValue).some((one) => one.call.callee === "blaze_rt_to_number"));
-  assert.ok(calls(returned(semantics.record as SemanticFunction)).some((one) => one.call.callee === "blaze_pointer_of_handle"));
+  assert.ok(calls(returned(semantics.record as SemanticFunction)).some(crossesReference));
 });
 
 test("state getters read dynamic cells at record, text, bool and sequence types", () => {
@@ -180,7 +185,7 @@ test("state getters read dynamic cells at record, text, bool and sequence types"
   const item = stateRead(semantics.__value_item as SemanticFunction, "main.ts:item");
   assert.equal(item.type.kind, "ref");
   assert.equal(item.call.returns.kind, "ref");
-  assert.ok(calls(stateAnswer(semantics.__value_item as SemanticFunction)).some((one) => one.call.callee === "blaze_pointer_of_handle" && one.call.args[0] === item));
+  assert.ok(calls(stateAnswer(semantics.__value_item as SemanticFunction)).some((one) => crossesReference(one) && one.call.args[0] === item));
 
   const text = stateRead(semantics.__value_text as SemanticFunction, "main.ts:text");
   const textAnswer = stateAnswer(semantics.__value_text as SemanticFunction);

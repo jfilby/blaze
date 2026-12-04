@@ -2387,7 +2387,10 @@ class FunctionEmitter {
     // A reference read at a number is the address it is. The runtime's handles
     // are the doubles their addresses say, so a layout question a value the
     // read could not shape is asked of a record is asked with this.
-    if (isReference(carried) && isNumber(as)) {
+    if (isReference(carried) && !dynamicCarried && isNumber(as)) {
+      // A value already boxed for a dynamic use is the handle the number use
+      // takes; boxing it again says the handle's bits are a pointer.
+      if (written.replace(/^\(+/, "").startsWith("blaze_value_ref(")) return written;
       // The pointer-or-handle bridge already answers the word a dynamic value
       // is: an address for a record, the handle for a dictionary. Every other
       // reference is the pointer a handle is boxed from.

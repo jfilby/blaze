@@ -1425,10 +1425,13 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
       case "blaze_rt_dict_set": {
         const stored = callArgs[2] as SemanticValue | undefined;
         const storedType = stored === undefined ? null : fieldOf(stored,"type") as SemanticType;
-        const value = storedType !== null && isReference(storedType) && fieldOf(storedType,"name") !== undefined
-          ? `blaze_value_ref((void*)(${argument(2)}))`
-          : argument(2);
-        return `${RUNTIME_NAME}_dict_set(blaze_value_from_dynamic(${argument(0)}), ${argument(1)}, ${value})`;
+        // A named reference is already the handle the dictionary stores. The
+        // setter that takes references keeps it; boxing it here would say the
+        // handle's bits are a pointer.
+        if (storedType !== null && isReference(storedType) && fieldOf(storedType,"name") !== undefined) {
+          return `${RUNTIME_NAME}_dict_set_ref(blaze_value_from_dynamic(${argument(0)}), ${argument(1)}, ${argument(2)})`;
+        }
+        return `${RUNTIME_NAME}_dict_set(blaze_value_from_dynamic(${argument(0)}), ${argument(1)}, ${argument(2)})`;
       }
       case "blaze_rt_dict_has":
         return `${RUNTIME_NAME}_dict_has(blaze_value_from_dynamic(${argument(0)}), ${argument(1)})`;

@@ -491,7 +491,7 @@ test("Map.set boxes a named record exactly once", async () => {
     "",
   ].join("\n");
   const written = driver(source);
-  const stored = written.split("\n").find((line) => line.includes("blaze_rt_dict_set(")) ?? "";
+  const stored = written.split("\n").find((line) => line.includes("blaze_rt_dict_set_ref(")) ?? "";
   assert.equal((stored.match(/blaze_value_ref/g) ?? []).length, 1, stored);
   // own_key is the compiler's runtime introspection call; Node has no such
   // host function, so this assertion checks the retrieved record directly.
