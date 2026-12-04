@@ -24023,7 +24023,8 @@ const items: TypeExpr = { kind: "slice", of: (sequence as { of: TypeExpr }).of }
       });
     }
     body.push({ kind: "result", value: { k: "ident", name: "m" }, line });
-    const returns: TypeExpr = NUMBER_RESULT;
+    // The helper answers the dictionary it builds, which is a handle.
+    const returns: TypeExpr = ANY_TYPE;
     const helper: TypeScriptFunction = { name, params, returns, body, line, closure: true };
     this.closures.push({ name, exported: false, internal: true, params, returns, handle: helper });
     this.liftedArrows.set(name, helper);
@@ -24179,7 +24180,8 @@ const items: TypeExpr = { kind: "slice", of: (sequence as { of: TypeExpr }).of }
       { kind: "result", value: ident("out"), line },
     ];
     const params = [{ name: "parts", type: { kind: "slice", of: NUMBER_RESULT } as TypeExpr }];
-    const returns: TypeExpr = NUMBER_RESULT;
+    // The merge answers the dictionary the parts are merged into.
+    const returns: TypeExpr = ANY_TYPE;
     const helper: TypeScriptFunction = { name, params, returns, body, line, closure: true };
     this.closures.push({ name, exported: false, internal: true, params, returns, handle: helper });
     this.liftedArrows.set(name, helper);
