@@ -2317,11 +2317,12 @@ class FunctionEmitter {
       // into a value the text conversion has to unbox again.
       if (String(fieldOf(value,"k")) === "call" &&
           String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_rt_dict_get_ref") {
-        const args = fieldOf(fieldOf(value,"call"),"args") as SemanticValue[];
-        if (args.length === 2) {
-          const dict = this.expression(args[0] as SemanticValue, null, depth);
-          const key = this.expression(args[1] as SemanticValue, null, depth);
-          return `${RUNTIME_NAME}_dict_get_text(blaze_value_from_dynamic(${dict}), ${key})`;
+        // The call already carries the conversion the dictionary handle
+        // needs; the text read is the same call under the text service's
+        // name, not the arguments written out a second time.
+        const prefix = `${RUNTIME_NAME}_dict_get_ref(`;
+        if (written.startsWith(prefix)) {
+          return `${RUNTIME_NAME}_dict_get_text(${written.slice(prefix.length)}`;
         }
       }
       return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
