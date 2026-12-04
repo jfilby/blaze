@@ -449,14 +449,17 @@ is now about 79 MB of compact JSON (~1 GB in the pretty-printed store), down
 from 7.35 GB (21 GB in the store). `test/contract-store.test.ts` holds the disk
 form, the round trip, a function named `__proto__`, and backward compatibility.
 
-A native compiler is delivered by the C self-build. It starts, prints its
-usage, and `init` writes a project file. `build` parses a project and reaches
-program compilation, but the delivered compiler then crashes while scanning
-the project source for HTTP calls: `Emitter.push`, a method with a rest
-parameter, is called through its lifted closure with the arguments still
-separate, while the lifted body reads the rest list and its hidden length.
-Packing a rest call's arguments for a closure invoke is the next code-generation
-fix.
+A native compiler is delivered by the C self-build, and the full test suite is
+green on the same tree (2,461 tests). It starts, prints its usage, and `init`
+writes a project file. `build` parses a project and reaches model resolution;
+with the project's `output`, `backend`, `runtime` and `mode` passed on the
+command line it then stops reading `environment.AI_MODEL`, where the host
+environment's dictionary handle is refused by the runtime. The project-file
+reads of those four settings are the same dictionary-handle path.
+
+The next fixes are the host environment handle and the project-file settings,
+then the three-stage build. A rest-parameter method closure and a record field
+written by name now compile and run.
 
 The self-build resolves and validates the compiler's 7,955 functions and
 generates every one through the C emitter. Generation uses three worker
