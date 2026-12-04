@@ -923,7 +923,7 @@ test("a Record a call answers is not boxed as a number", async () => {
   // dictionary's entries rather than a number's bits.
   const source = [
     "function source(): Record<string, unknown> {",
-    "  const parsed = Object.create(null) as Record<string, unknown>;",
+    "  const parsed: Record<string, unknown> = {};",
     "  parsed[`text`] = `hello`;",
     "  return parsed;",
     "}",

@@ -13638,7 +13638,7 @@ class TypeScriptParser {
               ...(indexed === null ? {} : { valueShape: indexed }),
             };
             this.collectionExpressions.set(empty, collection);
-            this.expressionTypes.set(empty, NUMBER_RESULT);
+            this.expressionTypes.set(empty, ANY_TYPE);
             replace(empty);
             continue;
           }
@@ -22120,7 +22120,7 @@ class TypeScriptParser {
           };
           const empty: Expression = { k: "call", name: "blaze_rt_dict_new", args: [] };
           this.collectionExpressions.set(empty, collection);
-          this.expressionTypes.set(empty, NUMBER_RESULT);
+          this.expressionTypes.set(empty, ANY_TYPE);
           this.expressionShapes.set(empty, {
             kind: "record",
             fields: new Map(),
@@ -22703,7 +22703,7 @@ class TypeScriptParser {
         ? { k: "call", name: "blaze_rt_dict_new", args: [] } as Expression
         : this.collectionPairsHelper(collection, pairs, line);
       this.collectionExpressions.set(call, collection);
-      this.expressionTypes.set(call, NUMBER_RESULT);
+      this.expressionTypes.set(call, ANY_TYPE);
       this.expressionShapes.set(call, {
         kind: "record",
         fields: new Map(),
@@ -22748,7 +22748,7 @@ class TypeScriptParser {
     // dictionary: `dict ?? {}` keeps the fallback a keyed read can answer.
     if (fieldSlot[0].length === 0 && expected !== null && expected.index !== null) {
       const empty: Expression = { k: "call", name: "blaze_rt_dict_new", args: [] };
-      this.expressionTypes.set(empty, NUMBER_RESULT);
+      this.expressionTypes.set(empty, ANY_TYPE);
       return empty;
     }
     return { k: "object", fields: fieldSlot[0] };

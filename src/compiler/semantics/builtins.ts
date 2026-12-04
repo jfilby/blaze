@@ -126,7 +126,7 @@ function builtinTable(): Map<string, BuiltinSignature> {
 
   table.set("blaze_rt_string_new", { params: [POINTER, F64], returns: TEXT, arity: 2 });
 
-  table.set("blaze_rt_dict_new", { params: [], returns: F64, arity: 0 });
+  table.set("blaze_rt_dict_new", { params: [], returns: ANY, arity: 0 });
 
   table.set("blaze_rt_dict_get", { params: [F64, TEXT], returns: F64, arity: 2 });
 
