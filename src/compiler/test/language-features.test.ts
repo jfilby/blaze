@@ -944,6 +944,30 @@ test("a record read from a dynamic field keeps its layout at the cast", async ()
   assert.equal(delivered.stdout.trim(), "main");
 });
 
+test("a dictionary entry read at a text parameter is the text", async () => {
+  // The compiler reads a project's `output` from its record and hands it to
+  // a function taking text. The read is the dictionary's text read, not a
+  // handle the text conversion would have to unbox.
+  const source = [
+    "function make(): Record<string, unknown> {",
+    "  const parsed: Record<string, unknown> = {};",
+    "  parsed[`output`] = `c`;",
+    "  return parsed;",
+    "}",
+    "function kind(value: string): string { return value; }",
+    "function main(): void {",
+    "  const fields = make();",
+    "  console.log(kind(fields[`output`] as string));",
+    "}",
+    "main();",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "c");
+});
+
 test("a Record a call answers is not boxed as a number", async () => {
   // `parseToml` answers a dictionary. The call's value crosses to an
   // `unknown` local as the handle it is, so the keyed read after it takes the

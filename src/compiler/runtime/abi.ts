@@ -5818,6 +5818,26 @@ const char* blaze_rt_dict_get_text(BlazeValue dictValue, const char* key) {
     blaze_dyn* held = blaze_dyn_lookup(((double*)object->items)[at * 2 + 1]);
     return held != NULL && held->kind == BLAZE_DYN_TEXT && held->text != NULL ? held->text : "";
   }
+  /* A compiled record answers a text field by its layout, not by the
+     dictionary's entries. The field holds the pointer itself. */
+  const char* layout = NULL;
+  unsigned char* record = (unsigned char*)blaze_rt_record_object(dict, &layout);
+  if (record != NULL && layout != NULL) {
+    const int count = blaze_rt_record_count(layout);
+    for (int at = 0; at < count; at += 1) {
+      size_t where = 0;
+      const char* kind = NULL;
+      const char* name = blaze_rt_record_field(layout, at, &where, &kind);
+      if (name == NULL || kind == NULL || strcmp(name, key) != 0) continue;
+      if (strcmp(kind, "text") == 0) {
+        const char* text = NULL;
+        memcpy(&text, record + where, sizeof text);
+        return text == NULL ? "" : text;
+      }
+      return blaze_rt_to_text(blaze_value_from_dynamic(blaze_rt_record_value(record + where, kind)));
+    }
+    return "";
+  }
   blaze_rt_dict* d = blaze_rt_dict_known(dict);
   if (d == NULL || key == NULL) return "";
   blaze_rt_dict_entry* e = blaze_rt_dict_find(d, key);
