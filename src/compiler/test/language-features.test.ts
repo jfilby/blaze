@@ -917,6 +917,31 @@ test("a Record argument keeps a key that is not an identifier", async () => {
   assert.equal(delivered.stdout.trim(), "help");
 });
 
+test("a Record a call answers is not boxed as a number", async () => {
+  // `parseToml` answers a dictionary. The call's value crosses to an
+  // `unknown` local as the handle it is, so the keyed read after it takes the
+  // dictionary's entries rather than a number's bits.
+  const source = [
+    "function source(): Record<string, unknown> {",
+    "  const parsed = Object.create(null) as Record<string, unknown>;",
+    "  parsed[`text`] = `hello`;",
+    "  return parsed;",
+    "}",
+    "function main(): void {",
+    "  let parsed: unknown;",
+    "  parsed = source();",
+    "  const fields = parsed as Record<string, unknown>;",
+    "  console.log(String(fields[`text`]));",
+    "}",
+    "main();",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "hello");
+});
+
 test("a static member write on a Record is a dictionary entry", async () => {
   // `copy.error = value` on a `Record<string, V>` names an entry, not a field
   // of a layout: the dictionary has no fields to lay out, and a key is any

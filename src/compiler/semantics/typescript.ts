@@ -8695,11 +8695,14 @@ class TypeScriptParser {
     if (
       first.kind === "ident" &&
       (first.text === "Map" || first.text === "Set" || first.text === "WeakMap" ||
-        first.text === "WeakSet" || first.text === "ReadonlyMap" || first.text === "ReadonlySet" ||
-        first.text === "Record")
+        first.text === "WeakSet" || first.text === "ReadonlyMap" || first.text === "ReadonlySet")
     ) {
       return NUMBER_RESULT;
     }
+    // `Record<string, V>` is the dictionary handle, and the handle is a
+    // dynamic value: reading it as the number its bits are would box it as a
+    // number at the first use that erased the type.
+    if (first.kind === "ident" && first.text === "Record") return ANY_TYPE;
     // An object type written in the annotation is a record the fields of the
     // annotation name: it is laid out under a name derived from those fields.
     if (first.text === "{") {
