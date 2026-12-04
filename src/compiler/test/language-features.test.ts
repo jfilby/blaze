@@ -917,6 +917,33 @@ test("a Record argument keeps a key that is not an identifier", async () => {
   assert.equal(delivered.stdout.trim(), "help");
 });
 
+test("a record read from a dynamic field keeps its layout at the cast", async () => {
+  // A record a field holds is the address the pointer bridge answers. The
+  // record view reads that address as the record it is, not as a handle.
+  const source = [
+    "interface Holder { input: unknown }",
+    "interface Input { entry: string }",
+    "function wrap(value: unknown): Input {",
+    "  return value as Input;",
+    "}",
+    "function make(): Holder {",
+    "  const input: Input = { entry: `main` };",
+    "  return { input };",
+    "}",
+    "function main(): void {",
+    "  const holder = make();",
+    "  const input = wrap(holder.input);",
+    "  console.log(input.entry);",
+    "}",
+    "main();",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "main");
+});
+
 test("a Record a call answers is not boxed as a number", async () => {
   // `parseToml` answers a dictionary. The call's value crosses to an
   // `unknown` local as the handle it is, so the keyed read after it takes the

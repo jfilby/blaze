@@ -804,7 +804,10 @@ static size_t blaze_whole_text(int negative, unsigned long long magnitude, char*
 const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t size, size_t alignment, const char* descriptor) {
   BlazeValue source = blaze_value_from_dynamic(handle);
   if (source.tag == BLAZE_VALUE_HANDLE && source.kind == BLAZE_HANDLE_RECORD) {
-    void* object = blaze_pointer_of_handle(handle);
+    /* The value may arrive as the address itself, which is what a pointer
+       bridge answers, or as the handle that names it. The tagged value is
+       the word blaze_pointer_of_handle reads in either case. */
+    void* object = blaze_pointer_of_handle(blaze_dynamic_from_value(source));
     if (object != NULL) return object;
   }
   void* object = blaze_rt_object_new(size, alignment);
