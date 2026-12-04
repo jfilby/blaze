@@ -109,6 +109,26 @@ test("a dynamic handle returned at a record type crosses through its pointer", a
   }
 });
 
+test("a dynamic undefined is tested as the handle the language answers", async () => {
+  // `undefined` crossing a dynamic value is the runtime's boxed null handle,
+  // not the number zero: its payload is a live registry slot, so comparing the
+  // double with zero says the value is present. The test asks the handle what
+  // it is.
+  const source = [
+    "function nothing(): unknown { return undefined; }",
+    "function check(): number {",
+    "  const value = nothing();",
+    "  return value === undefined ? 1 : 0;",
+    "}",
+    "console.log(check());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend, false);
+    assert.equal(output.trim(), "1", `the ${backend} backend reads a dynamic undefined as absent`);
+  }
+});
+
 test("an awaited record keeps its pointer representation", async () => {
   // The promise service answers a dynamic handle even when the awaited payload
   // names a record. Returning or reading that record must cross through the
@@ -2626,6 +2646,31 @@ test("a conditional spread leaves the field the zero of its type", async () => {
   for (const backend of ["c", "machine"] as const) {
     const output = await agreesWithNode(source, {}, backend);
     assert.equal(output.trim().split("\n").join("|"), "yes other|no zero|no other", `the ${backend} backend writes the zero it left out`);
+  }
+});
+
+test("a conditional spread leaves a text and a list absent, not empty", async () => {
+  // An optional text or list the spread does not write is `undefined`, not the
+  // empty text or the empty list: a read that asks which one it is has to see
+  // the absence the source wrote.
+  const source = [
+    "interface Options { label?: string; items?: number[] }",
+    "function read(yes: boolean): string {",
+    "  const options: Options = {",
+    "    ...(yes ? { label: `x` } : {}),",
+    "    ...(yes ? { items: [1, 2] } : {}),",
+    "  };",
+    "  const label = options.label === undefined ? `none` : options.label;",
+    "  const items = options.items === undefined ? `none` : String(options.items.length);",
+    "  return `${label} ${items}`;",
+    "}",
+    "console.log(read(false));",
+    "console.log(read(true));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim().split("\n").join("|"), "none none|x 2", `the ${backend} backend leaves an unwritten text and list absent`);
   }
 });
 

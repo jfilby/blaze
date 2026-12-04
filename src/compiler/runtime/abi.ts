@@ -9687,48 +9687,107 @@ BlazeValue blaze_promise_new(void) {
 void blaze_promise_resolve(BlazeValue handle, double value) { blaze_promise* p = blaze_promise_of(handle, "blaze_promise_resolve"); if (!p) return; p->settled = 1; p->failed = 0; p->kind = BLAZE_PROMISE_NUMBER; p->value = value; p->text = NULL; p->message = NULL; }
 void blaze_promise_resolve_text(BlazeValue handle, const char* value) { blaze_promise* p = blaze_promise_of(handle, "blaze_promise_resolve_text"); if (!p) return; p->settled = 1; p->failed = 0; p->kind = BLAZE_PROMISE_TEXT; p->value = 0.0; p->text = value; p->message = NULL; }
 void blaze_promise_resolve_null(BlazeValue handle) { blaze_promise* p = blaze_promise_of(handle, "blaze_promise_resolve_null"); if (!p) return; p->settled = 1; p->failed = 0; p->kind = BLAZE_PROMISE_NULL; p->value = 0.0; p->text = NULL; p->message = NULL; }
-void blaze_promise_resolve_value(BlazeValue handle, double value) { blaze_promise* p = blaze_promise_of(handle, "blaze_promise_resolve_value"); if (!p) return; p->settled = 1; p->failed = 0; p->kind = BLAZE_PROMISE_VALUE; p->value = value; p->text = NULL; p->message = NULL; }
+void blaze_promise_resolve_value(BlazeValue handle, double value) {
+  blaze_promise* p = blaze_promise_of(handle, "blaze_promise_resolve_value");
+  if (!p) return;
+  /* Resolving a promise with another promise adopts it: the source language
+     settles a promise with the state of the promise it was given, so a caller
+     that awaits this one reads the value the inner one carries. */
+  const BlazeValue carried = blaze_value_from_dynamic(value);
+  if (carried.tag == BLAZE_VALUE_EXTERNAL && carried.kind == BLAZE_EXTERNAL_PROMISE) {
+    blaze_promise* inner = blaze_promise_of(carried, "blaze_promise_resolve_value");
+    if (inner != NULL && inner != p) {
+      p->settled = inner->settled;
+      p->failed = inner->failed;
+      p->kind = inner->kind;
+      p->value = inner->value;
+      p->text = inner->text;
+      p->message = inner->message;
+      if (p->failed) blaze_error_set(p->message);
+      return;
+    }
+  }
+  p->settled = 1;
+  p->failed = 0;
+  p->kind = BLAZE_PROMISE_VALUE;
+  p->value = value;
+  p->text = NULL;
+  p->message = NULL;
+}
 void blaze_promise_reject(BlazeValue handle, const char* message) { blaze_promise* p = blaze_promise_of(handle, "blaze_promise_reject"); if (!p) return; p->settled = 1; p->failed = 1; p->kind = BLAZE_PROMISE_NULL; p->value = 0.0/0.0; p->text = NULL; p->message = message; blaze_error_set(message); }
 double blaze_promise_await(BlazeValue promise) {
   /* A value that is not a promise is awaited as itself: an async function that
-     already returned a settled number is not awaited a second time. */
-  if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return blaze_value_number_of(&promise);
-  blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await");
-  if (!p) return 0.0;
-  if (p->failed) blaze_error_set(p->message);
-  if (p->kind == BLAZE_PROMISE_VALUE) return blaze_rt_to_number(p->value);
-  if (p->kind == BLAZE_PROMISE_TEXT) return blaze_rt_to_number(blaze_rt_box_string(p->text));
-  return p->value;
+     already returned a settled number is not awaited a second time. A promise
+     that carries another promise is awaited through it, because a promise
+     resolved with a promise settles with the value the inner one carries. */
+  for (;;) {
+    if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return blaze_value_number_of(&promise);
+    blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await");
+    if (!p) return 0.0;
+    if (p->failed) { blaze_error_set(p->message); return 0.0; }
+    if (p->kind == BLAZE_PROMISE_VALUE) {
+      const BlazeValue carried = blaze_value_from_dynamic(p->value);
+      if (carried.tag == BLAZE_VALUE_EXTERNAL && carried.kind == BLAZE_EXTERNAL_PROMISE) { promise = carried; continue; }
+      return blaze_rt_to_number(blaze_dynamic_from_value(carried));
+    }
+    if (p->kind == BLAZE_PROMISE_TEXT) return blaze_rt_to_number(blaze_rt_box_string(p->text));
+    return p->value;
+  }
 }
 const char* blaze_promise_await_text(BlazeValue promise) {
-  if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return blaze_rt_to_text(promise);
-  blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await_text");
-  if (!p) return "";
-  if (p->failed) blaze_error_set(p->message);
-  if (p->kind == BLAZE_PROMISE_TEXT) return p->text ? p->text : "";
-  if (p->kind == BLAZE_PROMISE_VALUE) return blaze_rt_to_text(blaze_value_from_dynamic(p->value));
-  if (p->kind == BLAZE_PROMISE_NUMBER) return blaze_rt_to_text(blaze_value_number(p->value));
-  return "";
+  for (;;) {
+    if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return blaze_rt_to_text(promise);
+    blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await_text");
+    if (!p) return "";
+    if (p->failed) { blaze_error_set(p->message); return ""; }
+    if (p->kind == BLAZE_PROMISE_TEXT) return p->text ? p->text : "";
+    if (p->kind == BLAZE_PROMISE_VALUE) {
+      const BlazeValue carried = blaze_value_from_dynamic(p->value);
+      if (carried.tag == BLAZE_VALUE_EXTERNAL && carried.kind == BLAZE_EXTERNAL_PROMISE) { promise = carried; continue; }
+      return blaze_rt_to_text(carried);
+    }
+    if (p->kind == BLAZE_PROMISE_NUMBER) return blaze_rt_to_text(blaze_value_number(p->value));
+    return "";
+  }
 }
 BlazeValue blaze_promise_await_value(BlazeValue promise) {
-  if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return promise;
-  blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await_value");
-  if (!p) return blaze_dyn_tagged(blaze_rt_box_null());
-  if (p->failed) { blaze_error_set(p->message); return blaze_dyn_tagged(blaze_rt_box_null()); }
-  if (p->kind == BLAZE_PROMISE_VALUE) return blaze_value_from_dynamic(p->value);
-  if (p->kind == BLAZE_PROMISE_TEXT) return blaze_dyn_tagged(blaze_rt_box_string(p->text));
-  if (p->kind == BLAZE_PROMISE_NUMBER) return blaze_value_number(p->value);
-  return blaze_dyn_tagged(blaze_rt_box_null());
+  for (;;) {
+    if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return promise;
+    blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await_value");
+    if (!p) return blaze_dyn_tagged(blaze_rt_box_null());
+    if (p->failed) { blaze_error_set(p->message); return blaze_dyn_tagged(blaze_rt_box_null()); }
+    if (p->kind == BLAZE_PROMISE_VALUE) {
+      const BlazeValue carried = blaze_value_from_dynamic(p->value);
+      if (carried.tag == BLAZE_VALUE_EXTERNAL && carried.kind == BLAZE_EXTERNAL_PROMISE) { promise = carried; continue; }
+      return carried;
+    }
+    if (p->kind == BLAZE_PROMISE_TEXT) return blaze_dyn_tagged(blaze_rt_box_string(p->text));
+    if (p->kind == BLAZE_PROMISE_NUMBER) return blaze_value_number(p->value);
+    return blaze_dyn_tagged(blaze_rt_box_null());
+  }
 }
 void blaze_promise_await_nothing(BlazeValue promise) {
-  if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return;
-  blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await_nothing");
-  if (p && p->failed) blaze_error_set(p->message);
+  for (;;) {
+    if (promise.tag != BLAZE_VALUE_EXTERNAL || promise.kind != BLAZE_EXTERNAL_PROMISE) return;
+    blaze_promise* p = blaze_promise_of(promise, "blaze_promise_await_nothing");
+    if (!p) return;
+    if (p->failed) { blaze_error_set(p->message); return; }
+    if (p->kind != BLAZE_PROMISE_VALUE) return;
+    const BlazeValue carried = blaze_value_from_dynamic(p->value);
+    if (carried.tag != BLAZE_VALUE_EXTERNAL || carried.kind != BLAZE_EXTERNAL_PROMISE) return;
+    promise = carried;
+  }
 }
 BlazeValue blaze_promise_resolved_number(double value) { BlazeValue p = blaze_promise_new(); blaze_promise_resolve(p, value); return p; }
 BlazeValue blaze_promise_resolved_text(const char* value) { BlazeValue p = blaze_promise_new(); blaze_promise_resolve_text(p, value); return p; }
 BlazeValue blaze_promise_resolved_null(void) { BlazeValue p = blaze_promise_new(); blaze_promise_resolve_null(p); return p; }
-BlazeValue blaze_promise_resolved_value(double value) { BlazeValue p = blaze_promise_new(); blaze_promise_resolve_value(p, value); return p; }
+BlazeValue blaze_promise_resolved_value(double value) {
+  const BlazeValue carried = blaze_value_from_dynamic(value);
+  if (carried.tag == BLAZE_VALUE_EXTERNAL && carried.kind == BLAZE_EXTERNAL_PROMISE) return carried;
+  BlazeValue p = blaze_promise_new();
+  blaze_promise_resolve_value(p, value);
+  return p;
+}
 BlazeValue blaze_promise_rejected(const char* message) { BlazeValue p = blaze_promise_new(); blaze_promise_reject(p, message); return p; }
 /* A promise a body settles on its way out: a failure left pending rejects it. */
 static BlazeValue blaze_promise_failed_with(const char* message) {
@@ -10346,6 +10405,15 @@ double blaze_rt_object_has_field_from_handle(double handle, const char* field) {
    which is what a compiled value holds when it crosses this boundary. */
 double blaze_rt_number_of_ref(BlazeValue ref) {
   return blaze_dynamic_from_value(ref);
+}
+
+/* Whether a dynamic value is the absence the language answers for undefined
+   and null: the empty word, or the boxed null handle. A backend that carries
+   a handle in a register asks this rather than testing the handle's bits, which
+   are a live registry slot rather than zero. */
+double blaze_rt_dynamic_is_null(double handle) {
+  if (handle == 0.0) return 1.0;
+  return blaze_value_from_dynamic(handle).kind == BLAZE_HANDLE_NIL ? 1.0 : 0.0;
 }
 
 double blaze_rt_object_set_from_handle(double handle, const char* field, double value) {

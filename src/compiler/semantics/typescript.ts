@@ -22325,13 +22325,13 @@ class TypeScriptParser {
     // A map and a set are one handle on the runtime's dictionary, and the zero
     // the runtime reads as no dictionary at all is the empty one.
     if (type.kind === "map" || type.kind === "set") return { k: "literal", text: "0" };
-    if (type.kind === "text") return { k: "text", parts: [] };
+    // A text and a list are pointers, and the absence of a pointer is null.
+    // An empty text is a text the source wrote, not a field it left out: a
+    // read that asks whether the optional field is undefined must answer that
+    // it is, and the empty text is a value that says it is not.
+    if (type.kind === "text" || type.kind === "list") return { k: "null" };
     if (type.kind === "primitive") {
       return type.name === "bool" ? { k: "literal", text: "0", boolean: true } : { k: "literal", text: "0" };
-    }
-    if (type.kind === "list") {
-      const element = this.typeExprOfShape((fieldOf(type, "of") as ResolvedType));
-      return { k: "buffer", element: typeToString(element), values: [] };
     }
     return null;
   }

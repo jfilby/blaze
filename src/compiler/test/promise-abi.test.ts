@@ -73,6 +73,21 @@ test("a resolved number, text and dynamic value await back identically", async (
   assert.equal(out, "7 hi 9");
 });
 
+test("a promise settled with a promise adopts the value it carries", async () => {
+  // An async function whose body returns a call hands back the promise that
+  // call answered. The source language adopts that promise rather than nesting
+  // a promise inside a promise, so awaiting once reads the inner value.
+  const out = await probe(`
+    BlazeValue inner = blaze_promise_resolved_number(11.0);
+    BlazeValue settled = blaze_promise_settled_value(blaze_dynamic_from_value(inner));
+    BlazeValue resolved = blaze_promise_resolved_value(blaze_dynamic_from_value(inner));
+    BlazeValue text = blaze_promise_resolved_text("adopted");
+    BlazeValue settledText = blaze_promise_settled_value(blaze_dynamic_from_value(text));
+    printf("%g %g %d %s", blaze_promise_await(settled), blaze_promise_await(resolved), settled.payload == inner.payload, blaze_promise_await_text(settledText));
+  `);
+  assert.equal(out, "11 11 1 adopted");
+});
+
 test("rejection propagates and a failed promise reports its message", async () => {
   const out = await probe(`
     BlazeValue p = blaze_promise_rejected("bad");

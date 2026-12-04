@@ -7753,7 +7753,7 @@ class Machine {
    * where a branch is one.
    */
   private truthBranch(value: SemanticValue, whenTrue: boolean, label: string): void {
-    if (String(fieldOf(value, "k")) === "isNull" && !isTextType((fieldOf(fieldOf(value, "operand"), "type") as SemanticType))) {
+    if (String(fieldOf(value, "k")) === "isNull" && !isTextType((fieldOf(fieldOf(value, "operand"), "type") as SemanticType)) && !isDynamicType(fieldOf(fieldOf(value, "operand"), "type") as SemanticType)) {
       // A test of a reference is a test of the pointer holding it, and the
       // answer is a branch on the pointer rather than a truth written down as a
       // number and tested again. `is_null` is the test itself and
@@ -8187,12 +8187,23 @@ class Machine {
         this.code.movRegReg(RDI, RAX);
         this.runtime("_argv");
         return;
-      case "isNull":
-        this.value(fieldOf(value, "operand") as SemanticValue);
+      case "isNull": {
+        const operand = fieldOf(value, "operand") as SemanticValue;
+        const operandType = fieldOf(operand, "type") as SemanticType;
+        if (isDynamicType(operandType)) {
+          // A handle is the bits of a double, and a boxed null is a live
+          // registry slot rather than zero. The runtime says which it is.
+          const held = this.dynamicArgument(operand);
+          this.callSymbol("blaze_rt_dynamic_is_null", [held], NUMBER);
+          this.convert(NUMBER, TRUTH);
+          return;
+        }
+        this.value(operand);
         this.code.test(RAX);
         this.code.setcc(String(fieldOf(value, "negate")) === "true" ? "ne" : "e", RAX);
         this.code.movzxReg8(RAX, RAX);
         return;
+      }
       case "unary":
         if (isWideType(fieldOf(value, "type") as SemanticType)) {
           this.wideUnary(value as Extract<SemanticValue, { k: "unary" }>);

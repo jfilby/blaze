@@ -2729,6 +2729,17 @@ class FunctionEmitter {
           const zero = this.temporary("blaze_wide_zero");
           return `({ ${wide} ${held} = ${this.raw(operand, depth)}; const ${wide} ${zero} = (${wide}){0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL}; ${RUNTIME_NAME}_${signed ? "i256" : "u256"}_equal(&${held}, &${zero})${fieldOf(value,"negate") ? " == 0" : " != 0"}; })`;
         }
+        // A dynamic value's absence is the boxed handle the language answers
+        // for `undefined`, not the number zero: a JSON read that found no
+        // record answers that handle, and comparing its payload with zero
+        // would call it present. The empty word is still an absence, because a
+        // value that was never built is no value at all.
+        const dynamic = String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
+        if (dynamic) {
+          const held = this.temporary("blaze_dynamic_absence");
+          const absent = `({ double ${held} = (${this.expression(operand, type, depth)}); ${held} == 0.0 || blaze_value_from_dynamic(${held}).kind == BLAZE_HANDLE_NIL; })`;
+          return fieldOf(value,"negate") ? `(!${absent})` : absent;
+        }
         // The operand crosses the same conversion a use makes: a call the
         // runtime answers as a handle is a pointer when its IR type names a
         // record, and comparing the raw double with NULL is not C.
