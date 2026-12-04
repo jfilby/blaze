@@ -9482,6 +9482,18 @@ class TypeScriptParser {
         const declaredName = fieldOf(declaredShape, "name") as string | null;
         if (declaredName !== null) declaredType = { kind: "ref", of: null, name: declaredName };
       }
+      // A name that holds a dictionary holds the runtime's handle, not the
+      // number the handle's bits are. Storing that name in a dynamic field
+      // boxes a number, and the box would hold the handle's bits as a number
+      // rather than the dictionary the keyed reads take. The declaration is a
+      // dynamic reference so a use of it passes the handle through.
+      if (
+        collection !== null &&
+        collection.kind === "map" &&
+        (declaredType === null || (declaredType.kind === "primitive" && declaredType.name === "f64"))
+      ) {
+        declaredType = ANY_TYPE;
+      }
       this.valueTypes.set(name.text, declaredType ?? asserted ?? initType);
       if (this.isRegexValue(init)) this.valueRegexes.add(name.text);
       else this.valueRegexes.delete(name.text);

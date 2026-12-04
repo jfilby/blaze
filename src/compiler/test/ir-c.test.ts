@@ -1058,7 +1058,7 @@ test("a pointer-or-handle bridge read at a number keeps its dynamic word", async
   const fn = subject(F64, handsBack(bridged), [{ kind: "value", name: "unit", mutable: false, type: ANY }], objects);
   const c = generateFunctionC(fn);
   assert.doesNotMatch(c, /blaze_value_ref\(\(void\*\)\(blaze_rt_pointer_or_handle/);
-  assert.match(c, /return blaze_rt_pointer_or_handle\(/);
+  assert.match(c, /return blaze_rt_to_number\(blaze_rt_pointer_or_handle\(/);
   assert.equal(await lowered(fn, (name) => `printf("%.17g", ${name}(0.0));`), "0");
 });
 

@@ -5822,6 +5822,11 @@ const char* blaze_rt_dict_get_text(BlazeValue dictValue, const char* key) {
   if (d == NULL || key == NULL) return "";
   blaze_rt_dict_entry* e = blaze_rt_dict_find(d, key);
   if (e == NULL) return "";
+  /* A program value written into a dictionary is a boxed handle, while the
+     text setter stores the pointer itself. A boxed value is written as the
+     text the language would print for it; a raw pointer is the text it is. */
+  blaze_dyn* held = blaze_dyn_lookup(e->value);
+  if (held != NULL) return blaze_rt_to_text(blaze_value_from_dynamic(e->value));
   return (const char*)(uintptr_t)e->value;
 }
 

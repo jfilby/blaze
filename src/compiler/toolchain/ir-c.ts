@@ -791,6 +791,72 @@ static size_t blaze_whole_text(int negative, unsigned long long magnitude, char*
 }`;
 
 /**
+ * A declared record built from the dynamic object a value carries.
+ *
+ * A project file is parsed into a dictionary, and the source asserts that the
+ * dictionary has the shape of an interface such as `SourceInput`. The two are
+ * not the same carrier: a dictionary is a handle, and the interface is a
+ * pointer to a record this compiler laid out. The view below builds the record
+ * the assertion names, reading each field from the dictionary by the name the
+ * layout descriptor states. A value that is already a record of that shape is
+ * the pointer it is, so the view costs nothing where the source passed one.
+ */
+const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t size, size_t alignment, const char* descriptor) {
+  BlazeValue source = blaze_value_from_dynamic(handle);
+  if (source.tag == BLAZE_VALUE_HANDLE && source.kind == BLAZE_HANDLE_RECORD) {
+    void* object = blaze_pointer_of_handle(handle);
+    if (object != NULL) return object;
+  }
+  void* object = blaze_rt_object_new(size, alignment);
+  if (object == NULL) return NULL;
+  blaze_rt_object_describe(object, descriptor);
+  const char* at = descriptor;
+  while (at[0] != '\\0') {
+    const char* name = at;
+    at += strlen(at) + 1;
+    const size_t offset = (size_t)strtoull(at, NULL, 10);
+    at += strlen(at) + 1;
+    const char* kind = at;
+    at += strlen(at) + 1;
+    unsigned char* field = (unsigned char*)object + offset;
+    if (blaze_rt_dict_has(source, name) == 0.0) continue;
+    if (strncmp(kind, "text", 4) == 0) {
+      const char* text = blaze_rt_dict_get_text(source, name);
+      memcpy(field, &text, sizeof text);
+      continue;
+    }
+    if (strncmp(kind, "ref", 3) == 0 || strncmp(kind, "slice", 5) == 0 ||
+        strncmp(kind, "array", 5) == 0 || strncmp(kind, "ptr", 3) == 0) {
+      double reference = blaze_rt_dict_get_ref(source, name);
+      memcpy(field, &reference, sizeof reference);
+      continue;
+    }
+    if (strncmp(kind, "bool", 4) == 0) {
+      const unsigned char truth = blaze_rt_to_number(blaze_rt_dict_get(source, name)) != 0.0 ? 1 : 0;
+      memcpy(field, &truth, sizeof truth);
+      continue;
+    }
+    double number = blaze_rt_to_number(blaze_rt_dict_get(source, name));
+    if (strncmp(kind, "f32", 3) == 0) {
+      const float narrowed = (float)number;
+      memcpy(field, &narrowed, sizeof narrowed);
+    } else if (strncmp(kind, "u8", 2) == 0 || strncmp(kind, "i8", 2) == 0) {
+      const unsigned char narrowed = (unsigned char)number;
+      memcpy(field, &narrowed, sizeof narrowed);
+    } else if (strncmp(kind, "u16", 3) == 0 || strncmp(kind, "i16", 3) == 0) {
+      const uint16_t narrowed = (uint16_t)number;
+      memcpy(field, &narrowed, sizeof narrowed);
+    } else if (strncmp(kind, "u32", 3) == 0 || strncmp(kind, "i32", 3) == 0) {
+      const uint32_t narrowed = (uint32_t)number;
+      memcpy(field, &narrowed, sizeof narrowed);
+    } else {
+      memcpy(field, &number, sizeof number);
+    }
+  }
+  return object;
+}`;
+
+/**
  * Writes one function of the IR as C. The C is a translation unit of its own:
  * the runtime header, the layouts of the objects the function reads and writes,
  * and a declaration of every other function of the program it calls, so the
@@ -857,6 +923,8 @@ class FunctionEmitter {
   }
   /** Set once a whole number is written out, which is what the helper is for. */
   private wholeNumbers = false;
+  /** Set once a dynamic object is viewed as a declared record. */
+  private recordViews = false;
   /** Set once the body builds or reads a closure, which is what the types are for. */
   private usesClosures = false;
 
@@ -906,6 +974,7 @@ class FunctionEmitter {
       ...(this.usesClosures ? ["", CLOSURE_TYPES] : []),
       ...(this.externs.size === 0 ? [] : ["", ...this.foreignStructs(), ...this.externs.values()]),
       ...(this.wholeNumbers ? ["", WHOLE_NUMBER_HELPER] : []),
+      ...(this.recordViews ? ["", RECORD_VIEW_HELPER] : []),
       "",
       `${signature} {`,
       ...this.body,
@@ -2071,6 +2140,26 @@ class FunctionEmitter {
   }
 
   /**
+   * A dynamic value read at the named record a use declares.
+   *
+   * A dictionary handle is not a record pointer: the layout is what says where
+   * each field sits, and only the record the view builds carries that layout.
+   * Where the value is already a record, the helper answers its pointer.
+   */
+  private recordPointer(type: SemanticType, written: string): string {
+    const name = fieldOf(type, "name") as string | undefined;
+    const layout = name === undefined
+      ? undefined
+      : fieldOf(this.fn, "objects")[name] as { fields: { name: string; type: string; offset: number }[] } | undefined;
+    if (layout === undefined) return `(${declaredType(type)})(uintptr_t)blaze_pointer_of_handle(${written})`;
+    this.recordViews = true;
+    const fields = layout.fields
+      .map((field) => `${cStringLiteral(field.name)} "\\000" ${cStringLiteral(String(field.offset))} "\\000" ${cStringLiteral(field.type)} "\\000"`)
+      .join(" ");
+    return `(${declaredType(type)})blaze_record_view((double)(${written}), sizeof(struct ${name}), _Alignof(struct ${name}), ${fields === "" ? "\"\\000\"" : `${fields} "\\000"`})`;
+  }
+
+  /**
    * Whether an object literal writes every field its layout has, which is what
    * decides the block it is given.
    *
@@ -2118,8 +2207,10 @@ class FunctionEmitter {
     // carries, while the IR types the call as the reference it resolved. A
     // shaped read is the pointer that address is; a dynamic read keeps the
     // double, which is what a dynamic field stores.
-    const dynamicCarried = String(fieldOf(carried,"kind")) === "ref" &&
-      fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined;
+    const bridged = String(fieldOf(value,"k")) === "call" &&
+      String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_rt_pointer_or_handle";
+    const dynamicCarried = bridged || (String(fieldOf(carried,"kind")) === "ref" &&
+      fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined);
     if (String(fieldOf(value,"k")) === "call" &&
       String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_pointer_of_handle" &&
       isReference(carried) && !dynamicCarried) {
@@ -2136,7 +2227,7 @@ class FunctionEmitter {
       if (as !== null && isReference(as)) {
         return String(fieldOf(as,"kind")) === "ref" && fieldOf(as,"of") === null && fieldOf(as,"name") === undefined
           ? written
-          : `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
+          : this.recordPointer(as, written);
       }
       if (as !== null && isTextType(as)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
     }
@@ -2161,7 +2252,7 @@ class FunctionEmitter {
       if (isBoolean(as)) return `(${RUNTIME_NAME}_to_number(${written}) != 0.0)`;
       if (isNumber(as)) return `${RUNTIME_NAME}_to_number(${written})`;
       if (isReference(as) && !(String(fieldOf(as,"kind")) === "ref" && fieldOf(as,"of") === null && fieldOf(as,"name") === undefined)) {
-        return `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
+        return this.recordPointer(as, written);
       }
     }
     if (asAny) {
@@ -2211,7 +2302,7 @@ class FunctionEmitter {
       if (isReference(carried)) return `blaze_value_ref((void*)(${written}))`;
       return `${RUNTIME_NAME}_box_null()`;
     }
-    const fromDynamic = String(fieldOf(carried,"kind")) === "ref" && fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined;
+    const fromDynamic = dynamicCarried;
     // A value the runtime holds, read where a text is expected, is the text it
     // says: the handle is the double the runtime unboxes, and a text already
     // is the pointer the parameter takes. The read comes before the branch
@@ -2231,7 +2322,7 @@ class FunctionEmitter {
     // A text and a reference are one pointer at a use that says either. A
     // union field shared by arms with different pointer types is exactly that,
     // and the cast keeps the bits the writing arm meant.
-    if (as !== null && pointerForm(as) && pointerForm(carried) && declaredType(as) !== declaredType(carried)) {
+    if (as !== null && !dynamicCarried && pointerForm(as) && pointerForm(carried) && declaredType(as) !== declaredType(carried)) {
       return `(${declaredType(as)})(uintptr_t)(${written})`;
     }
     if (as === null || isTextType(carried) || isTextType(as)) {
@@ -2264,16 +2355,16 @@ class FunctionEmitter {
       return `${RUNTIME_NAME}_to_number(${written})`;
     }
     if (fromDynamic && isReference(as)) {
-      // A dynamic reference is the handle a pointer is carried in, so reading
-      // it as a shaped one is the cast back the ABI makes in the other
-      // direction. A cast straight from a double is not a C conversion.
-      return `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
+      // A dynamic value may be a compiled record or a dictionary handle. The
+      // view builds the record the use declares from either, so a field read
+      // through the result has a layout to read.
+      return this.recordPointer(as, written);
     }
     // A loop over a value the read could not shape declares its element at the
     // number the dynamic handle is; a use that knows the element is a record
-    // reads the handle back as the pointer it carries.
+    // reads the handle back as the record it carries.
     if (isNumber(carried) && !isWideType(carried) && isReference(as)) {
-      return `(${declaredType(as)})blaze_pointer_of_handle(${written})`;
+      return this.recordPointer(as, written);
     }
     // A reference read at a number is the address it is. The runtime's handles
     // are the doubles their addresses say, so a layout question a value the

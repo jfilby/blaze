@@ -917,6 +917,56 @@ test("a Record argument keeps a key that is not an identifier", async () => {
   assert.equal(delivered.stdout.trim(), "help");
 });
 
+test("a dictionary value read at a text is the text the value prints as", async () => {
+  // `parseArgs` stores a flag as a boxed truth. The dictionary's text read
+  // says `true`, which is what the comparison against the literal writes, so
+  // a present `--help` is the help it is.
+  const source = [
+    "function main(): void {",
+    "  const values: Record<string, string | boolean> = {};",
+    "  values[`help`] = true;",
+    "  console.log(values[`help`] === true ? `help` : `nohelp`);",
+    "}",
+    "main();",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "help");
+});
+
+test("a dynamic object asserted as a record is read by its fields", async () => {
+  // TOML is parsed into a dictionary and the compiler's sources assert the
+  // shape of an interface such as `SourceInput`. The record the assertion
+  // names is materialized from the dictionary's entries, so a direct field
+  // read has the layout it states.
+  const source = [
+    "interface Input { entry: string; generation?: number }",
+    "interface Project { input: Input }",
+    "function wrap(parsed: unknown): Project {",
+    "  const input = parsed as Input;",
+    "  return { input };",
+    "}",
+    "function make(): Record<string, unknown> {",
+    "  const parsed = Object.create(null) as Record<string, unknown>;",
+    "  parsed[`entry`] = `main`;",
+    "  parsed[`generation`] = 3;",
+    "  return parsed;",
+    "}",
+    "function main(): void {",
+    "  const project = wrap(make());",
+    "  console.log(`${project.input.entry} ${project.input.generation}`);",
+    "}",
+    "main();",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "main 3");
+});
+
 test("a function named for a POSIX call does not capture the runtime's call", async () => {
   // The runtime's file services call `stat` by its bare name. A source function
   // called `stat` must keep a C name of its own, or `blaze_rt_file_exists` calls
