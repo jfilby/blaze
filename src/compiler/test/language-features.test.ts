@@ -944,6 +944,42 @@ test("a record read from a dynamic field keeps its layout at the cast", async ()
   assert.equal(delivered.stdout.trim(), "main");
 });
 
+test("a rest parameter of a method is handed the arguments as one list", async () => {
+  // `push(...text)` is a method closure. The call names the trailing
+  // arguments separately; the lifted body reads the one list they are, with
+  // its hidden length.
+  const source = [
+    "interface Emitter { push(...text: string[]): void; finish(): string }",
+    "function emitter(): Emitter {",
+    "  const chunks: string[] = [];",
+    "  let current = ``;",
+    "  return {",
+    "    push(...text: string[]): void {",
+    "      for (const part of text) current += part;",
+    "      if (current.length >= 3) { chunks.push(current); current = ``; }",
+    "    },",
+    "    finish(): string {",
+    "      if (current !== ``) chunks.push(current);",
+    "      return chunks.join(``);",
+    "    },",
+    "  };",
+    "}",
+    "function main(): void {",
+    "  const out = emitter();",
+    "  out.push(`a`, `b`);",
+    "  out.push(`c`);",
+    "  out.push(`d`);",
+    "  console.log(out.finish());",
+    "}",
+    "main();",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "abcd");
+});
+
 test("a dictionary entry read at a text parameter is the text", async () => {
   // The compiler reads a project's `output` from its record and hands it to
   // a function taking text. The read is the dictionary's text read, not a

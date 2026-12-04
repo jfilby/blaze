@@ -14555,8 +14555,23 @@ class TypeScriptParser {
           if (heldFunction !== null) {
             const heldParams = fieldOf(heldFunction, "params") as TypeExpr[];
             const args = this.readCallArguments(heldParams);
-            const calledParams = fieldOf(heldFunction, "rest") === true ? args.map(() => ANY_TYPE) : heldParams;
-            const invoke: Expression = { k: "invoke", callee: target, args, params: calledParams, returns: fieldOf(heldFunction, "returns") as TypeExpr };
+            // A method with a rest parameter is called with the trailing
+            // arguments as the one list its body reads. The lifted function
+            // takes that list and its hidden length, exactly as a declared
+            // function with a rest parameter does.
+            const variadic = fieldOf(heldFunction, "rest") === true;
+            const fixed = variadic ? Math.max(0, heldParams.length - 1) : heldParams.length;
+            const restElement = variadic ? (heldParams[heldParams.length - 1] ?? ANY_TYPE) : null;
+            const calledArgs = variadic
+              ? [
+                  ...args.slice(0, fixed),
+                  { k: "buffer", element: typeToString(restElement as TypeExpr), values: args.slice(fixed) } as Expression,
+                ]
+              : args;
+            const calledParams = variadic
+              ? [...heldParams.slice(0, fixed), { kind: "slice", of: restElement as TypeExpr } as TypeExpr]
+              : heldParams;
+            const invoke: Expression = { k: "invoke", callee: target, args: calledArgs, params: calledParams, returns: fieldOf(heldFunction, "returns") as TypeExpr };
             const heldShape = fieldOfOptional(heldFunction, "shape") as ResolvedType | undefined;
             if (heldShape !== undefined) {
               const held = this.shapeForRead(heldShape);
