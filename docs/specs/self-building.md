@@ -449,20 +449,25 @@ is now about 79 MB of compact JSON (~1 GB in the pretty-printed store), down
 from 7.35 GB (21 GB in the store). `test/contract-store.test.ts` holds the disk
 form, the round trip, a function named `__proto__`, and backward compatibility.
 
-The build has not delivered a native compiler, and fixed point is not verified.
-The recorded self-build completed semantic IR and program IR for 7,826
-functions in about a minute and then entered per-function code generation; the
-run was stopped during that phase. Generation uses three worker processes,
-started one after another only after the preceding worker reports its first
-result (or exits), because four full compiler graphs exhaust memory. Workers
-write only their per-function artifacts and spools; the parent owns the shared
-runtime manifest, build records, linking and delivery. Candidate vectors,
-benchmarking and program verification are disabled for the self-build and
-retained for normal builds.
+A native compiler is delivered by the C self-build. It starts, prints its
+usage, and `init` writes a project file. `build` parses a project and reaches
+program compilation, but the delivered compiler then crashes while scanning
+the project source for HTTP calls: `Emitter.push`, a method with a rest
+parameter, is called through its lifted closure with the arguments still
+separate, while the lifted body reads the rest list and its hidden length.
+Packing a rest call's arguments for a closure invoke is the next code-generation
+fix.
+
+The self-build resolves and validates the compiler's 7,955 functions and
+generates every one through the C emitter. Generation uses three worker
+processes, started one after another only after the preceding worker reports
+its first result (or exits), because four full compiler graphs exhaust memory.
+Workers write only their per-function artifacts and spools; the parent owns the
+shared runtime manifest, build records, linking and delivery. Candidate
+vectors, benchmarking and program verification are disabled for the self-build
+and retained for normal builds.
 
 `consoleReporter` still forces the C backend, so every function is compiled by
-`gcc` one at a time. Closing rung 4 is now a sequence of code-generation fixes
-until stage 1 delivers, followed by the three-stage fixed-point test. The
-fixed-point test (`test/fixed-point.test.ts`) is opt-in with an eight-hour build
-timeout; its fixture corpus and deliberate refusal case are the remaining
-verification slice.
+`gcc` one at a time. The fixed-point test (`test/fixed-point.test.ts`) is
+opt-in with an eight-hour build timeout; its fixture corpus and deliberate
+refusal case are the remaining verification slice.
