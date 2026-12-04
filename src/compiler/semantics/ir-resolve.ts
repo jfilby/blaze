@@ -4185,7 +4185,8 @@ class ProgramResolver {
    */
   private dictFromEntries(entries: readonly { key: DraftValue; value: DraftValue }[], line: number): DraftValue {
     const number: TypeExpr = numeric("f64");
-    let dict = this.draftCall("blaze_rt_dict_new", [], number, line);
+    const dictionary: TypeExpr = { kind: "ref", of: null };
+    let dict = this.draftCall("blaze_rt_dict_new", [], dictionary, line);
     for (const entry of entries) {
       const written = draftType(entry.value);
       if (holdsText(entry.value) || (written !== null && (written.kind === "ref" || written.kind === "ptr"))) {
