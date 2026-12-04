@@ -3638,13 +3638,19 @@ class FunctionBody {
   private optionalText(value: SemanticValue): boolean {
     const type = fieldOfValue(value, "type") as SemanticType;
     if (!(type.kind === "ref" && type.of === null && type.name === undefined)) return false;
-    const absent = (one: SemanticValue | undefined): boolean => one !== undefined && String(fieldOfValue(one, "k")) === "nothing";
-    const kind = String(fieldOfValue(value, "k"));
-    if (kind === "coalesce") return absent(fieldOfValue(value, "right") as SemanticValue | undefined);
-    if (kind === "select") {
-      return absent(fieldOfValue(value, "then") as SemanticValue | undefined) || absent(fieldOfValue(value, "otherwise") as SemanticValue | undefined);
-    }
-    return false;
+    const optional = (one: SemanticValue | undefined): boolean => {
+      if (one === undefined) return false;
+      const kind = String(fieldOfValue(one, "k"));
+      if (kind === "nothing") return true;
+      if (kind === "coalesce") {
+        return optional(fieldOfValue(one, "left") as SemanticValue | undefined) || optional(fieldOfValue(one, "right") as SemanticValue | undefined);
+      }
+      if (kind === "select") {
+        return optional(fieldOfValue(one, "then") as SemanticValue | undefined) || optional(fieldOfValue(one, "otherwise") as SemanticValue | undefined);
+      }
+      return false;
+    };
+    return optional(value);
   }
 
   /** A value as the text a string carries it as. */

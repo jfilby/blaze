@@ -2588,13 +2588,19 @@ class FunctionEmitter {
         const operand = fieldOf(value,"of") as SemanticValue;
         const operandType = fieldOf(operand,"type") as SemanticType;
         const dynamic = String(fieldOf(operandType,"kind")) === "ref" && fieldOf(operandType,"of") === null && fieldOf(operandType,"name") === undefined;
-        const absent = (arm: SemanticValue | undefined): boolean => arm !== undefined && String(fieldOf(arm,"k")) === "nothing";
-        const optional = fieldOf(value,"optional") === true || (String(fieldOf(operand,"k")) === "coalesce"
-          ? absent(fieldOf(operand,"right") as SemanticValue | undefined)
-          : String(fieldOf(operand,"k")) === "select"
-            ? absent(fieldOf(operand,"then") as SemanticValue | undefined) || absent(fieldOf(operand,"otherwise") as SemanticValue | undefined)
-            : false);
-        if (dynamic && optional) {
+        const optionalValue = (one: SemanticValue | undefined): boolean => {
+          if (one === undefined) return false;
+          const kind = String(fieldOf(one,"k"));
+          if (kind === "nothing") return true;
+          if (kind === "coalesce") {
+            return optionalValue(fieldOf(one,"left") as SemanticValue | undefined) || optionalValue(fieldOf(one,"right") as SemanticValue | undefined);
+          }
+          if (kind === "select") {
+            return optionalValue(fieldOf(one,"then") as SemanticValue | undefined) || optionalValue(fieldOf(one,"otherwise") as SemanticValue | undefined);
+          }
+          return false;
+        };
+        if (dynamic && (fieldOf(value,"optional") === true || optionalValue(operand))) {
           return `${RUNTIME_NAME}_to_text_or_absent(${this.expression(operand, operandType, depth)})`;
         }
         this.asText(fieldOf(value,"of"), depth, name);

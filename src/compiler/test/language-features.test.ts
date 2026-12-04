@@ -143,15 +143,20 @@ test("an absent dynamic text reaches a text parameter as undefined", async () =>
     "function pick(fields: Record<string, unknown>): string {",
     "  return (fields[`label`] as string | undefined) ?? `none`;",
     "}",
+    "function choose(fields: Record<string, unknown>, override: string | undefined): string {",
+    "  return label(override ?? (fields[`label`] as string | undefined));",
+    "}",
     "console.log(read({}));",
     "console.log(read({ label: `x` }));",
     "console.log(pick({}));",
     "console.log(pick({ label: `y` }));",
+    "console.log(choose({}, undefined));",
+    "console.log(choose({}, `z`));",
     "",
   ].join("\n");
   for (const backend of ["c", "machine"] as const) {
     const output = await agreesWithNode(source, {}, backend, false);
-    assert.equal(output.trim().split("\n").join("|"), "none|x|none|y", `the ${backend} backend keeps an absent dynamic text absent`);
+    assert.equal(output.trim().split("\n").join("|"), "none|x|none|y|none|z", `the ${backend} backend keeps an absent dynamic text absent`);
   }
 });
 
