@@ -890,6 +890,33 @@ test("a Record literal in a function builds its values at the record they name",
   assert.equal(output.trim(), "help");
 });
 
+test("a Record argument keeps a key that is not an identifier", async () => {
+  // A literal written at a `Record` parameter is the dictionary its type
+  // names, so a key like `max-candidates` is an entry and not a field the
+  // record layout would have to name. The rules alone build it: a replayed
+  // model answer for this new source is not the compiler's own lowering.
+  const source = [
+    "interface Opt { type: string; short?: string }",
+    "function read(options: Record<string, Opt>): string {",
+    "  let found = `none`;",
+    "  for (const candidate of Object.keys(options)) {",
+    "    const declared = options[candidate];",
+    "    if (declared !== undefined && declared.short === `h`) found = candidate;",
+    "  }",
+    "  return found;",
+    "}",
+    "function demo(): string {",
+    "  return read({ help: { type: `boolean`, short: `h` }, \"max-candidates\": { type: `string` } });",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false, false);
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "help");
+});
+
 test("a function named for a POSIX call does not capture the runtime's call", async () => {
   // The runtime's file services call `stat` by its bare name. A source function
   // called `stat` must keep a C name of its own, or `blaze_rt_file_exists` calls

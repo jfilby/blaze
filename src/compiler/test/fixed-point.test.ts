@@ -84,8 +84,10 @@ function fixture(directory: string, source: string): { cwd: string; name: string
   writeFileSync(join(directory, "blaze.toml"), [
     'language = "typescript"',
     'sourceFile = "main.ts"',
-    'output = "machine"',
-    'backend = "machine"',
+    // The deliverable compiler is built through the C backend, so the programs
+    // it is asked to build here take the same path.
+    'output = "c"',
+    'backend = "c"',
     "verifyProgram = false",
     "verifyCandidates = false",
     "benchmarkCandidates = false",
