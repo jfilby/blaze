@@ -451,15 +451,17 @@ form, the round trip, a function named `__proto__`, and backward compatibility.
 
 A native compiler is delivered by the C self-build, and the full test suite is
 green on the same tree (2,461 tests). It starts, prints its usage, and `init`
-writes a project file. `build` parses a project and reaches model resolution;
-with the project's `output`, `backend`, `runtime` and `mode` passed on the
-command line it then stops reading `environment.AI_MODEL`, where the host
-environment's dictionary handle is refused by the runtime. The project-file
-reads of those four settings are the same dictionary-handle path.
+writes a project file. `build` parses a project and reaches the compiler's
+engine-fingerprint step; with the project's `output`, `backend`, `runtime` and
+`mode` passed on the command line it then stops in `toolchainFingerprints` /
+the record view with a buffer handle where a record or dictionary is expected.
+The host environment itself reads as a dictionary. The project-file reads of
+those four settings still need the same typed path rather than the dynamic
+dictionary read.
 
-The next fixes are the host environment handle and the project-file settings,
-then the three-stage build. A rest-parameter method closure and a record field
-written by name now compile and run.
+The next fixes are the engine fingerprint record and the project-file
+settings, then the three-stage build. A rest-parameter method closure and a
+record field written by name now compile and run.
 
 The self-build resolves and validates the compiler's 7,955 functions and
 generates every one through the C emitter. Generation uses three worker
