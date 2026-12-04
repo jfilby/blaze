@@ -2451,6 +2451,7 @@ const HEADER_EPILOGUE = `
 extern BlazeValue blaze_current_promise;
 double blaze_rt_pointer_or_handle(double handle);
 double blaze_rt_handle_of_pointer(void* pointer);
+const char* blaze_rt_to_text_or_absent(double handle);
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
 double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value);
 double blaze_rt_state_get_handle(const char* key);
@@ -7224,6 +7225,18 @@ const char* blaze_rt_type_of(BlazeValue value) {
   if (value.kind == BLAZE_HANDLE_BOOLEAN) return "boolean";
   if (value.kind == BLAZE_HANDLE_BIGINT) return "bigint";
   return "number";
+}
+/* The text of a dynamic value that may be absent. An optional text read from a
+   record or a dictionary is the empty word where the source has no value, and
+   handing that word to a text parameter would turn an absence into the text
+   "0". A text argument keeps the absence instead: it is the null pointer, which
+   is what the callee's undefined test reads. */
+const char* blaze_rt_to_text_or_absent(double handle) {
+  if (handle == 0.0) return NULL;
+  const BlazeValue value = blaze_value_from_dynamic(handle);
+  if (value.tag == BLAZE_VALUE_NULL) return NULL;
+  if (value.tag == BLAZE_VALUE_HANDLE && value.kind == BLAZE_HANDLE_NIL) return NULL;
+  return blaze_rt_to_text(value);
 }
 const char* blaze_rt_to_text(BlazeValue value) {
   if (value.tag == BLAZE_VALUE_NUMBER) {

@@ -409,7 +409,7 @@ function withChildren(value: SemanticValue, children: SemanticValue[]): Semantic
     case "isNull":
       return { k: "isNull", type: fieldOf(value, "type") as TypeExpr, operand: next(), negate: fieldOf(value, "negate") === true };
     case "toText":
-      return { k: "toText", type: fieldOf(value, "type") as TextType, of: next(), digits: fieldOf(value, "digits") as number | null, precision: fieldOf(value, "precision") as true | undefined };
+      return { k: "toText", type: fieldOf(value, "type") as TextType, of: next(), digits: fieldOf(value, "digits") as number | null, precision: fieldOf(value, "precision") as true | undefined, ...(fieldOf(value, "optional") === true ? { optional: true as const } : {}) };
     case "length":
       return { k: "length", type: fieldOf(value, "type") as SemanticType, of: next() };
     case "element":

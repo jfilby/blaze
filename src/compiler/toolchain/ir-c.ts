@@ -2582,6 +2582,21 @@ class FunctionEmitter {
           this.pending.push(`const char* ${name} = ${RUNTIME_NAME}_string_new(${buffer}, ${written});`);
           return name;
         }
+        // A dynamic choice that has an absent arm is an optional text: the
+        // conversion keeps the absence as the null pointer a text parameter
+        // tests, rather than writing the number zero as the text "0".
+        const operand = fieldOf(value,"of") as SemanticValue;
+        const operandType = fieldOf(operand,"type") as SemanticType;
+        const dynamic = String(fieldOf(operandType,"kind")) === "ref" && fieldOf(operandType,"of") === null && fieldOf(operandType,"name") === undefined;
+        const absent = (arm: SemanticValue | undefined): boolean => arm !== undefined && String(fieldOf(arm,"k")) === "nothing";
+        const optional = fieldOf(value,"optional") === true || (String(fieldOf(operand,"k")) === "coalesce"
+          ? absent(fieldOf(operand,"right") as SemanticValue | undefined)
+          : String(fieldOf(operand,"k")) === "select"
+            ? absent(fieldOf(operand,"then") as SemanticValue | undefined) || absent(fieldOf(operand,"otherwise") as SemanticValue | undefined)
+            : false);
+        if (dynamic && optional) {
+          return `${RUNTIME_NAME}_to_text_or_absent(${this.expression(operand, operandType, depth)})`;
+        }
         this.asText(fieldOf(value,"of"), depth, name);
         return name;
       }

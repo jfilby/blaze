@@ -3603,7 +3603,13 @@ class FunctionBody {
       const pointer = fieldOfValue(this.runtimeCall("blaze_rt_pointer_or_handle", [value], ANY_REF), "value") as SemanticValue;
       return { ...pointer, type } as SemanticValue;
     }
-    if (type.kind === "text") return dynamic || (from.kind === "primitive" && from.name === "f64") ? this.asText(value) : value;
+    if (type.kind === "text") {
+      if (!(dynamic || (from.kind === "primitive" && from.name === "f64"))) return value;
+      // An optional dynamic text keeps its absence at the boundary: the text
+      // conversion is the one a callee's undefined test reads.
+      if (dynamic && this.optionalText(value)) return { k: "toText", type: TEXT, of: value, digits: null, optional: true };
+      return this.asText(value);
+    }
     if (type.kind === "primitive" && type.name === "bool") {
       if (isBoolean(from)) return value;
       if (!dynamic && !(from.kind === "primitive" && from.name === "f64")) return value;
@@ -3626,6 +3632,19 @@ class FunctionBody {
     }
     if (isNumber(type) && !isWideType(type) && !isNumber(from)) return this.asNumber(value);
     return value;
+  }
+
+  /** Whether a dynamic value is a choice with an arm that writes nothing. */
+  private optionalText(value: SemanticValue): boolean {
+    const type = fieldOfValue(value, "type") as SemanticType;
+    if (!(type.kind === "ref" && type.of === null && type.name === undefined)) return false;
+    const absent = (one: SemanticValue | undefined): boolean => one !== undefined && String(fieldOfValue(one, "k")) === "nothing";
+    const kind = String(fieldOfValue(value, "k"));
+    if (kind === "coalesce") return absent(fieldOfValue(value, "right") as SemanticValue | undefined);
+    if (kind === "select") {
+      return absent(fieldOfValue(value, "then") as SemanticValue | undefined) || absent(fieldOfValue(value, "otherwise") as SemanticValue | undefined);
+    }
+    return false;
   }
 
   /** A value as the text a string carries it as. */

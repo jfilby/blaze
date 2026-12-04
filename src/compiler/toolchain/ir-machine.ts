@@ -8104,6 +8104,15 @@ class Machine {
         this.text(value as Extract<SemanticValue, { k: "text" }>);
         return;
       case "toText":
+        if (fieldOf(value, "optional") === true) {
+          // An optional dynamic text keeps its absence: the text entry answers
+          // the null pointer the callee's undefined test reads.
+          this.value(fieldOf(value, "of") as SemanticValue);
+          this.code.movdXmm(XMM0, RAX);
+          this.external("blaze_rt_to_text_or_absent");
+          this.callForeign("blaze_rt_to_text_or_absent");
+          return;
+        }
         // The digits are part of what `toFixed(d)` means, so they are passed
         // on: dropping them answered the number as the shortest writing of it,
         // which is the number the source asked not to write.
@@ -13343,9 +13352,11 @@ class Machine {
     if (isDynamicType(from)) {
       if (isDynamicType(to)) return;
       if (isTextType(to)) {
+        // An absent dynamic value is an undefined text, not the word "0": the
+        // optional-text entry answers the null pointer the callee tests.
         this.code.movdXmm(XMM0, RAX);
-        this.numberToTaggedArgs();
-        this.runtime("_to_text");
+        this.external("blaze_rt_to_text_or_absent");
+        this.callForeign("blaze_rt_to_text_or_absent");
         return;
       }
       if (isSequence(to)) {

@@ -129,6 +129,32 @@ test("a dynamic undefined is tested as the handle the language answers", async (
   }
 });
 
+test("an absent dynamic text reaches a text parameter as undefined", async () => {
+  // A field read from a record the source cannot shape is a dynamic value. An
+  // absent one handed to a text parameter is `undefined`, not the text "0":
+  // the call keeps the absence as the null pointer the callee tests.
+  const source = [
+    "function label(value: string | undefined): string {",
+    "  return value === undefined ? `none` : value;",
+    "}",
+    "function read(fields: Record<string, unknown>): string {",
+    "  return label(fields[`label`] as string | undefined);",
+    "}",
+    "function pick(fields: Record<string, unknown>): string {",
+    "  return (fields[`label`] as string | undefined) ?? `none`;",
+    "}",
+    "console.log(read({}));",
+    "console.log(read({ label: `x` }));",
+    "console.log(pick({}));",
+    "console.log(pick({ label: `y` }));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend, false);
+    assert.equal(output.trim().split("\n").join("|"), "none|x|none|y", `the ${backend} backend keeps an absent dynamic text absent`);
+  }
+});
+
 test("an awaited record keeps its pointer representation", async () => {
   // The promise service answers a dynamic handle even when the awaited payload
   // names a record. Returning or reading that record must cross through the
