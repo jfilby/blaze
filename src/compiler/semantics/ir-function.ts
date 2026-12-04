@@ -794,7 +794,18 @@ class FunctionBody {
         // `const fields: Record<string, unknown> = {}; fields = aRecord;`
         // is the same address the dictionary's keyed reads take.
         const slot = slotType(heldSlot);
-        if (String(fieldOfValue(statement, "op")) === "=" && slot.kind === "primitive" && slot.name === "f64" && value.type.kind === "ref") {
+        const dynamicSlot = slot.kind === "ref" && slot.of === null && slot.name === undefined;
+        // A dictionary constructor already answers the handle a number slot
+        // takes; crossing it would name the handle as a pointer first.
+        const alreadyHandle = value.k === "call" &&
+          String(fieldOfValue(fieldOfValue(value, "call"), "callee")) === "blaze_rt_dict_new";
+        if (
+          String(fieldOfValue(statement, "op")) === "=" &&
+          !alreadyHandle &&
+          ((slot.kind === "primitive" && slot.name === "f64") || dynamicSlot) &&
+          value.type.kind === "ref" &&
+          value.type.name !== undefined
+        ) {
           written = fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue;
         }
         // A signed wide value written into an unsigned wide slot keeps the same

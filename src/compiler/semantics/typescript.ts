@@ -14559,7 +14559,10 @@ class TypeScriptParser {
             // arguments as the one list its body reads. The lifted function
             // takes that list and its hidden length, exactly as a declared
             // function with a rest parameter does.
-            const variadic = fieldOf(heldFunction, "rest") === true;
+            // A member a cast names is a function value, and a function value
+            // is called at the arity the source wrote. The list belongs to the
+            // method the object itself declares.
+            const variadic = fieldOf(heldFunction, "rest") === true && !this.assertedValues.has(target);
             const fixed = variadic ? Math.max(0, heldParams.length - 1) : heldParams.length;
             const restElement = variadic ? (heldParams[heldParams.length - 1] ?? ANY_TYPE) : null;
             const calledArgs = variadic
@@ -14570,7 +14573,9 @@ class TypeScriptParser {
               : args;
             const calledParams = variadic
               ? [...heldParams.slice(0, fixed), { kind: "slice", of: restElement as TypeExpr } as TypeExpr]
-              : heldParams;
+              : fieldOf(heldFunction, "rest") === true
+                ? args.map(() => ANY_TYPE)
+                : heldParams;
             const invoke: Expression = { k: "invoke", callee: target, args: calledArgs, params: calledParams, returns: fieldOf(heldFunction, "returns") as TypeExpr };
             const heldShape = fieldOfOptional(heldFunction, "shape") as ResolvedType | undefined;
             if (heldShape !== undefined) {

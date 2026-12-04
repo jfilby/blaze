@@ -4357,6 +4357,8 @@ test("a record keyed by text is the runtime's dictionary", async () => {
         "",
       ].join("\n"),
     },
+    "c",
+    false,
   );
   assert.equal(output.trim(), "1\n3\n3\ntrue\nfalse\n15\n6");
 });

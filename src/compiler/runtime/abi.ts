@@ -5704,7 +5704,65 @@ double blaze_rt_own_key(BlazeValue value, const char* key) {
   return 0.0;
 }
 
+/* A field written by the name a dictionary entry would use. A compiled
+   record holds the field at the offset and kind its descriptor states; a
+   dictionary or dynamic object is left to the dictionary setter. */
+static int blaze_rt_record_set_value(BlazeValue dictValue, const char* key, double value, int text) {
+  const double dict = blaze_dyn_untagged(dictValue);
+  const char* layout = NULL;
+  unsigned char* object = (unsigned char*)blaze_rt_record_object(dict, &layout);
+  if (object == NULL || layout == NULL || key == NULL) return 0;
+  const int count = blaze_rt_record_count(layout);
+  for (int at = 0; at < count; at += 1) {
+    size_t where = 0;
+    const char* kind = NULL;
+    const char* name = blaze_rt_record_field(layout, at, &where, &kind);
+    if (name == NULL || kind == NULL || strcmp(name, key) != 0) continue;
+    unsigned char* field = object + where;
+    if (strcmp(kind, "text") == 0) {
+      const char* stored = text
+        ? (const char*)(uintptr_t)value
+        : blaze_rt_to_text(blaze_value_from_dynamic(value));
+      memcpy(field, &stored, sizeof stored);
+      return 1;
+    }
+    if (strncmp(kind, "ref", 3) == 0 || strncmp(kind, "slice", 5) == 0 ||
+        strncmp(kind, "array", 5) == 0 || strncmp(kind, "ptr", 3) == 0) {
+      // A field holds the address itself. A dynamic value that names a
+      // record or a block is the handle the address is read out of.
+      double reference = value;
+      const BlazeValue held = blaze_value_from_dynamic(value);
+      if (held.tag == BLAZE_VALUE_HANDLE &&
+          (held.kind == BLAZE_HANDLE_RECORD || held.kind == BLAZE_HANDLE_ARRAY || held.kind == BLAZE_HANDLE_STRING)) {
+        reference = (double)(uintptr_t)blaze_pointer_of_handle(value);
+      }
+      const void* stored = (const void*)(uintptr_t)reference;
+      memcpy(field, &stored, sizeof stored);
+      return 1;
+    }
+    if (strcmp(kind, "bool") == 0) {
+      const unsigned char truth = value != 0.0 ? 1 : 0;
+      memcpy(field, &truth, sizeof truth);
+      return 1;
+    }
+    if (strcmp(kind, "f32") == 0) {
+      const float narrowed = (float)value;
+      memcpy(field, &narrowed, sizeof narrowed);
+      return 1;
+    }
+    if (strcmp(kind, "i32") == 0 || strcmp(kind, "u32") == 0) {
+      const uint32_t narrowed = (uint32_t)value;
+      memcpy(field, &narrowed, sizeof narrowed);
+      return 1;
+    }
+    memcpy(field, &value, sizeof value);
+    return 1;
+  }
+  return 1;
+}
+
 double blaze_rt_dict_set(BlazeValue dictValue, const char* key, double value) {
+  if (blaze_rt_record_set_value(dictValue, key, value, 0)) return blaze_dyn_untagged(dictValue);
   const double dict = blaze_dyn_untagged(dictValue);
   blaze_rt_dict* d = blaze_rt_dict_of(dict);
   if (d == NULL || key == NULL) return 0.0 / 0.0;
@@ -5851,6 +5909,7 @@ const char* blaze_rt_dict_get_text(BlazeValue dictValue, const char* key) {
 }
 
 double blaze_rt_dict_set_text(BlazeValue dictValue, const char* key, const char* value) {
+  if (blaze_rt_record_set_value(dictValue, key, (double)(uintptr_t)value, 1)) return blaze_dyn_untagged(dictValue);
   const double dict = blaze_dyn_untagged(dictValue);
   // The reader of a text field casts the stored word straight back to a
   // pointer. A C string the caller handed over need not be a registered

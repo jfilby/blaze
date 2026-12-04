@@ -3199,7 +3199,7 @@ test("a collection written clear is a new, empty dictionary", () => {
     "main.ts",
     "f",
   );
-  assert.match(ir, /set m = \[call\[f64\] blaze_rt_dict_new \[\]/);
+  assert.match(ir, /set m = \[call\[ref<any>\] blaze_rt_dict_new \[\]/);
   assert.match(ir, /return \[call\[f64\] blaze_rt_dict_len/);
 });
 
