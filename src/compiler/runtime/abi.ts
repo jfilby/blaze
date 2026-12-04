@@ -5537,7 +5537,9 @@ static double blaze_rt_record_value(const unsigned char* at, const char* type) {
   if (strcmp(type, "text") == 0) {
     const char* text = NULL;
     memcpy(&text, at, sizeof text);
-    return text == NULL ? 0.0 : blaze_rt_box_string(text);
+    // A record's text field is the pointer the record holds, registered as
+    // the text it is rather than boxed through the turn's text pool.
+    return text == NULL ? 0.0 : blaze_dynamic_from_value(blaze_value_c_text(text));
   }
   if (strncmp(type, "ref<", 4) == 0 || strncmp(type, "slice<", 6) == 0 || strncmp(type, "ptr<", 4) == 0) {
     const void* pointer = NULL;
@@ -7236,11 +7238,11 @@ const char* blaze_rt_to_text(BlazeValue value) {
   if (value.kind == BLAZE_HANDLE_STRING) {
     blaze_rt_entry* held = blaze_registry_get(&value, BLAZE_HANDLE_STRING, "blaze_rt_to_text");
     if (held == NULL || held->pointer == NULL) return "";
-    /* A string the runtime allocated is registered by its pointer; a string a
-       program boxed is registered by the dynamic value that holds it. */
-    if (blaze_pointer_find(held->pointer) != 0) return (const char*)held->pointer;
-    blaze_dyn* boxed = (blaze_dyn*)held->pointer;
-    return boxed->text != NULL ? boxed->text : "";
+    /* A string a program boxed is a dynamic value, and its text is the text
+       the box holds. Every other string entry registered the pointer itself. */
+    blaze_dyn* boxed = blaze_dyn_lookup(blaze_dyn_untagged(value));
+    if (boxed != NULL && boxed->kind == BLAZE_DYN_TEXT && boxed->text != NULL) return boxed->text;
+    return (const char*)held->pointer;
   }
   blaze_dyn* d = blaze_dyn_lookup(blaze_dyn_untagged(value));
   if (!d) return "null";
