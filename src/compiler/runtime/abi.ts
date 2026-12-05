@@ -5631,6 +5631,37 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
       payload >= 4096 && payload <= 0x00007fffffffffffULL && (payload % 8) == 0) {
     return (double*)(uintptr_t)payload;
   }
+  /* A value the runtime boxes as an array holds each element as the dynamic
+     word it is. A read at a compiled list type wants the block those words
+     name: a record is its pointer, a text its characters, a number itself. */
+  if (dictValue.tag == BLAZE_VALUE_HANDLE && dictValue.kind == BLAZE_HANDLE_ARRAY) {
+    blaze_dyn* array = blaze_dyn_lookup(dict);
+    if (array != NULL && array->kind == BLAZE_DYN_ARRAY) {
+      const size_t count = array->count;
+      double* values = (double*)blaze_rt_array_new(count, sizeof(double));
+      for (size_t at = 0; at < count; at += 1) {
+        const double item = ((double*)array->items)[at];
+        const BlazeValue one = blaze_value_from_dynamic(item);
+        if (one.tag == BLAZE_VALUE_HANDLE &&
+            (one.kind == BLAZE_HANDLE_RECORD || one.kind == BLAZE_HANDLE_ARRAY || one.kind == BLAZE_HANDLE_OBJECT)) {
+          values[at] = (double)(uintptr_t)blaze_pointer_of_value(&one, one.kind, "blaze_rt_dict_values");
+          continue;
+        }
+        if (one.tag == BLAZE_VALUE_HANDLE && one.kind == BLAZE_HANDLE_STRING) {
+          values[at] = (double)(uintptr_t)blaze_pointer_of_value(&one, BLAZE_HANDLE_STRING, "blaze_rt_dict_values");
+          continue;
+        }
+        if (one.tag == BLAZE_VALUE_HANDLE &&
+            (one.kind == BLAZE_HANDLE_NUMBER || one.kind == BLAZE_HANDLE_BOOLEAN || one.kind == BLAZE_HANDLE_NIL)) {
+          blaze_dyn* boxed = blaze_dyn_lookup(item);
+          values[at] = boxed == NULL ? item : boxed->number;
+          continue;
+        }
+        values[at] = item;
+      }
+      return values;
+    }
+  }
   blaze_rt_dict* d = blaze_rt_dict_of(dict);
   const size_t count = d == NULL ? 0 : d->count;
   double* values = (double*)blaze_rt_allocate(count * sizeof(double));

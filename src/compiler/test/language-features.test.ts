@@ -598,6 +598,33 @@ test("a list field read through a dynamic bridge is the block it holds", async (
   }
 });
 
+test("a dynamic array of records is read as the records it holds", async () => {
+  // An untyped list field grows through the runtime's dynamic array, which
+  // boxes each record as a handle. A cast to a record list reads the block of
+  // the records themselves, not the handles.
+  const source = [
+    "function fieldOf(value: unknown, key: string): unknown {",
+    "  return (value as Record<string, unknown>)[key];",
+    "}",
+    "class Bag {",
+    "  items: any[] = [];",
+    "  add(n: number): void { this.items.push({ n }); }",
+    "}",
+    "function first(bag: Bag): number {",
+    "  const items = fieldOf(bag, `items`) as { n: number }[];",
+    "  return items.length;",
+    "}",
+    "const bag = new Bag();",
+    "bag.add(7);",
+    "console.log(first(bag));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "1", `the ${backend} backend reads the record list`);
+  }
+});
+
 test("a closure that appends to a captured list grows it for the reader", async () => {
   // The list is captured by the arrow, so the append writes through the box.
   // A for-of over the captured list reads the box's list, not the box itself.
