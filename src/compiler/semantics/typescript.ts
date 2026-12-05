@@ -2510,6 +2510,9 @@ function boxedWrite(box: Boxed, op: AssignOperator, value: Expression, line: num
 /** A counter the boxed update temporaries are named by. */
 let boxedUpdates = 0;
 
+/** A counter the lists a boxed for-of reads are named by. */
+let boxedLists = 0;
+
 /**
  * The prelude an update written as a value in an `if` test needs.
  *
@@ -2682,10 +2685,26 @@ function boxStatement(statement: Statement, name: string, box: Boxed, fromLine: 
       setFieldOn(statement, "step", step === null ? null : boxExpression(step, name, box));
       boxBlock(fieldOf(statement, "body") as Statement[], name, box, fromLine);
       return statement;
-    case "forOf":
-      setFieldOn(statement, "of", String(fieldOf(statement, "of")) === name && !(fieldOf(box, "list") as boolean) ? String(fieldOf(box, "name")) : fieldOf(statement, "of"));
+    case "forOf": {
+      // A captured list lives in the box's field, and a for-of reads the list
+      // itself: the field is read into a name of the loop's own before it
+      // starts. A captured number or record is the box's element, which is
+      // the name the loop already reads.
+      const writtenOf = String(fieldOf(statement, "of"));
+      if (writtenOf === name) {
+        if (fieldOf(box, "list") as boolean) {
+          const held = `__boxed_list_${boxedLists}`;
+          boxedLists += 1;
+          const read: Statement = { kind: "declare", name: held, type: null, init: boxedRead(box), line: Number(fieldOf(statement, "line")) };
+          setFieldOn(statement, "of", held);
+          boxBlock(fieldOf(statement, "body") as Statement[], name, box, fromLine);
+          return [read, statement];
+        }
+        setFieldOn(statement, "of", String(fieldOf(box, "name")));
+      }
       boxBlock(fieldOf(statement, "body") as Statement[], name, box, fromLine);
       return statement;
+    }
     case "try":
       boxBlock(fieldOf(statement, "body") as Statement[], name, box, fromLine);
       const caught = fieldOf(statement, "catchBody") as Statement[] | null;
@@ -10572,7 +10591,12 @@ class TypeScriptParser {
       (index.k === "lengthOf" && index.of.k === "ident" && index.of.name === place) ||
       (index.k === "length" && index.buffer === place);
     if (operator.text === "=" && atLength && (sequence.kind === "slice" || sequence.kind === "array")) {
-      const helper = this.appendHelper("push", sequence.of, 1, buffer.line);
+      // A list of promises names the promise, not the payload the language
+      // awaits out of it: a `void` element beside a value that holds one is
+      // read at the value's own type.
+      const writtenType = this.valueTypeOf(value);
+      const element = sequence.of.kind === "void" ? (writtenType.kind === "void" ? ANY_TYPE : writtenType) : sequence.of;
+      const helper = this.appendHelper("push", element, 1, buffer.line);
       return this.appendWrite({ k: "append", target: place, base: null, helper: helper.name, op: "push", values: [value] }, buffer.line);
     }
     if (operator.text === "??=") {

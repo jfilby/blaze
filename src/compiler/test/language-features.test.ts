@@ -577,6 +577,28 @@ test("a bracketed field name reads the class field the name declares", async () 
   }
 });
 
+test("a closure that appends to a captured list grows it for the reader", async () => {
+  // The list is captured by the arrow, so the append writes through the box.
+  // A for-of over the captured list reads the box's list, not the box itself.
+  const source = [
+    "function collect(): number {",
+    "  const values: number[] = [];",
+    "  const add = (n: number): void => { values[values.length] = n; };",
+    "  add(1);",
+    "  add(2);",
+    "  let total = 0;",
+    "  for (const value of values) total += value;",
+    "  return total;",
+    "}",
+    "console.log(collect());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "3", `the ${backend} backend iterates the grown captured list`);
+  }
+});
+
 test("a write at a list's length appends the value", async () => {
   // `values[values.length] = x` is the append `values.push(x)` is: the list
   // grows by one and the write keeps the grown list. A slice's length is the
