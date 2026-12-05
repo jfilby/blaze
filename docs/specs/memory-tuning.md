@@ -71,7 +71,7 @@ Two specific amplifiers:
 `ai/review-node.ts:12-16` importing `generateText` and all four provider
 factories. Every invocation pays the ~100 MB, including no-model builds,
 offline builds and the self-build, for which no model is a first-class path
-(`docs/specs/self-building.md:69-76`).
+(`docs/specs/self-building.md`, "The pipeline").
 
 ### 3. Prompts and answers held during review
 
@@ -173,8 +173,9 @@ Any change from these priorities should be checked against the existing tests,
 in particular `test/self-host.test.ts`, the build-record determinism checks, and
 the heap-bound tests in `test/verifier.test.ts` and
 `test/program-body.test.ts`. The self-hosting spec currently treats performance
-as out of scope for the fixed-point goal (`docs/specs/self-building.md:233-235`),
-so correctness and determinism take precedence over memory savings here.
+as out of scope for the fixed-point goal (`docs/specs/self-building.md`, "What is
+not in scope for the first fixed point"), so correctness and determinism take
+precedence over memory savings here.
 
 Peak RSS should be remeasured with the same in-process `VmHWM` method described
 above; a shell-side sampler is not reliable for short-lived peaks.
