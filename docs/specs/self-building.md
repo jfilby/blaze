@@ -459,12 +459,15 @@ host environment, and enters the contract phase over the compiler's own module
 graph.
 
 The native build then stops while the TypeScript parser reads a type
-annotation: a value the parser expects to be a dictionary arrives as an array
-handle (`blaze: a dictionary handle that the runtime did not create`). The
-project settings, engine fingerprint, promise adoption, dynamic null test,
-optional text conversion, sequence fields and module values with methods now
-work in the delivered compiler. The next slice is the parser's type-table
-value representation and lifetime, then the three-stage build.
+annotation: the table a re-read receives from its context is a zeroed record,
+and a dynamic `this.tokens[index]` is lowered as a dictionary read, so the
+token array is handed to `blaze_rt_dict_get_ref` and the runtime refuses it
+(`blaze: a dictionary handle that the runtime did not create`). The project
+settings, engine fingerprint, promise adoption, dynamic null test, optional
+text conversion, sequence fields and module values with methods now work in the
+delivered compiler. The next slices are the context type-table merge and a
+dynamic index read that knows a sequence from a dictionary, then the three-stage
+build.
 
 The self-build resolves and validates the compiler's functions and generates
 every one through the C emitter. Generation uses two worker processes: three
