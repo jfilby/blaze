@@ -416,9 +416,10 @@ test("a function that calls itself and writes nothing is pure, and reading it en
   assert.equal(onlyLoop(fn).parallel, true);
 });
 
-test("a loop accumulating a whole number written as a double is marked", () => {
-  // `1` held at `f64` is the whole number 1, and what decides whether the turns
-  // may combine it is the number rather than the width it is carried at.
+test("a loop accumulating a whole number written as a double is not marked", () => {
+  // `1` held at `f64` is the whole number 1, but the accumulator is the double
+  // the value is carried in: once the total passes 2^53 the sum is no longer
+  // the number the turns wrote, however they are grouped.
   const fn = functionWith(
     countedLoop([
       { k: "set", line: 2, name: "total", op: "+=", value: { k: "const", type: F64, text: "1" } },
@@ -426,8 +427,7 @@ test("a loop accumulating a whole number written as a double is marked", () => {
     ]),
   );
   markParallelLoops(fn.entry, new Map());
-  assert.equal(onlyLoop(fn).parallel, true);
-  assert.deepEqual(onlyLoop(fn).reductions, [{ name: "total", op: "+", exact: true }]);
+  assert.equal(onlyLoop(fn).parallel, undefined);
 });
 
 test("a loop whose body reads the accumulator it combines is not marked", () => {
@@ -795,8 +795,8 @@ test("a turn that combines what a call answers is marked when the call answers a
   // of those is whole — so the turns may add their totals up in any order and
   // get the same number. That is what the return values are read for.
   const checksum = callee("checksum", []);
-  const entry = { ...checksum.entry, terminator: { k: "return" as const, value: { k: "const" as const, type: F64, text: "1" } } };
-  const fn = functionWith(countedLoop([{ k: "set", line: 2, name: "total", op: "+=", value: { k: "call", type: F64, call: { callee: "checksum", signature: { name: "checksum", symbol: "blaze_checksum", params: [], returns: "f64" }, args: [], argTypes: [], returns: F64, effects: [], ownership: "none", retain: false, builtin: false } } }, chain(8)]));
+  const entry = { ...checksum.entry, terminator: { k: "return" as const, value: { k: "const" as const, type: I64, text: "1" } } };
+  const fn = functionWith(countedLoop([{ k: "set", line: 2, name: "total", op: "+=", value: { k: "call", type: I64, call: { callee: "checksum", signature: { name: "checksum", symbol: "blaze_checksum", params: [], returns: "i64" }, args: [], argTypes: [], returns: I64, effects: [], ownership: "none", retain: false, builtin: false } } }, chain(8)]));
   markParallelLoops(fn.entry, new Map([["checksum", { ...checksum, entry }]]));
   assert.equal(onlyLoop(fn).parallel, true);
   assert.deepEqual(onlyLoop(fn).reductions, [{ name: "total", op: "+", exact: true }]);

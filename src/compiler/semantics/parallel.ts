@@ -315,6 +315,16 @@ export function reductionsFor(body: SemanticBlock, counter: string): Map<string,
         combined.delete(name);
         continue;
       }
+      // A value a turn combines is held in the accumulator's own type. A sum
+      // carried in a double stops being the same number once the total passes
+      // 2^53, and no grouping makes it exact again; only a whole accumulator
+      // is combined, and a value the read holds as a double is not one.
+      const combinedType = fieldOf(statement, "value") as SemanticValue;
+      const combinedHeld = fieldOf(combinedType, "type") as SemanticType;
+      if (String(fieldOf(combinedHeld, "kind")) === "primitive" &&
+          (String(fieldOf(combinedHeld, "name")) === "f64" || String(fieldOf(combinedHeld, "name")) === "f32")) {
+        continue;
+      }
       combined.set(name, { name, op: reductionOp, exact: true });
     }
   }
