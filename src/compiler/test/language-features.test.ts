@@ -577,6 +577,27 @@ test("a bracketed field name reads the class field the name declares", async () 
   }
 });
 
+test("a list field read through a dynamic bridge is the block it holds", async () => {
+  // `fieldOf` reads a field through a Record view, so the value crosses as a
+  // dynamic word. A compiled list field is the address of its block, and the
+  // block's header says how many elements it holds.
+  const source = [
+    "function fieldOf(value: unknown, key: string): unknown {",
+    "  return (value as Record<string, unknown>)[key];",
+    "}",
+    "class Bag { items: number[] = [3, 4]; }",
+    "function count(bag: Bag): number {",
+    "  return (fieldOf(bag, `items`) as number[]).length;",
+    "}",
+    "console.log(count(new Bag()));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "2", `the ${backend} backend reads the list block`);
+  }
+});
+
 test("a closure that appends to a captured list grows it for the reader", async () => {
   // The list is captured by the arrow, so the append writes through the box.
   // A for-of over the captured list reads the box's list, not the box itself.

@@ -5621,6 +5621,16 @@ void* blaze_rt_array_join(void* left, void* right) {
    program holds. */
 double* blaze_rt_dict_values(BlazeValue dictValue) {
   const double dict = blaze_dyn_untagged(dictValue);
+  /* A sequence a compiled layout holds is read through the dynamic bridge as
+     the address of its block, not as a handle the registry names. The block
+     already is the values the read wants, so the address is the answer. A
+     number that is not an address is still refused. */
+  uint64_t payload = 0;
+  memcpy(&payload, &dict, sizeof payload);
+  if (dictValue.tag == BLAZE_VALUE_HANDLE && dictValue.kind == BLAZE_HANDLE_NUMBER &&
+      payload >= 4096 && payload <= 0x00007fffffffffffULL && (payload % 8) == 0) {
+    return (double*)(uintptr_t)payload;
+  }
   blaze_rt_dict* d = blaze_rt_dict_of(dict);
   const size_t count = d == NULL ? 0 : d->count;
   double* values = (double*)blaze_rt_allocate(count * sizeof(double));
