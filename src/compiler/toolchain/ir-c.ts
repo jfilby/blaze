@@ -38,7 +38,6 @@ import {
   isWideType,
   isTextType,
   isSequence,  slotType,
-  localNames,
   typeEquals,
   valueKind,
   type CaptureRef,
@@ -1336,43 +1335,33 @@ class FunctionEmitter {
         const given = fieldOf(loop,"step");
         const start = this.expression(fieldOf(loop,"from"), type, depth);
         const variable = this.names.declare(fieldOf(loop,"variable"), type);
-        const index = String(fieldOf(loop,"variable"));
-        const readsIndex = (value: SemanticValue): boolean => localNames(value).includes(index);
         const end = this.expression(fieldOf(loop,"to"), type, depth);
         const by = given === null ? null : this.expression(given, type, depth);
-        // What the loop counts over is read once. The `for` reads its bound on
-        // every turn and adds its step on every turn, so a bound or a step the
-        // IR calls is a call the loop makes once per turn. One that is a name or
-        // a literal is read as it is, and a temporary for it would be a slot and
-        // a copy the C compiler makes and removes for itself — see
-        // `readEveryTurn` for what is left once the IR pass has had its turn.
-        // A bound or a step that reads the loop's own index is not hoisted: its
-        // value changes with the turn the loop is on, and a temporary above the
-        // loop would name the index before the `for` declares it.
+        // The start is read once, before the index is declared. The bound and
+        // the step are read on every test and every turn, which is what the
+        // source does: a body that changes a name either reads changes the trip
+        // count, and a call in either runs once per turn rather than once for
+        // the whole loop. A temporary above the loop would name both once.
         const from = readEveryTurn(fieldOf(loop,"from")) ? this.temporary("blaze_from") : null;
-        const to = readEveryTurn(fieldOf(loop,"to")) && !readsIndex(fieldOf(loop,"to")) ? this.temporary("blaze_to") : null;
-        const step = given !== null && readEveryTurn(given) && !readsIndex(given) ? this.temporary("blaze_step") : null;
         if (from !== null) this.write([`${pad(depth)}${written} ${from} = ${start};`]);
-        if (to !== null) this.write([`${pad(depth)}${written} ${to} = ${end};`]);
-        if (step !== null) this.write([`${pad(depth)}${written} ${step} = ${by as string};`]);
         // The step is the signed amount the index moves by, so a loop that
         // counts down carries a negative one and adds it like any other:
         // subtracting it from a step of -1 moves the index the other way, and
         // the loop never ends. A step with a name of its own is added by that
         // name, whichever of the two it is.
-        const move = by === null ? `${variable}${fieldOf(loop,"down") ? "--" : "++"}` : `${variable} += ${step ?? (by as string)}`;
+        const move = by === null ? `${variable}${fieldOf(loop,"down") ? "--" : "++"}` : `${variable} += ${by as string}`;
         // A loop the compiler proved has turns that do not depend on each other
         // is handed to OpenMP, which is the C compiler's threads and not the
-        // compiler's: the pragma asks for a team of them over the turns, and
-        // every name the body reads but does not write is shared and read-only
-        // by the proof the mark carries. The bounds were hoisted into locals
-        // above, so the loop OpenMP is handed is the canonical one — an integer
-        // counter from a bound up to a bound — and a bound the loop re-read on
-        // every turn is read by one thread rather than by all of them.
-        if (fieldOf(loop,"parallel") === true) {
+        // compiler's. The bound and the step are loop-invariant by that proof,
+        // and a value that is not a name or a literal is not the canonical form
+        // the pragma states: the loop is written serially and the compiler
+        // still runs the loop it was given, in the order the source wrote it.
+        const canonicalBound = !readEveryTurn(fieldOf(loop,"to"));
+        const canonicalStep = given === null || !readEveryTurn(given);
+        if (fieldOf(loop,"parallel") === true && canonicalBound && canonicalStep) {
           this.write([`${pad(depth)}${this.parallelDirective(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>)}`]);
         }
-        this.write([`${pad(depth)}for (${written} ${variable} = ${from ?? start}; ${variable} ${bound} ${to ?? end}; ${move}) {`]);
+        this.write([`${pad(depth)}for (${written} ${variable} = ${from ?? start}; ${variable} ${bound} ${end}; ${move}) {`]);
         this.turn(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>, depth + 1);
         this.write([`${pad(depth)}}`]);
         break;
@@ -1381,10 +1370,12 @@ class FunctionEmitter {
         const index = this.names.declare(fieldOf(loop,"index"), USIZE);
         const elementType = fieldOf(loop,"elementType") as SemanticType;
         const element = this.names.declare(fieldOf(loop,"element"), elementType);
-        // The length is read once, for the same reason a counted loop's bound
-        // is: the walk reads it on every turn. One the IR already named is the
-        // name the walk would read anyway.
-        const length = readEveryTurn(fieldOf(loop,"length")) ? this.temporary("blaze_length") : null;
+        // A walk reads its list's length on every turn, so an element the
+        // body appends is visited. A loop the compiler proved has turns that do
+        // not depend on each other does not grow its list, and its length is
+        // held for the OpenMP header; a serial walk reads the length where the
+        // source wrote it.
+        const length = fieldOf(loop,"parallel") === true && readEveryTurn(fieldOf(loop,"length")) ? this.temporary("blaze_length") : null;
         if (length !== null) this.write([`${pad(depth)}size_t ${length} = ${walk as string};`]);
         if (fieldOf(loop,"parallel") === true) {
           this.write([`${pad(depth)}${this.parallelDirective(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>)}`]);

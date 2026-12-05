@@ -6020,6 +6020,9 @@ class Machine {
    * than hold for the whole loop.
    */
   private reread(loop: SemanticLoop, value: SemanticValue): boolean {
+    // A call in a bound or a step is made on every turn, whatever names the
+    // body writes: the callee's answer is not the same call twice.
+    if (hasCall(value)) return true;
     const written = this.loopWrites(loop);
     let seen = false;
     walkValues(value, (one) => {
@@ -7647,6 +7650,18 @@ class Machine {
    */
   private each(loop: Extract<SemanticLoop, { kind: "each" }>, labels: LoopLabels, start: SemanticValue | null = null): void {
     const lengthValue = fieldOf(loop, "length") as SemanticValue;
+    // The length of a walk is held for its whole run, which is the source's
+    // answer only while the body does not change the list it walks. A body that
+    // writes the list would have to re-read the length on every turn; the
+    // machine backend has no form for that and refuses it rather than walking
+    // the wrong number of elements.
+    if (this.reread(loop, lengthValue)) {
+      throw machineError(
+        "a for-of that writes the list it walks is not lowered by the machine backend",
+        "walk a copy of the list, or build the program with --backend c",
+        String(fieldOf(loop, "index")),
+      );
+    }
     const indexName = String(fieldOf(loop, "index"));
     const elementName = String(fieldOf(loop, "element"));
     const ofName = String(fieldOf(loop, "of"));

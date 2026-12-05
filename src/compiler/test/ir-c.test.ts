@@ -649,10 +649,10 @@ test("a value the IR calls is run once, whichever form writes it down", async ()
   }
 });
 
-test("a loop bound is read once rather than once per turn", async () => {
-  // The bound of a counted loop is a value, and the C used to write it into the
-  // `for` that reads it, so a bound that is a call ran once per turn: three
-  // calls for two turns over a bound of two.
+test("a loop bound is read on every turn", async () => {
+  // The source reads the bound on every test of a counted loop, so a bound
+  // that is a call runs once per test: three calls for two turns over a bound
+  // of two, the last one ending the loop.
   const body: SemanticBlock = {
     id: "loopBody",
     statements: [{ k: "set", name: "total", op: "+=", value: { k: "const", type: F64, text: "1" }, line: 2 }],
@@ -692,7 +692,52 @@ test("a loop bound is read once rather than once per turn", async () => {
     ),
     (name) => `const double result = ${name}(1.0, 9.0); printf("%f calls=%d\\n", result, calls);`,
   );
-  assert.equal(stdout, "2.000000 calls=1\n");
+  assert.equal(stdout, "2.000000 calls=3\n");
+});
+
+test("a loop bound the body writes is read again", async () => {
+  // `for (let i = 0; i < limit; i += 1) { limit -= 1; total += 1; }` reads the
+  // bound the body wrote: four becomes two turns. A bound held above the loop
+  // ran the four turns the first value named.
+  const body: SemanticBlock = {
+    id: "loopBody",
+    statements: [
+      { k: "set", name: "limit", op: "-=", value: { k: "const", type: F64, text: "1" }, line: 2 },
+      { k: "set", name: "total", op: "+=", value: { k: "const", type: F64, text: "1" }, line: 2 },
+    ],
+    releases: [],
+    terminator: { k: "next" },
+  };
+  const fn = subject(
+    F64,
+    {
+      id: "entry",
+      statements: [
+        { k: "let", slot: { kind: "value", name: "limit", mutable: true, type: F64 }, value: { k: "const", type: F64, text: "4" }, line: 1 },
+        { k: "let", slot: { kind: "value", name: "total", mutable: true, type: F64 }, value: { k: "const", type: F64, text: "0" }, line: 1 },
+        {
+          k: "loop",
+          line: 2,
+          loop: {
+            kind: "counted",
+            variable: "i",
+            type: F64,
+            from: { k: "const", type: F64, text: "0" },
+            to: local("limit"),
+            inclusive: false,
+            down: false,
+            step: null,
+            header: "head",
+            exit: "out",
+            body,
+          },
+        },
+      ],
+      releases: [],
+      terminator: { k: "return", value: local("total") },
+    },
+  );
+  assert.equal(await lowered(fn, (name) => `printf("%g\\n", ${name}());`), "2\n");
 });
 
 test("a counted loop counts from the name around it when its index is that name", async () => {
