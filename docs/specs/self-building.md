@@ -451,7 +451,8 @@ from 7.35 GB (21 GB in the store). `test/contract-store.test.ts` holds the disk
 form, the round trip, a function named `__proto__`, and backward compatibility.
 
 A native compiler is delivered by the C self-build from the current tree (7,972
-functions). It starts, prints its usage, `init` writes a project file, and
+functions), and the full test suite is green on the same tree (2,467 tests). It
+starts, prints its usage, `init` writes a project file, and
 `build` now reads the project's `output`, `backend`, `runtime` and `mode`
 without command-line overrides. It resolves the engine fingerprint, reads the
 host environment, and enters the contract phase over the compiler's own module
