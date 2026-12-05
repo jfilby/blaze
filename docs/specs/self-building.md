@@ -183,13 +183,14 @@ the language or the value model, never to rewrite the source.
 The frontend and IR gates are clear. What remains is ordered by what has to run
 next for rung 4:
 
-1. **Finish stage 1 code generation.** The last recorded self-build resolved and
-   validated all 7,826 functions and then entered per-function code generation.
-   Each newly rejected candidate is a compiler bug, not a reason to rewrite the
-   source. Recent fixes cover dynamic handles at named-reference uses, typed
-   reads from dynamic arrays, JSON layout serialization, Promise settlement,
-   scoped C names, infinite-loop IR round trips, and closure ABI details. The
-   build is stopped deliberately until another self-build is requested.
+1. **Finish stage 1 on the compiler tree.** The C self-build now delivers a
+   native compiler that reads its project and reaches the contract phase. The
+   next defect is the TypeScript parser's type-table value: a dictionary read
+   from it answers an array handle, so a type annotation cannot resolve. Each
+   newly rejected candidate is a compiler bug, not a reason to rewrite the
+   source. Recent fixes cover promise adoption, dynamic null tests, optional
+   text absence, sequence fields, module values with methods, and typed closure
+   parameters.
 2. **Remove the C fallback for closures.** `consoleReporter` builds or reads a
    closure, which the machine backend still refuses, so a self-build lowers the
    whole program with the C backend. Machine closures would shorten stage 1, but
@@ -449,28 +450,26 @@ is now about 79 MB of compact JSON (~1 GB in the pretty-printed store), down
 from 7.35 GB (21 GB in the store). `test/contract-store.test.ts` holds the disk
 form, the round trip, a function named `__proto__`, and backward compatibility.
 
-A native compiler is delivered by the C self-build, and the full test suite is
-green on the same tree (2,461 tests). It starts, prints its usage, and `init`
-writes a project file. `build` parses a project and reaches the compiler's
-engine-fingerprint step; with the project's `output`, `backend`, `runtime` and
-`mode` passed on the command line it then stops in `toolchainFingerprints` /
-the record view with a buffer handle where a record or dictionary is expected.
-The host environment itself reads as a dictionary. The project-file reads of
-those four settings still need the same typed path rather than the dynamic
-dictionary read.
+A native compiler is delivered by the C self-build from the current tree (7,972
+functions). It starts, prints its usage, `init` writes a project file, and
+`build` now reads the project's `output`, `backend`, `runtime` and `mode`
+without command-line overrides. It resolves the engine fingerprint, reads the
+host environment, and enters the contract phase over the compiler's own module
+graph.
 
-The next fixes are the engine fingerprint record and the project-file
-settings, then the three-stage build. A rest-parameter method closure and a
-record field written by name now compile and run.
+The native build then stops while the TypeScript parser reads a type
+annotation: a value the parser expects to be a dictionary arrives as an array
+handle (`blaze: a dictionary handle that the runtime did not create`). The
+project settings, engine fingerprint, promise adoption, dynamic null test,
+optional text conversion, sequence fields and module values with methods now
+work in the delivered compiler. The next slice is the parser's type-table
+value representation and lifetime, then the three-stage build.
 
-The self-build resolves and validates the compiler's 7,955 functions and
-generates every one through the C emitter. Generation uses three worker
-processes, started one after another only after the preceding worker reports
-its first result (or exits), because four full compiler graphs exhaust memory.
+The self-build resolves and validates the compiler's functions and generates
+every one through the C emitter. Generation uses two worker processes: three
+full compiler graphs exhaust this host's memory and the kernel kills a worker.
 Workers write only their per-function artifacts and spools; the parent owns the
-shared runtime manifest, build records, linking and delivery. Candidate
-vectors, benchmarking and program verification are disabled for the self-build
-and retained for normal builds.
+shared runtime manifest, build records, linking and delivery.
 
 `consoleReporter` still forces the C backend, so every function is compiled by
 `gcc` one at a time. The fixed-point test (`test/fixed-point.test.ts`) is
