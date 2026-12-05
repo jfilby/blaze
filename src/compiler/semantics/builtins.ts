@@ -134,6 +134,8 @@ function builtinTable(): Map<string, BuiltinSignature> {
 
   table.set("blaze_rt_dict_get_ref", { params: [F64, TEXT], returns: ANY, arity: 2 });
 
+  table.set("blaze_rt_dynamic_get_ref", { params: [F64, F64], returns: ANY, arity: 2 });
+
   table.set(// The block is handed over as the pointer it is, not as the dynamic value a
   // sequence becomes: the runtime copies the elements and keeps the pointer.
   "blaze_rt_dict_set_seq", { params: [F64, TEXT, POINTER, F64, F64], returns: F64, arity: 5 });

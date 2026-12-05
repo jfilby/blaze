@@ -2452,6 +2452,7 @@ extern BlazeValue blaze_current_promise;
 double blaze_rt_pointer_or_handle(double handle);
 double blaze_rt_handle_of_pointer(void* pointer);
 const char* blaze_rt_to_text_or_absent(double handle);
+double blaze_rt_dynamic_get_ref(double base, double key);
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
 double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value);
 double blaze_rt_state_get_handle(const char* key);
@@ -5841,6 +5842,29 @@ double blaze_rt_dict_delete(BlazeValue dictValue, const char* key) {
 double blaze_rt_dict_get_ref(BlazeValue dictValue, const char* key) {
   const double dict = blaze_dyn_untagged(dictValue);
   return blaze_rt_dict_get(blaze_value_from_dynamic(dict), key);
+}
+
+/* One element of a dynamic value read through a key whose kind the read could
+   not state. An array answers its eight-byte element, a dictionary its entry;
+   the source's arrays are pointers or numbers at that width. */
+double blaze_rt_dynamic_get_ref(double base, double key) {
+  const BlazeValue held = blaze_value_from_dynamic(base);
+  if (held.tag == BLAZE_VALUE_HANDLE && held.kind == BLAZE_HANDLE_ARRAY) {
+    const double index = blaze_rt_to_number(key);
+    blaze_dyn* d = blaze_dyn_lookup(blaze_dyn_untagged(held));
+    if (d != NULL && d->kind == BLAZE_DYN_ARRAY) {
+      if (index < 0.0) return 0.0;
+      return blaze_dynamic_from_value(blaze_rt_array_get(held, index));
+    }
+    blaze_rt_entry* entry = blaze_registry_entry_of_payload(blaze_dyn_untagged(held));
+    if (entry == NULL || index < 0.0 || (size_t)index >= entry->length / 8) return 0.0;
+    uint64_t bits = 0;
+    memcpy(&bits, (const char*)entry->pointer + (size_t)index * 8, sizeof bits);
+    double word = 0.0;
+    memcpy(&word, &bits, sizeof word);
+    return blaze_dynamic_from_value(blaze_value_from_dynamic(word));
+  }
+  return blaze_rt_dict_get_ref(held, blaze_rt_to_text(blaze_value_from_dynamic(key)));
 }
 
 /* A sequence is a block and a length, and a dictionary entry is one double:

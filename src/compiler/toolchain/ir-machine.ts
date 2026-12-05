@@ -165,6 +165,7 @@ const DICTIONARY_SERVICES: ReadonlyMap<string, DictionaryAnswer> = new Map<strin
   ["blaze_rt_dict_get", "number"],
   ["blaze_rt_dict_set", "number"],
   ["blaze_rt_dict_get_ref", "dynamic"],
+  ["blaze_rt_dynamic_get_ref", "dynamic"],
   ["blaze_rt_dict_set_ref", "number"],
   ["blaze_rt_dict_get_text", "text"],
   ["blaze_rt_dict_set_text", "number"],

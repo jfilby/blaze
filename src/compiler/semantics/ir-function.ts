@@ -2883,10 +2883,18 @@ class FunctionBody {
    */
   private dynamicIndexRead(base: Typed, key: Typed, expect: Inferred | null): Typed {
     const expected = expect !== null && String(fieldOfValue(expect, "kind")) === "type" ? fieldOfValue(expect, "type") as TypeExpr : null;
-    const textKey = (fieldOfValue(key, "value") as SemanticValue).type.kind !== "primitive";
+    const keyType = (fieldOfValue(key, "value") as SemanticValue).type;
+    const textKey = keyType.kind !== "primitive";
+    const dynamicKey = keyType.kind === "ref" && keyType.of === null && keyType.name === undefined;
     let name: string;
     let returns: SemanticType;
-    if (!textKey) {
+    if (dynamicKey) {
+      // The key's kind is the runtime's: an array answers its element, a
+      // dictionary its entry. A dynamic field read that happens to be a
+      // number is not a text key until the value says so.
+      name = "blaze_rt_dynamic_get_ref";
+      returns = ANY_REF;
+    } else if (!textKey) {
       name = "blaze_rt_array_get";
       returns = ANY_REF;
     } else if (expected !== null && expected.kind === "text") {

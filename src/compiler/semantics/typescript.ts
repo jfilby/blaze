@@ -26515,7 +26515,21 @@ export function readTypeScriptModule(source: string, path: string, entry = true,
   // read built, so the declarations the importing files already hold keep
   // resolving against it.
   const shared = fieldOfOptional(context, "table") as TypeTable | undefined;
-  const typeTable = shared ?? scanTypeTable(tokens);
+  // The table a read scans is the module's own. A linked read may carry a
+  // table the graph has already filled with imported declarations, so its
+  // declarations are merged into the fresh scan rather than trusted wholesale:
+  // a context table that lost its fields cannot hide the file's own types.
+  const scannedTable = scanTypeTable(tokens);
+  let typeTable = scannedTable;
+  if (shared !== undefined) {
+    const linked = fieldOf(shared, "declarations");
+    if (linked instanceof Map) {
+      for (const [name, declaration] of scannedTable.declarations) {
+        if (!linked.has(name)) linked.set(name, declaration);
+      }
+      typeTable = shared;
+    }
+  }
   typeTable.classes = classTable.names;
   // The values the imports of this file bind, once the graph has read the
   // modules that write them. They are read in place of the names that hold

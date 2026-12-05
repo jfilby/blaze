@@ -627,6 +627,8 @@ function builtinExpression(name: string, args: string[]): string {
       return `blaze_rt_dict_set(blaze_value_from_dynamic(${args[0]}), ${args[1]}, ${args[2]})`;
     case "blaze_rt_dict_get_ref":
       return `blaze_rt_dict_get_ref(blaze_value_from_dynamic(${args[0]}), ${args[1]})`;
+    case "blaze_rt_dynamic_get_ref":
+      return `blaze_rt_dynamic_get_ref(${args[0]}, ${args[1]})`;
     case "blaze_rt_dict_values_from_handle":
       return `((void*)blaze_rt_dict_values(blaze_value_from_dynamic(${args[0]})))`;
     case "blaze_rt_dict_set_seq":
