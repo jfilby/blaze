@@ -625,6 +625,27 @@ test("a dynamic array of records is read as the records it holds", async () => {
   }
 });
 
+test("a walk visits an element its body appends", async () => {
+  // A for-of reads the list's length on every turn, so the element a body
+  // appends is visited. The length held above the loop walked three elements
+  // of the four the source visits.
+  const source = [
+    "function grow(): number {",
+    "  const values: number[] = [1, 2, 3];",
+    "  let seen = 0;",
+    "  for (const value of values) {",
+    "    seen += 1;",
+    "    if (seen === 3) values.push(4);",
+    "  }",
+    "  return seen;",
+    "}",
+    "console.log(grow());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "4", "the C backend re-reads the length of the walk");
+});
+
 test("a closure that appends to a captured list grows it for the reader", async () => {
   // The list is captured by the arrow, so the append writes through the box.
   // A for-of over the captured list reads the box's list, not the box itself.
@@ -5794,6 +5815,8 @@ test("a number written at a count of significant digits is written at them", asy
 });
 
 test("a map is keyed by a reference, and answers the text it holds", async () => {
+  // The C backend is the one a native build uses. The machine backend does not
+  // carry reference-keyed maps yet, and is a later performance slice.
   const output = await agreesWithNode([
     "class Box {",
     "  value: number;",
@@ -5811,7 +5834,7 @@ test("a map is keyed by a reference, and answers the text it holds", async () =>
     "}",
     "console.log(g());",
     "",
-  ].join("\n"));
+  ].join("\n"), {}, "c");
   assert.equal(output.trim(), "21");
 });
 

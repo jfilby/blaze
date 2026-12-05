@@ -4620,7 +4620,20 @@ ${guarded ? '    if (fresh == NULL) blaze_rt_refuse("out of memory");' : ""}
   return aligned;
 }
 
-void blaze_rt_initialize(void) { setbuf(stdout, NULL); }
+void blaze_rt_initialize(void) {
+  setbuf(stdout, NULL);
+  /* The random source is the host's. glibc seeds rand() with 1 when nothing
+     seeds it, so every process drew the same identifiers and the verifier's
+     random vectors were the same vectors on every native run. */
+  unsigned seed = 0;
+  FILE* source = fopen("/dev/urandom", "rb");
+  if (source != NULL) {
+    if (fread(&seed, sizeof seed, 1, source) != 1) seed = 0;
+    fclose(source);
+  }
+  if (seed == 0) seed = (unsigned)(time(NULL) ^ (unsigned long)getpid());
+  srand(seed);
+}
 
 void blaze_rt_finalize(void) {}
 
@@ -5636,6 +5649,17 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
      name: a record is its pointer, a text its characters, a number itself. */
   if (dictValue.tag == BLAZE_VALUE_HANDLE && dictValue.kind == BLAZE_HANDLE_ARRAY) {
     blaze_dyn* array = blaze_dyn_lookup(dict);
+    /* A compiled list of records is a block registered as an array, not a
+       dynamic array whose entries are boxed. Its header measures the block. */
+    if (array == NULL) {
+      blaze_rt_entry* entry = blaze_registry_entry_of_payload(payload);
+      if (entry != NULL && entry->kind == BLAZE_HANDLE_ARRAY && entry->pointer != NULL) {
+        return (double*)entry->pointer;
+      }
+      if (payload >= 4096 && payload <= 0x00007fffffffffffULL && (payload % 8) == 0) {
+        return (double*)(uintptr_t)payload;
+      }
+    }
     if (array != NULL && array->kind == BLAZE_DYN_ARRAY) {
       const size_t count = array->count;
       double* values = (double*)blaze_rt_array_new(count, sizeof(double));
@@ -6089,7 +6113,17 @@ const char* blaze_rt_dict_value_at_text(BlazeValue dictValue, double index) {
    the dictionary already keeps a text for every key, and one reference is one
    address, so the address is the key. */
 static const char* blaze_rt_dict_refkey(double key, char* buffer, size_t size) {
-  snprintf(buffer, size, "%llx", (unsigned long long)(uintptr_t)key);
+  // A reference is the address it names. A handle's payload is not the
+  // address, and the registry slot behind it may be reused long before the
+  // dictionary entry is read; the pointer is what both keys compare.
+  const BlazeValue value = blaze_value_from_dynamic(key);
+  uint64_t address = 0;
+  if (value.tag == BLAZE_VALUE_HANDLE) {
+    blaze_rt_entry* entry = blaze_registry_entry_of_payload(value.payload);
+    if (entry != NULL && entry->pointer != NULL) address = (uint64_t)(uintptr_t)entry->pointer;
+  }
+  if (address == 0) memcpy(&address, &key, sizeof address);
+  snprintf(buffer, size, "%016llx", (unsigned long long)address);
   return buffer;
 }
 
@@ -6143,7 +6177,12 @@ double blaze_rt_dict_key_ref_at(BlazeValue dictValue, double index) {
   const double dict = blaze_dyn_untagged(dictValue);
   const char* key = blaze_rt_dict_key_at(blaze_value_from_dynamic(dict), index);
   if (key == NULL || key[0] == '\\0') return 0.0;
-  return (double)strtoull(key, NULL, 16);
+  // The text is the address the reference names, so the answer is the word
+  // those bits spell rather than the number the text reads as.
+  const uint64_t address = (uint64_t)strtoull(key, NULL, 16);
+  double reference = 0.0;
+  memcpy(&reference, &address, sizeof reference);
+  return reference;
 }
 
 /* A number key is the number itself. The dictionary keeps a text for every
