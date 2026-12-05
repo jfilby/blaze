@@ -9095,6 +9095,10 @@ class TypeScriptParser {
     if (close < 0) return;
     const tokens = this.tokens;
     let depth = 0;
+    // A block declares each name once. `var` is the one declaration that may
+    // repeat; a `let` or a `const` beside it is the duplicate JavaScript
+    // refuses, and a body the compiler holds has one value for the name.
+    const declaredHere = new Map<string, string>();
     for (let at = open + 1; at < close; at += 1) {
       const token = tokens[at];
       if (token === undefined || token.kind === "end") return;
@@ -9107,6 +9111,16 @@ class TypeScriptParser {
       if (token.text !== "const" && token.text !== "let" && token.text !== "var") continue;
       const name = tokens[at + 1];
       if (name === undefined || name.kind !== "ident") continue;
+      const previous = declaredHere.get(name.text);
+      if (previous !== undefined && (previous !== "var" || token.text !== "var")) {
+        this.report(
+          `"${name.text}" is declared twice in this block`,
+          "write one declaration for the name the block holds",
+          name,
+        );
+      } else if (previous === undefined) {
+        declaredHere.set(name.text, token.text);
+      }
       if (into !== undefined && !into.includes(name.text)) into[into.length] = name.text;
       if (this.valueTypes.has(name.text)) continue;
       const cursor = at + 2;

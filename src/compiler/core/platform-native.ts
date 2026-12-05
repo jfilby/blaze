@@ -528,7 +528,6 @@ export function spawnSync(
   const stderr = exec.stderr(handle);
   const errnum = exec.errno(handle);
   const timedOut = exec.timedOut(handle) !== 0;
-  const timedOut = exec.timedOut(handle) !== 0;
   const signalNumber = exec.signal(handle);
   exec.free(handle);
   const signal = signalNumber === 0 ? null : `${signalNumber}`;

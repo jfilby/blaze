@@ -636,6 +636,25 @@ test("an object with no fields still has a size", () => {
   }
 });
 
+test("a block refuses a name it declares twice", () => {
+  // The program-body parser refused the duplicate, and the function-body
+  // parser kept both with the last winning. JavaScript refuses the program,
+  // and the native host had a duplicate `const timedOut` the hole hid.
+  const source = [
+    "function twice(): number {",
+    "  const value = 1;",
+    "  const value = 2;",
+    "  return value;",
+    "}",
+    "",
+  ].join("\n");
+  const read = readTypeScriptModule(source, "module.ts", false);
+  assert.ok(
+    read.refused.some((one) => /declared twice/.test(one.message)),
+    `the duplicate is refused: ${read.refused.map((one) => one.message).join("; ")}`,
+  );
+});
+
 test("a class list of records names the element's layout", () => {
   // `Token[]` is a list whose element the `Token` declaration lays out. The
   // list shape carries no name of its own, so reading it through the shape
