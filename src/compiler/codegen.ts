@@ -899,7 +899,9 @@ async function materialize(
     const cached = await readCachedObject(cacheRoot, cacheKey);
     if (cached !== null) {
       await copyFile(cached.objectPath, String(fieldOf(paths, "object")));
-      await writeFile(String(fieldOf(paths, "loweredSource")), cached.source, "utf8");
+      // The C is what named the entry, and it was generated above to make the
+      // key. The cache no longer keeps a second copy of it.
+      await writeFile(String(fieldOf(paths, "loweredSource")), cacheSource, "utf8");
       return {
         runner: null,
         sizeBytes: Number(fieldOf(await stat(String(fieldOf(paths, "object"))), "size")),
@@ -937,7 +939,7 @@ async function materialize(
   // The object this run built is the one the next build of the same C uses. It
   // is written after the object is complete and checked, never before.
   if (cacheKey !== null && cacheSource !== null && cacheRoot !== undefined) {
-    await writeCachedObject(cacheRoot, cacheKey, cacheSource, String(fieldOf(paths, "object")), Number(fieldOf(lowered, "textSizeBytes")));
+    await writeCachedObject(cacheRoot, cacheKey, String(fieldOf(paths, "object")), Number(fieldOf(lowered, "textSizeBytes")));
   }
   const textSizeBytes = output === "ir" ? Number(fieldOf(await stat(String(fieldOf(paths, "implementation"))), "size")) : Number(fieldOf(lowered, "textSizeBytes"));
   const objectSizeBytes = Number(fieldOf(lowered, "objectSizeBytes"));

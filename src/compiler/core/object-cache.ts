@@ -12,16 +12,20 @@
  * as an earlier build's reuses that build's object; a function whose C changed
  * is compiled again. Entries are content addressed, so workers writing the same
  * function at the same time write the same bytes to the same name.
+ *
+ * The generated C is the key and is not stored beside the object. A build has
+ * already written that C when it asks the cache: it is what the key was made
+ * from, so reading a copy back would return the bytes the caller is holding.
+ * Writing it once per object made the cache about forty times larger than the
+ * objects it exists to hold.
  */
 
-import { copyFile, createHash, existsSync, join, mkdir, processId, readFile, rename, writeFile } from "./platform.ts";
+import { copyFile, createHash, existsSync, join, mkdir, processId, readFile, rename, rm, writeFile } from "./platform.ts";
 
 /** What the cache knows about one object, once it has been read back. */
 export interface CachedObject {
   /** Where the cached object is, which the caller copies into its work directory. */
   readonly objectPath: string;
-  /** The C the object was built from. */
-  readonly source: string;
   /** The size of the text the build delivers, which is the C or the assembly. */
   readonly textSizeBytes: number;
 }
@@ -58,13 +62,23 @@ function cacheFile(root: string, key: string, extension: string): string {
 export async function readCachedObject(root: string, key: string): Promise<CachedObject | null> {
   const metaPath = cacheFile(root, key, "json");
   const objectPath = cacheFile(root, key, "o");
-  const sourcePath = cacheFile(root, key, "c");
-  if (!existsSync(metaPath) || !existsSync(objectPath) || !existsSync(sourcePath)) return null;
+  if (!existsSync(metaPath) || !existsSync(objectPath)) return null;
   try {
     const meta = JSON.parse(await readFile(metaPath, "utf8")) as Record<string, unknown>;
     if (String(meta["version"]) !== CACHE_VERSION || String(meta["key"]) !== key) return null;
-    const source = await readFile(sourcePath, "utf8");
-    return { objectPath, source, textSizeBytes: Number(meta["textSizeBytes"]) };
+    // An entry written before the source was dropped still holds the C it was
+    // built from. Nothing reads it now, so removing it is what reclaims the
+    // space the old format took. A file that cannot be removed is a legacy
+    // file rather than a broken entry, so the object is still a hit.
+    const legacySource = cacheFile(root, key, "c");
+    if (existsSync(legacySource)) {
+      try {
+        await rm(legacySource, false, true);
+      } catch {
+        // The cache remains readable even when the old copy stays on disk.
+      }
+    }
+    return { objectPath, textSizeBytes: Number(meta["textSizeBytes"]) };
   } catch {
     return null;
   }
@@ -82,19 +96,15 @@ export async function readCachedObject(root: string, key: string): Promise<Cache
 export async function writeCachedObject(
   root: string,
   key: string,
-  source: string,
   objectPath: string,
   textSizeBytes: number,
 ): Promise<void> {
   await mkdir(root, { recursive: true });
   const object = cacheFile(root, key, "o");
-  const cachedSource = cacheFile(root, key, "c");
   const meta = cacheFile(root, key, "json");
   const temporary = join(root, `${key}.${String(processId())}`);
   await copyFile(objectPath, `${temporary}.o`);
   await rename(`${temporary}.o`, object);
-  await writeFile(`${temporary}.c`, source, "utf8");
-  await rename(`${temporary}.c`, cachedSource);
   await writeFile(
     `${temporary}.json`,
     JSON.stringify({ version: CACHE_VERSION, key, textSizeBytes }),
