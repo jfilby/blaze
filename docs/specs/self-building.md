@@ -136,6 +136,149 @@ Exit criterion for rung 4: a Node-built `blaze-1` builds the compiler from a
 clean checkout, `blaze-1` and `blaze-2` build the next stages, and the fixed-point
 test agrees on stage 2 and stage 3.
 
+## What an audit of the native path found
+
+An audit of the half the green diagnostics cannot see — code generation, the C
+runtime and the native host adapter — found the following. A finding marked
+*verified* was reproduced by a real build and caught by the program verifier
+comparing what the source prints against what the delivered program prints; the
+rest are read off the sources and the ABI. They are a correctness queue in the
+same sense as the refusals above: a fixed point that agrees while one of them is
+open is agreeing on the wrong answer.
+
+### Lowering
+
+1. **A counted loop's bound and step are hoisted out of the loop** *verified*.
+   `toolchain/ir-c.ts:1352-1357` lifts every bound or step that is not a name or
+   a literal into a local above the `for` and tests the loop against that local
+   (`:1375`). The source re-evaluates both every turn, so a body that changes
+   anything the bound reads changes the trip count: `for (let i = 0; i < 10 -
+   total; i += 1) total += 1;` prints 5 in the source and 10 from the compiled
+   program. The same hoist lifts an effectful call in a bound out of the loop.
+   `toolchain/ir-machine.ts:7258` already answers the changed name by re-reading
+   the bound; the C backend has to do the same, and neither may hoist a call
+   with effects. With `verifyProgram = false` (the self-build's project) nothing
+   catches a compiler function that reaches this shape.
+2. **A for-of length is read once** *verified*. `toolchain/ir-c.ts:1387` hoists
+   the length whenever it is not a name or a literal, and
+   `toolchain/ir-machine.ts:7654` holds it unconditionally. The source re-reads
+   `list.length` every turn, so elements a body appends are visited: a walk that
+   pushes one element prints 4 from the source and 3 from the program. A walk
+   that mutates the buffer it walks has to re-read the length or be refused.
+3. **A reduction over a double is marked exact and lowered to OpenMP**
+   *verified*. `semantics/parallel.ts:265-321` decides a reduction from the
+   values combined and never from the accumulator's type, and
+   `SemanticReduction.exact` is `true` everywhere and read nowhere
+   (`parallel.ts:318`, `ir-text.ts:626`) — the condition the IR comment says a
+   reduction over doubles carries is not carried. `let sum = 0; for (...) sum +=
+   i + 1 + ...;` is marked, and the C backend writes `#pragma omp parallel for
+   reduction(+:sum)` on a `double`; grouping by thread stops being the same
+   number once the total passes 2^53 (20000001467108864 against
+   20000001500000000), and the answer depends on the team the host chooses. A
+   double accumulator must be refused unless the bound proves the total stays
+   exact, or `exact` must be the proof the pragma checks.
+
+### The native host
+
+4. **The host roots are the process's current directory.**
+   `core/platform-native.ts:352-366` answers `compilerSourceRoot`,
+   `compilerDataRoot` and `configuredRoot` from `BLAZE_SOURCE_ROOT` /
+   `BLAZE_DATA_ROOT`, then from `process.cwd()`; the Node adapter computes both
+   from the package location (`core/platform-node.ts:221-236`) and nothing in the
+   tree sets the variables. `PACKAGE_ROOT` (`core/version.ts:35`) drives the
+   engine stamp and the object-cache fingerprint, so run from a project directory
+   the "engine" is the user's project and an edited program reports "Engine
+   changed"; run from the repository root, `compileFingerprint`
+   (`core/version.ts:196-211`) reads `runtime/abi.ts` and the rest under the
+   wrong root, and finding 5 makes each missing file hash as the empty text, so
+   the fingerprint never moves and `objectCache = true` reuses objects built
+   before a runtime or toolchain edit. `compilerDataRoot()` is where the vendored
+   `deps/facil.io` and `deps/sqlite3` are read from
+   (`runtime/facil.ts:103`, `runtime/sqlite-build.ts:35`), so a native compiler
+   cannot build an HTTP or SQLite program from a project directory in this
+   layout, and no single cwd satisfies both roots. The roots belong to the
+   installation and should be found from the binary's own path (or embedded at
+   build time); the fixed-point test agrees today only because every stage runs
+   with cwd `src/compiler`, which happens to equal the Node package root.
+5. **A filesystem failure reads as success.** `core/platform-native.ts:178` and
+   `:198` answer the runtime's empty text for a failed read
+   (`runtime/abi.ts:10047-10053`) where Node rejects or throws, so a missing
+   project, source or replay file becomes an empty string and the diagnostic
+   names the wrong problem. `writeFile`, `appendFile`, `mkdir`, `copyFile`,
+   `rename`, `rm` and `syncFile` (`:183-285`) drop the runtime's 0/1 answer, so a
+   record write or an artifact copy can report success with nothing on disk and
+   the next build reads stale state; `stat` (`:247`) answers a missing path with
+   `size: -1` and `readdir` (`:213`) with an empty list. It also disarms the
+   fingerprint's own guard: `fingerprintSources` catches a walk that throws
+   (`core/version.ts:148-155`), and a native walk of a missing directory does
+   not.
+6. **`randomUUID()` is deterministic.** `core/platform-native.ts:416` calls
+   `crypto.randomUUID()`, lowered to `blaze_rt_random_uuid`
+   (`toolchain/ir-c.ts:305`), which fills its bytes from `rand()`
+   (`runtime/abi.ts:7836-7851`). No `srand` exists, so glibc seeds with 1 and
+   every process draws the same sequence. `toolchain/verifier.ts:109-119` builds
+   the random-vector seed from it: every native run verifies against the same
+   vectors while Node draws fresh ones, so a candidate that passes them always
+   passes. A compiled program calling `crypto.randomUUID()` repeats too. The
+   seed belongs to the host's random source.
+7. **A duplicate declaration in a function body is accepted.** The program-body
+   parser refuses `const x` twice in one block, the function-body parser does
+   not, and the IR keeps both with the last winning; JavaScript and TypeScript
+   refuse the program. `core/platform-native.ts:530-531` declares `const
+   timedOut` twice. The file is excluded from `tsconfig.json`, so `tsc` never
+   sees it, and Node never loads it; the self-build compiles it only because of
+   this hole. The two expressions are identical today, so the accident is
+   invisible, but an edit that makes them differ would silently change the native
+   compiler. The function parser needs the refusal the program parser already
+   makes, and the duplicate line should go.
+8. **The TOML parser silently changes strings.** `core/toml.ts:155-163`
+   understands `\n`, `\t`, `\r`, `\"` and `\\`; every other escape loses its
+   backslash and keeps the letter, so an inline `source = "...\u00e9..."`
+   compiles `u00e9` where smol-toml reads `é`, with no error; `\b` and `\f` are
+   mangled the same way. It also rejects TOML smol-toml accepts (multiline
+   strings, hex/octal/binary integers, dotted keys), accepts TOML it refuses
+   (duplicate keys, redefined tables), and looks keys up through inherited
+   properties (`:93`, `:105`), so `[__proto__]` mutates a prototype. The escapes
+   TOML defines should be implemented and the rest refused, with `Object.hasOwn`
+   for the lookup.
+9. **The child and command-line services answer differently.** `hostBoundHeap`
+   (`core/platform-native.ts:545-550`, `:624-627`) ignores the byte count, where
+   Node wraps the program in `ulimit -d` (`core/platform-node.ts:365-382`), so
+   `GENERATED_HEAP_BYTES = 2 GiB` (`core/process.ts:77`) is not enforced and a
+   runaway candidate can exhaust the machine. `spawnSync` ignores
+   `_maxBufferBytes` (`:517`) and the runtime's output buffer grows without a
+   limit (`runtime/abi.ts:9904-9917`), so unbounded output OOMs the compiler
+   where Node stops it. A signal is reported as its number (`"4"`, `:534`) where
+   Node answers `"SIGILL"`, so the verifier's target hint
+   (`toolchain/verifier.ts:666`) never fires, and every start failure is
+   `ENOENT` (`:539`), so `EACCES` reads as a missing program. `hostAsk`
+   (`:582-587`) reads stdin unconditionally, where Node answers `""` without
+   reading off a TTY (`core/platform-node.ts:313-327`), so a piped rebuild
+   consumes the next line or blocks. `parseArgs` (`:652-707`) drops an unknown
+   option, ignores a missing value, takes a following option as a value and does
+   not expand short clusters; `-undefined` matches the first option without a
+   short name. `mkdir` always passes the recursive flag (`:258`), and `cpus()`
+   answers the architecture as the CPU model (`:379-382`), which is part of the
+   runtime object cache key.
+10. **A native compiler cannot validate WebAssembly.** `webAssemblyEngine()`
+    answers null (`core/platform-native.ts:420-428`), but the fallback spells
+    "no engine" as `undefined` and an undefined literal lowers to the null
+    handle (`toolchain/wasm.ts:299-305`), so the child path runs
+    `process.execPath` with Node-only flags (`toolchain/wasm.ts:200-207`,
+    `toolchain/ir-wasm.ts:5305`). In a self-built binary `process.execPath` is
+    the blaze binary, whose "unknown command" and usage text are then reported
+    as the module's contract violations. `--output wasm` refuses valid modules,
+    and a program reading `globalThis.WebAssembly` receives null. The engine
+    check belongs in the runtime, or the target should be refused with a clear
+    message.
+
+What the audit found sound: number-to-text formatting matches V8 on `0.1 + 0.2`,
+`1e21`, `1e-7`, `1e20`, `5e-324`, `1.7976931348623157e308`, `1/3`, `-0`,
+`9007199254740993`, `2 ** 53` and the decimal exponents either side of the
+full-form range; module-level `Map`, `let` counter and list state keep their
+identity across calls in a compiled C program; and the whole-number,
+`u256`/`i256`, structural-hash and format-number unit tests pass.
+
 ## What is not in scope for the first fixed point
 
 - Compiling `test/` and `bench/`. They are not part of the binary and their
