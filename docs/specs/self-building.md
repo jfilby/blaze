@@ -144,11 +144,15 @@ runtime and the native host adapter — found the following. A finding marked
 comparing what the source prints against what the delivered program prints; the
 rest are read off the sources and the ABI. They are a correctness queue in the
 same sense as the refusals above: a fixed point that agrees while one of them is
-open is agreeing on the wrong answer.
+open is agreeing on the wrong answer. Findings 1, 2, 3, 6 and 7 are fixed: the
+C loop reads its bound and step every turn and its serial walk re-reads the
+length, the machine walk refuses a body that writes the list it walks, a
+reduction is marked only when its combined value is a whole number, the random
+source is seeded from the host, and a block refuses a duplicate declaration.
 
 ### Lowering
 
-1. **A counted loop's bound and step are hoisted out of the loop** *verified*.
+1. **A counted loop's bound and step are hoisted out of the loop** *verified, fixed*.
    `toolchain/ir-c.ts:1352-1357` lifts every bound or step that is not a name or
    a literal into a local above the `for` and tests the loop against that local
    (`:1375`). The source re-evaluates both every turn, so a body that changes
@@ -159,14 +163,14 @@ open is agreeing on the wrong answer.
    the bound; the C backend has to do the same, and neither may hoist a call
    with effects. With `verifyProgram = false` (the self-build's project) nothing
    catches a compiler function that reaches this shape.
-2. **A for-of length is read once** *verified*. `toolchain/ir-c.ts:1387` hoists
+2. **A for-of length is read once** *verified, fixed*. `toolchain/ir-c.ts:1387` hoists
    the length whenever it is not a name or a literal, and
    `toolchain/ir-machine.ts:7654` holds it unconditionally. The source re-reads
    `list.length` every turn, so elements a body appends are visited: a walk that
    pushes one element prints 4 from the source and 3 from the program. A walk
    that mutates the buffer it walks has to re-read the length or be refused.
 3. **A reduction over a double is marked exact and lowered to OpenMP**
-   *verified*. `semantics/parallel.ts:265-321` decides a reduction from the
+   *verified, fixed*. `semantics/parallel.ts:265-321` decides a reduction from the
    values combined and never from the accumulator's type, and
    `SemanticReduction.exact` is `true` everywhere and read nowhere
    (`parallel.ts:318`, `ir-text.ts:626`) — the condition the IR comment says a
@@ -212,7 +216,7 @@ open is agreeing on the wrong answer.
    fingerprint's own guard: `fingerprintSources` catches a walk that throws
    (`core/version.ts:148-155`), and a native walk of a missing directory does
    not.
-6. **`randomUUID()` is deterministic.** `core/platform-native.ts:416` calls
+6. **`randomUUID()` is deterministic.** *fixed*. `core/platform-native.ts:416` calls
    `crypto.randomUUID()`, lowered to `blaze_rt_random_uuid`
    (`toolchain/ir-c.ts:305`), which fills its bytes from `rand()`
    (`runtime/abi.ts:7836-7851`). No `srand` exists, so glibc seeds with 1 and
@@ -221,7 +225,7 @@ open is agreeing on the wrong answer.
    vectors while Node draws fresh ones, so a candidate that passes them always
    passes. A compiled program calling `crypto.randomUUID()` repeats too. The
    seed belongs to the host's random source.
-7. **A duplicate declaration in a function body is accepted.** The program-body
+7. **A duplicate declaration in a function body is accepted.** *fixed*. The program-body
    parser refuses `const x` twice in one block, the function-body parser does
    not, and the IR keeps both with the last winning; JavaScript and TypeScript
    refuse the program. `core/platform-native.ts:530-531` declares `const
@@ -347,13 +351,11 @@ usage, `init` writes a project file, and `build` reads the project's `output`,
 host environment, and enters the contract phase over the compiler's own module
 graph.
 
-The smallest project now fails before the compiler tree is reached: a source
-that is just `console.log(3)` stops in `ProgramParser` with
-`blaze: a dictionary handle that the runtime did not create`. The debug run
-shows `TypeScriptParser.tokens` holding a 64-byte token block, while
-`ProgramParser` receives a zero-length token block, so the body parser reads
-past the array it was given. The next slice is that program-body token array,
-then the three-stage build.
+The smallest project now reaches the program-body parser with the token block
+the scanner wrote. The parser's token list is a list of the `Token` layout, not
+an unshaped handle, and `values[values.length] = value` grows it the way the
+source does. The next slice is the dynamic-array and reference-key crossings
+the parser's own module state uses, then the three-stage build.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses two worker processes: three full compiler graphs exhaust this host's
