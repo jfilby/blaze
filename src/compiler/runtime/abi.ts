@@ -5542,7 +5542,15 @@ static double blaze_rt_record_value(const unsigned char* at, const char* type) {
     // the text it is rather than boxed through the turn's text pool.
     return text == NULL ? 0.0 : blaze_dynamic_from_value(blaze_value_c_text(text));
   }
-  if (strncmp(type, "ref<", 4) == 0 || strncmp(type, "slice<", 6) == 0 || strncmp(type, "ptr<", 4) == 0) {
+  // A slice, an array and a pointer are the address the field holds. A named
+  // reference is a handle, which its reader takes back to an address; the
+  // sequence is read by a consumer that wants the pointer itself.
+  if (strncmp(type, "slice<", 6) == 0 || strncmp(type, "array<", 6) == 0 || strncmp(type, "ptr<", 4) == 0) {
+    double pointer = 0;
+    memcpy(&pointer, at, sizeof pointer);
+    return pointer;
+  }
+  if (strncmp(type, "ref<", 4) == 0) {
     const void* pointer = NULL;
     memcpy(&pointer, at, sizeof pointer);
     return blaze_dynamic_from_value(blaze_pointer_value(pointer));
@@ -10560,9 +10568,11 @@ double blaze_rt_object_get_from_handle(double handle, const char* field) {
     memcpy(&text, at, sizeof text);
     return text == NULL ? 0.0 : blaze_rt_box_string(text);
   }
-  const void* pointer = NULL;
+  double pointer = 0;
   memcpy(&pointer, at, sizeof pointer);
-  return blaze_dynamic_from_value(blaze_pointer_value(pointer));
+  // A sequence is the address its consumer reads through, not a handle to it.
+  if (strncmp(kind, "slice<", 6) == 0 || strncmp(kind, "array<", 6) == 0 || strncmp(kind, "ptr<", 4) == 0) return pointer;
+  return blaze_dynamic_from_value(blaze_pointer_value((const void*)(uintptr_t)pointer));
 }
 double blaze_rt_state_get_handle(const char* key) {
   return blaze_dynamic_from_value(blaze_rt_state_get(key));

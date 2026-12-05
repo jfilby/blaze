@@ -5339,6 +5339,14 @@ class TypeScriptParser {
     this.expectedReads += 1;
     const unresolved = type !== null && type.kind === "ref" && !unknownReference(type) && (this.expectedShape === null || this.expectedShape.kind === "any");
     if (unresolved) this.expectedUnresolved += 1;
+    // An arrow written where a function signature is expected takes its
+    // parameters from that signature: `let reader: ModuleReader; reader =
+    // (source, path) => ...` is the function the type states, not one of
+    // untyped parameters.
+    const savedArrow = this.arrowParameters;
+    if (this.expectedShape !== null && this.expectedShape.kind === "function" && this.arrowAt() !== null) {
+      this.arrowParameters = this.expectedShape.params.map((param) => ({ type: this.typeExprOfShape(param), shape: param }));
+    }
     try {
       const value = (read as (ignored?: unknown) => Expression)(undefined);
       if (type !== null) this.applyExpected(value, type, this.expectedShape);
@@ -5347,6 +5355,7 @@ class TypeScriptParser {
       this.expecting = savedExpecting;
       this.expectedType = savedType;
       this.expectedShape = savedShape;
+      this.arrowParameters = savedArrow;
       this.expectedReads -= 1;
       if (unresolved) this.expectedUnresolved -= 1;
       if (this.expectedReads === 0 && this.expressionReads === 0) this.reportUnsettledArrays();
