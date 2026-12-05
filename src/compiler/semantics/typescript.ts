@@ -10562,6 +10562,19 @@ class TypeScriptParser {
         };
       }
     }
+    // `values[values.length] = value` is the append `values.push(value)` is:
+    // the write at the length the list has now is one more element, and the
+    // list the write keeps is the grown one. A slice's length is fixed at the
+    // block it names, so writing at it without growing would write over the
+    // first element and leave the length where it was.
+    const sequence = this.valueTypeOf({ k: "ident", name: place });
+    const atLength =
+      (index.k === "lengthOf" && index.of.k === "ident" && index.of.name === place) ||
+      (index.k === "length" && index.buffer === place);
+    if (operator.text === "=" && atLength && (sequence.kind === "slice" || sequence.kind === "array")) {
+      const helper = this.appendHelper("push", sequence.of, 1, buffer.line);
+      return this.appendWrite({ k: "append", target: place, base: null, helper: helper.name, op: "push", values: [value] }, buffer.line);
+    }
     if (operator.text === "??=") {
       return {
         kind: "indexAssign",

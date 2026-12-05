@@ -577,6 +577,27 @@ test("a bracketed field name reads the class field the name declares", async () 
   }
 });
 
+test("a write at a list's length appends the value", async () => {
+  // `values[values.length] = x` is the append `values.push(x)` is: the list
+  // grows by one and the write keeps the grown list. A slice's length is the
+  // block it names, so a write that did not grow would write the first element
+  // and leave the length where it was.
+  const source = [
+    "function build(n: number): number[] {",
+    "  const values: number[] = [];",
+    "  for (let i = 0; i < n; i += 1) values[values.length] = i * 2;",
+    "  return values;",
+    "}",
+    "function show(): string { return build(3).join(`,`); }",
+    "console.log(show());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "0,2,4", `the ${backend} backend appends at the list's length`);
+  }
+});
+
 test("a throw is the program ending where the source raises it", async () => {
   // The raised value is text nothing observes, and the block after it is not
   // code anything reaches: a function declared to return a number still
