@@ -1604,6 +1604,12 @@ test("a loop's reduction is written in the text a model may write it in, and rea
   // in the tests that cover it.
   const fn = semanticsOf(phase).f as SemanticFunction;
   markParallelLoops(fn.entry);
+  // This reads the text form, so the mark is stated here rather than proved:
+  // a double accumulator is no longer marked by the rule.
+  const loop = fn.entry.statements.find((one) => one.k === "loop");
+  assert.ok(loop !== undefined && loop.loop.kind === "counted");
+  loop.loop.parallel = true;
+  loop.loop.reductions = [{ name: "total", op: "+", exact: true }];
   const printed = printSemanticFunction(fn);
   assert.match(printed, /parallel reduction total \+/, "a marked loop names what its turns combine");
   assert.equal(
@@ -1632,6 +1638,11 @@ test("a loop's marks are read in whatever order the text writes them", () => {
   const phase = phaseOf("typescript", files, "main.ts");
   const fn = semanticsOf(phase).f as SemanticFunction;
   markParallelLoops(fn.entry);
+  // As above: the text form is what this reads, so the mark is stated here.
+  const loop = fn.entry.statements.find((one) => one.k === "loop");
+  assert.ok(loop !== undefined && loop.loop.kind === "counted");
+  loop.loop.parallel = true;
+  loop.loop.reductions = [{ name: "total", op: "+", exact: true }];
   const printed = printSemanticFunction(fn);
   // The region mark is added here rather than by a build, because what this
   // reads is the text form: which loops a region pass marks is read in the
