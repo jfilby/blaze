@@ -458,15 +458,16 @@ without command-line overrides. It resolves the engine fingerprint, reads the
 host environment, and enters the contract phase over the compiler's own module
 graph.
 
-The native build then stops while the TypeScript parser reads a type
-annotation: the table a re-read receives from its context is a zeroed record,
-and a dynamic `this.tokens[index]` is lowered as a dictionary read, so the
-token array is handed to `blaze_rt_dict_get_ref` and the runtime refuses it
-(`blaze: a dictionary handle that the runtime did not create`). The project
-settings, engine fingerprint, promise adoption, dynamic null test, optional
-text conversion, sequence fields and module values with methods now work in the
-delivered compiler. The next slices are the context type-table merge and a
-dynamic index read that knows a sequence from a dictionary, then the three-stage
+The native build now merges a linked context type table with the fresh scan and
+reads a dynamic index by the runtime kind of its base, so the token array is
+read as the array it is. It advances to the parser's function-parameter read and
+then stops with `blaze: a dictionary handle that the runtime did not create`;
+the debug run shows a boxed number (handle kind `BLAZE_HANDLE_NUMBER`) reaching
+`blaze_rt_dict_has` where the parser's parameter dictionary is expected. The
+project settings, engine fingerprint, promise adoption, dynamic null test,
+optional text conversion, sequence fields, module values with methods and
+dynamic array indexing now work in the delivered compiler. The next slice is
+the parser dictionary field that is read as a number, then the three-stage
 build.
 
 The self-build resolves and validates the compiler's functions and generates
