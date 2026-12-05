@@ -4548,7 +4548,9 @@ class TypeScriptParser {
   /** A type annotation, where a class is a reference the layout pass settles. */
   private typeForName(typeName: string, line: number): TypeExpr {
     if (typeName === "void") return NOTHING;
-    const text = typeName.trim();
+    // `readonly` says what a field may write, not what the value it holds is,
+    // and the contract has no spelling for the modifier.
+    const text = typeName.trim().replace(/^readonly(?![A-Za-z0-9_$])\s*/, "");
     if (text === "any") return ANY_TYPE;
     if (text === "bigint" && this.wideBigint) return parseType("u256");
     // An interface, an alias and an imported type name are read by the type
@@ -4562,6 +4564,18 @@ class TypeScriptParser {
       shape = null;
     }
     if (shape !== null && shape.kind !== "any") {
+      // A list whose element is a record keeps the declaration's name. The
+      // list shape carries no name of its own, so reading it through the shape
+      // alone would make its element the unshaped handle a `ref<any>` is. The
+      // element is read by its own name instead. A list of a union or of a
+      // primitive keeps the shape's answer, which is the one it had.
+      const listElement = shape.kind === "list" ? fieldOf(shape, "of") as ResolvedType : null;
+      const recordElement = listElement !== null && listElement.kind === "record" && fieldOf(listElement, "arms") === undefined;
+      if (recordElement) {
+        if (text.endsWith("[]")) return { kind: "slice", of: this.typeForName(text.slice(0, -2).trim(), line) };
+        const generic = /^(?:Readonly)?Array<(.+)>$/.exec(text);
+        if (generic !== null) return { kind: "slice", of: this.typeForName(generic[1] as string, line) };
+      }
       if (text.trim().startsWith("{")) {
         const inline = this.inlineRecordName(shape, line);
         if (inline !== null) return this.typeExprOfShape(shape, this.layoutRefName(inline));
@@ -4582,7 +4596,7 @@ class TypeScriptParser {
     if (generic !== null) return { kind: "slice", of: this.typeForName(generic[1] as string, line) };
     if ((fieldOf(this.classTable, "names") as Set<string>).has(text)) return ANY_TYPE;
     try {
-      return mapTypeScriptType(typeName, `line ${line} of ${this.path}`);
+      return mapTypeScriptType(text, `line ${line} of ${this.path}`);
     } catch (error) {
       if (!isCompilerError(error)) throw error;
       this.report(error.message, error.detail ?? "", { kind: "ident", text: typeName, line });

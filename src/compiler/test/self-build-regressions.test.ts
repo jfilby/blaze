@@ -636,6 +636,31 @@ test("an object with no fields still has a size", () => {
   }
 });
 
+test("a class list of records names the element's layout", () => {
+  // `Token[]` is a list whose element the `Token` declaration lays out. The
+  // list shape carries no name of its own, so reading it through the shape
+  // alone made the element an unshaped handle and the parser read token
+  // pointers as boxed values.
+  const source = [
+    "interface Item { value: number }",
+    "class Bag {",
+    "  items: Item[];",
+    "  constructor(items: Item[]) { this.items = items; }",
+    "}",
+    "const bag = new Bag([]);",
+    "",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": source }, "1.ts");
+  const constructor = phase.program.files[0]?.functions["Bag"];
+  assert.ok(constructor !== undefined, "the class constructor has a contract");
+  const items = constructor.function.params.find((param) => param.name === "items");
+  assert.equal(items?.type, "slice<ref<Item__1>>", "the constructor takes the list of the declared record");
+  const program = programOf("typescript", { "1.ts": source }, "1.ts");
+  const layout = program.files[0]?.functions["Bag"]?.definition.objects?.["Bag"];
+  const field = (layout?.fields ?? []).find((one) => one.name === "items");
+  assert.equal(field?.type, "slice<ref<Item__1>>", "the field holds the list of the declared record");
+});
+
 test("a field of globalThis reads through its host service", () => {
   // The wasm boundary reads the host's WebAssembly off `globalThis`. A field of
   // the host object is a service the platform answers, not a name a compiled
