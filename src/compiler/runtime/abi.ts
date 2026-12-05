@@ -10568,11 +10568,15 @@ double blaze_rt_object_get_from_handle(double handle, const char* field) {
     memcpy(&text, at, sizeof text);
     return text == NULL ? 0.0 : blaze_rt_box_string(text);
   }
-  double pointer = 0;
-  memcpy(&pointer, at, sizeof pointer);
   // A sequence is the address its consumer reads through, not a handle to it.
-  if (strncmp(kind, "slice<", 6) == 0 || strncmp(kind, "array<", 6) == 0 || strncmp(kind, "ptr<", 4) == 0) return pointer;
-  return blaze_dynamic_from_value(blaze_pointer_value((const void*)(uintptr_t)pointer));
+  if (strncmp(kind, "slice<", 6) == 0 || strncmp(kind, "array<", 6) == 0 || strncmp(kind, "ptr<", 4) == 0) {
+    double address = 0;
+    memcpy(&address, at, sizeof address);
+    return address;
+  }
+  const void* pointer = NULL;
+  memcpy(&pointer, at, sizeof pointer);
+  return blaze_dynamic_from_value(blaze_pointer_value(pointer));
 }
 double blaze_rt_state_get_handle(const char* key) {
   return blaze_dynamic_from_value(blaze_rt_state_get(key));
