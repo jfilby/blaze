@@ -545,6 +545,38 @@ test("an object and an array pattern are the declarations they bind", async () =
   assert.equal(output.trim(), "7\n21");
 });
 
+test("a bracketed field name reads the class field the name declares", async () => {
+  // `value["field"]` names the same field as `value.field`. A field a class
+  // keeps private is read from outside it through a key, which is the form the
+  // compiler reads its own parser's token list with.
+  const source = [
+    "class Box {",
+    "  private value: number;",
+    "  private items: number[];",
+    "  private counts: Map<string, number>;",
+    "  constructor(value: number) {",
+    "    this.value = value;",
+    "    this.items = [value];",
+    "    this.counts = new Map();",
+    "    this.counts.set(\"value\", value);",
+    "  }",
+    "}",
+    "function read(box: Box): number {",
+    "  return box[\"value\"] + box[\"items\"][0] + (box[\"counts\"].get(\"value\") ?? 0);",
+    "}",
+    "function make(): number {",
+    "  const local = new Box(7);",
+    "  return local[\"value\"] + local[\"items\"][0];",
+    "}",
+    "console.log(read(new Box(4)), make());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "12 14", `the ${backend} backend reads a bracketed class field`);
+  }
+});
+
 test("a throw is the program ending where the source raises it", async () => {
   // The raised value is text nothing observes, and the block after it is not
   // code anything reaches: a function declared to return a number still

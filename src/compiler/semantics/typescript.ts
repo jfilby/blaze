@@ -13493,6 +13493,39 @@ class TypeScriptParser {
             continue;
           }
         }
+        // `value["field"]` names the field `value.field` names: the key is the
+        // text the source wrote, and a class with that field is read through
+        // the layout the declaration gave it. This is also how a field the
+        // class keeps private is read from outside it, which the language
+        // allows through a key and not through a dot.
+        const writtenKey = textValue(index);
+        if (writtenKey !== null) {
+          const owner = this.classOfExpression(target);
+          if (owner !== null) {
+            const getter = findGetter(this.classTable, owner, writtenKey, false);
+            if (getter !== null) {
+              const getterMethod = fieldOf(getter, "getter") as ClassMethod;
+              replace(this.typedCall(`${String(fieldOf(getter, "owner"))}_${String(fieldOf(getterMethod, "name"))}`, [target], String(fieldOf(getterMethod, "returnTypeName")), Number(fieldOf(getterMethod, "line")), fieldOfOptional(getterMethod, "returnsShape") as ResolvedType | undefined));
+              continue;
+            }
+            if (findField(this.classTable, owner, writtenKey, false) !== null) {
+              replace({ k: "member", base: target, field: writtenKey });
+              continue;
+            }
+          }
+          if (target.k === "ident" && !this.valueClasses.has(String(fieldOf(target, "name")))) {
+            const owner = this.classNamed(String(fieldOf(target, "name")));
+            if (owner !== undefined) {
+              const ownerName = String(fieldOf(owner, "name"));
+              const found = findField(this.classTable, ownerName, writtenKey, true);
+              if (found !== null) {
+                const foundField = fieldOf(found, "field") as ClassField;
+                replace(this.typedCall(`${String(fieldOf(found, "owner"))}_${String(fieldOf(foundField, "name"))}`, [], String(fieldOf(foundField, "typeName")), Number(fieldOf(foundField, "line"))));
+                continue;
+              }
+            }
+          }
+        }
         replace(target.k === "argv" ? { k: "argv", index } : { k: "index", base: target, index });
         continue;
       }
