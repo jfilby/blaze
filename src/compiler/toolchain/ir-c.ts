@@ -2268,6 +2268,13 @@ class FunctionEmitter {
           String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_rt_pointer_or_handle") {
         return written;
       }
+      // `number_of_ref` already answers the dynamic word a reference is: the
+      // number its pointer makes is the handle a dynamic value carries, not a
+      // number to box again.
+      if (String(fieldOf(value,"k")) === "call" &&
+          String(fieldOf(fieldOf(value,"call"),"callee")) === "blaze_rt_number_of_ref") {
+        return written;
+      }
       // A name a cell holds is declared at its own width even where the use
       // erases it to an untyped reference — a call inlined into a module getter
       // leaves the wide value under a name whose read says `ref<any>`. The
