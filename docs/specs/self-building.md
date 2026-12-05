@@ -204,6 +204,14 @@ usage, `init` writes a project file, and `build` reads the project's `output`,
 host environment, and enters the contract phase over the compiler's own module
 graph.
 
+The smallest project now fails before the compiler tree is reached: a source
+that is just `console.log(3)` stops in `ProgramParser` with
+`blaze: a dictionary handle that the runtime did not create`. The debug run
+shows `TypeScriptParser.tokens` holding a 64-byte token block, while
+`ProgramParser` receives a zero-length token block, so the body parser reads
+past the array it was given. The next slice is that program-body token array,
+then the three-stage build.
+
 The build generates the compiler's functions through the C emitter. Generation
 uses two worker processes: three full compiler graphs exhaust this host's
 memory and the kernel kills a worker. Workers write only their per-function
