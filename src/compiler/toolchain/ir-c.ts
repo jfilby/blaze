@@ -2972,9 +2972,16 @@ class FunctionEmitter {
     if (!isCarriedAsCaptureAddress(type)) {
       return `(blaze_fn_capture_t){ .pointer = NULL, .number = (double)(${this.raw(capture, depth)}) }`;
     }
-    const bits = String(fieldOf(fieldOf(capture,"type"),"kind")) === "ref" && fieldOf(fieldOf(capture,"type"),"of") === null && fieldOf(fieldOf(capture,"type"),"name") === undefined
-      ? `(void*)(uintptr_t)(intptr_t)(${this.raw(capture, depth)})`
-      : `(void*)(uintptr_t)(${this.raw(capture, depth)})`;
+    // A dynamic value is a handle whose bits are the double's bits, not the
+    // number those bits name. Casting the double to an integer address lost
+    // the word; the bytes are carried through the pointer-shaped slot.
+    const dynamic = String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
+    if (dynamic) {
+      const word = this.temporary("blaze_capture_word");
+      const bits = this.temporary("blaze_capture_bits");
+      return `(blaze_fn_capture_t){ .pointer = ({ double ${word} = ${this.raw(capture, depth)}; void* ${bits}; memcpy(&${bits}, &${word}, sizeof ${bits}); ${bits}; }), .number = 0.0 }`;
+    }
+    const bits = `(void*)(uintptr_t)(${this.raw(capture, depth)})`;
     // A buffer is one value and its length is another: the block carries the
     // length beside the pointer, so the function that enters the closure is
     // handed both.

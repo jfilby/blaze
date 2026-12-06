@@ -679,12 +679,17 @@ test("a closure keeps a captured dynamic handle", async () => {
     "  const read = (): number => values.get(`a`) ?? 0;",
     "  return read();",
     "}",
-    "console.log(make());",
+    "function makeAny(): number {",
+    "  const value: any = { n: 5 };",
+    "  const read = (): number => value.n;",
+    "  return read();",
+    "}",
+    "console.log(make(), makeAny());",
     "",
   ].join("\n");
   for (const backend of ["c", "machine"] as const) {
     const output = await agreesWithNode(source, {}, backend);
-    assert.equal(output.trim(), "7", `the ${backend} backend keeps the captured map`);
+    assert.equal(output.trim(), "7 5", `the ${backend} backend keeps the captured handle`);
   }
 });
 
