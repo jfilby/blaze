@@ -360,11 +360,13 @@ The native build now advances through the module graph. Its `ModuleAnalysis`
 fields cross the dynamic bridge as the pointers their declaration names, and
 `readModuleGraph` no longer reads a handle where it expects a class table.
 
-The smallest project now reaches `ProgramParser`, which refuses
-`console.log(3)` with `expected ")" near "3"`: the number argument is not read
-even though the token block carries a `number` token. The next slice is the
-program-body parser's value path for that argument. The three-stage build
-follows it.
+The smallest project now reads its body and reaches the contract phase. It
+stops in `ProgramLowering_statements`: the `frames` field is declared as a list
+of `BlockFrame` but grown through the dynamic array, whose elements are boxed
+handles; the next turn reads one of those words as the `BlockFrame` pointer it
+expects. The next slice is the typed append on a class field, so the list the
+frame stack grows holds the pointers its declaration names. The three-stage
+build follows it.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses two worker processes: three full compiler graphs exhaust this host's
