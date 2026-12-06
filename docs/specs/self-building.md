@@ -371,12 +371,14 @@ native compiler now reads the smallest project's body, validates its contract,
 resolves its semantic IR and enters the program-IR optimizer.
 
 It stops in `foldStatement`: a statement record a block still holds has already
-been released, and the registry names the reused memory as a buffer. The next
-slice is the lifetime of a list element appended to a block that outlives the
-loop turn — the push into an escaping list must retain the element, or the
-block must be allocated outside the loop's region, so the optimizer reads the
-record the source built rather than a released address. The three-stage build
-follows it.
+been released, and the registry names the reused memory as a buffer. The region
+pass now follows a block a callee builds into the places a call can leave it,
+so a turn that calls a function storing its own block into an object the caller
+holds keeps its storage fresh. The native compiler still reaches a released
+statement record; with the runtime's region rewind disabled the failure moves
+to the optimizer's closure walk, so the remaining lifetime site is a value
+written through a runtime setter (`blaze_rt_object_set_from_handle`) and the
+loops that still carry a region around it. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
