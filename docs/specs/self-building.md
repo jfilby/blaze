@@ -376,12 +376,14 @@ It stops in `foldStatement` on a statement's `ref<any>` value. The value is a
 numeric pointer to a block the registry now names as an array: the storage the
 statement's value was written into has been reused, so the field holds a
 pointer to something that is no longer the record. The region marks are gone
-from the `ProgramLowering` path, so this is ownership rather than a region: a
-dynamic field does not retain what it stores, and the next slice is retaining a
-value written into a statement's field (or typing that field as a named
-`SemanticValue` reference, whose stores own their value). The region pass
-already refuses a turn whose callee keeps a block it builds, including through a
-runtime setter. The three-stage build follows that.
+from the `ProgramLowering` path, so the storage is not freed by that loop; it
+is freed by a later region enter. A callee's marked loop rewinds the region
+slab to its base, and the blocks a caller allocated before the call share that
+slab; the runtime's nested-region guard only protects a caller that is itself
+inside a region. The next slice is a region whose base is scoped to the call —
+a rewind at a depth-zero enter may take only what that call has allocated, or
+the slab is sealed when its loop leaves — so a callee cannot free a block the
+caller still holds. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
