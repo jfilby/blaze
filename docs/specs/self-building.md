@@ -364,16 +364,27 @@ The smallest project now reads its body, reaches the contract phase and walks
 the program lowering. The frame stack grows the `BlockFrame` pointers its
 declaration names.
 
-It stops in `ProgramLowering_print`: a statement's `values` block is read as a
-list of `DraftValue` pointers, while the block a print statement holds carries
-words the lookup cannot follow. The next slice is that print-value block
-crossing, then the three-stage build.
+The print-value crossing is resolved. A dynamic list read at a list of named
+references is laid down as the pointers behind its words, and a statement list
+grown through a name that aliases a field is written back to the field. The
+native compiler now reads the smallest project's body, validates its contract,
+resolves its semantic IR and enters the program-IR optimizer.
+
+It stops in `foldStatement`: a statement record a block still holds has already
+been released, and the registry names the reused memory as a buffer. The next
+slice is the lifetime of a list element appended to a block that outlives the
+loop turn — the push into an escaping list must retain the element, or the
+block must be allocated outside the loop's region, so the optimizer reads the
+record the source built rather than a released address. The three-stage build
+follows it.
 
 The build generates the compiler's functions through the C emitter. Generation
-uses two worker processes: three full compiler graphs exhaust this host's
-memory and the kernel kills a worker. Workers write only their per-function
-artifacts and spools; the parent owns the shared runtime manifest, build
-records, linking and delivery.
+uses one worker process on this host: two full compiler graphs exhaust its
+memory and the kernel kills the build, so the parent generates in-process.
+Workers, where a host has the memory, write only their per-function artifacts
+and spools; the parent owns the shared runtime manifest, build records, linking
+and delivery. The permanent object cache keeps a rebuild cheap when only one
+function's C changed.
 
 `consoleReporter` still forces the C backend, so every function is compiled by
 `gcc` one at a time. The fixed-point test (`test/fixed-point.test.ts`) is opt-in
