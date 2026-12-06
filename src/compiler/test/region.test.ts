@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { markRegionLoops, refusalFor } from "../semantics/region.ts";
 import { semanticFunctionProblems } from "../semantics/ir-validate.ts";
-import { typeText } from "../core/semantic-ir.ts";
+import { TEXT, VOID, typeText } from "../core/semantic-ir.ts";
 import type { TypeExpr } from "../core/types.ts";
 import type {
   SemanticFunction,
@@ -219,6 +219,44 @@ test("a turn that hands back a reference it read out of what it was given may no
   };
   const fn = functionWith(countedLoop([bind("tree", node()), bind("kept", callValue("firstChild", [{ k: "local", type: REF, name: "tree" }]))]));
   markRegionLoops(fn.entry, new Map([["firstChild", field]]));
+  assert.equal(onlyLoop(fn).region, undefined);
+});
+
+test("a turn that calls a function which writes what it built through a setter may not", () => {
+  // The callee builds a value and hands it to the runtime's field setter. The
+  // setter writes it into the object the callee found, so the value outlives
+  // the call even though no `storeField` statement was written for it.
+  const keeper = reader("keeper", "self");
+  const setter: SemanticValue = {
+    k: "call",
+    type: VOID,
+    call: {
+      callee: "blaze_rt_object_set_from_handle",
+      signature: { name: "blaze_rt_object_set_from_handle", symbol: "blaze_rt_object_set_from_handle", params: [], returns: "void" },
+      args: [
+        { k: "local", type: REF, name: "self" },
+        { k: "const", type: TEXT, text: "\"inner\"" },
+        { k: "local", type: REF, name: "made" },
+      ],
+      argTypes: [],
+      returns: VOID,
+      effects: [],
+      ownership: "none",
+      retain: false,
+      builtin: true,
+    },
+  };
+  keeper.entry = {
+    id: "entry",
+    statements: [
+      { k: "let", line: 1, slot: { kind: "object", name: "made", mutable: false, type: REF }, value: node() },
+      { k: "call", line: 2, call: setter.call },
+    ],
+    releases: [],
+    terminator: { k: "return", value: null },
+  };
+  const fn = functionWith(countedLoop([bind("sum", callValue("keeper"))]));
+  markRegionLoops(fn.entry, new Map([["keeper", keeper]]));
   assert.equal(onlyLoop(fn).region, undefined);
 });
 
