@@ -356,12 +356,15 @@ the scanner wrote. The parser's token list is a list of the `Token` layout, not
 an unshaped handle, and `values[values.length] = value` grows it the way the
 source does.
 
-The native build now advances through the module graph and stops in
-`readModuleGraph`: the `ModuleAnalysis` literal is laid out with `classes` as
-an unshaped handle, while the graph reads the same offset as a
-`ClassTable` pointer. The next slice is to lay an object literal's fields out
-at the declaration its annotation names, so the value written is the pointer
-the reader expects. The three-stage build follows that.
+The native build now advances through the module graph. Its `ModuleAnalysis`
+fields cross the dynamic bridge as the pointers their declaration names, and
+`readModuleGraph` no longer reads a handle where it expects a class table.
+
+The smallest project now reaches `ProgramParser`, which refuses
+`console.log(3)` with `expected ")" near "3"`: the number argument is not read
+even though the token block carries a `number` token. The next slice is the
+program-body parser's value path for that argument. The three-stage build
+follows it.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses two worker processes: three full compiler graphs exhaust this host's
