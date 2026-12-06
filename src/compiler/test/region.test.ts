@@ -222,6 +222,25 @@ test("a turn that hands back a reference it read out of what it was given may no
   assert.equal(onlyLoop(fn).region, undefined);
 });
 
+test("a turn that calls a function which stores a block it built may not", () => {
+  // The callee builds a block and stores it into a field of the object it was
+  // given. The block was taken from the caller's region, so the caller cannot
+  // rewind its turn over what the call left behind.
+  const keeper = reader("keeper", "self");
+  keeper.entry = {
+    id: "entry",
+    statements: [
+      { k: "let", line: 1, slot: { kind: "object", name: "made", mutable: false, type: REF }, value: node() },
+      { k: "storeField", line: 2, object: { k: "local", type: REF, name: "self" }, layout: "Node", field: "inner", value: { k: "local", type: REF, name: "made" } },
+    ],
+    releases: [],
+    terminator: { k: "return", value: null },
+  };
+  const fn = functionWith(countedLoop([bind("sum", callValue("keeper"))]));
+  markRegionLoops(fn.entry, new Map([["keeper", keeper]]));
+  assert.equal(onlyLoop(fn).region, undefined);
+});
+
 test("a turn that hands what it built to a function that keeps it may not", () => {
   // The callee writes what it was given into a name it found, which is
   // somewhere the caller can still be holding the block.

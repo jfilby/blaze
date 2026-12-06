@@ -253,6 +253,8 @@ interface Reach {
   readonly makes: Map<string, boolean>;
   /** What each callee was found to keep, kept so a shared callee is read once. */
   readonly keeps: Map<string, boolean>;
+  /** Whether each callee keeps a block it builds itself, read once. */
+  readonly keepsBuilt: Map<string, boolean>;
 }
 
 /**
@@ -267,7 +269,7 @@ export function refusalFor(loop: SemanticLoop, callees: Callees = new Map()): Re
   if (String(fieldOf(loop, "kind")) === "while" || String(fieldOf(loop, "kind")) === "doWhile") {
     return "a turn of a loop that may run any number of times cannot promise what the turn after it still wants";
   }
-  return bodyRefusal(fieldOf(loop, "body") as SemanticBlock, { callees, reading: new Set(), makes: new Map(), keeps: new Map() });
+  return bodyRefusal(fieldOf(loop, "body") as SemanticBlock, { callees, reading: new Set(), makes: new Map(), keeps: new Map(), keepsBuilt: new Map() });
 }
 
 /**
@@ -328,6 +330,12 @@ function statementRefusal(
         if (storesRegionBlock(argument, held, reach) && !calleeKeepsNothing(String(fieldOf(call, "callee")), reach)) {
           refused = "the turn hands something it allocated to a function that keeps what it is given";
         }
+      }
+      // The callee may build a block of its own and put it where the caller
+      // still reads it. That block was taken from this turn's region, so a
+      // rewind at the top of the next turn writes over what the call kept.
+      if (refused === null && calleeKeepsBuilt(String(fieldOf(call, "callee")), reach)) {
+        refused = "the turn calls a function that stores a block it builds outside the turn";
       }
     });
     if (refused !== null) return refused;
@@ -551,6 +559,74 @@ function calleeKeepsNothing(name: string, reach: Reach): boolean {
 }
 
 /**
+ * Whether a function stores a block it builds itself somewhere the caller still
+ * reads once the call has returned.
+ *
+ * A block built in a call comes from the caller's region while the caller has
+ * one open, so a function that keeps one past the call is the same escape as a
+ * function that keeps an argument. The answer follows the names the body binds
+ * and the call results it stores, at the places a write can leave the function.
+ */
+function calleeKeepsBuilt(name: string, reach: Reach): boolean {
+  const known: boolean | undefined = reach.keepsBuilt.get(name);
+  if (known !== undefined) return known;
+  const callee = reach.callees.get(name);
+  if (callee === undefined) return false;
+  if (reach.reading.has(name)) return false;
+  reach.reading.add(name);
+  const declared = new Set<string>();
+  const built = new Set<string>();
+  let keeps = false;
+  for (const block of blocksWithin(fieldOf(callee, "entry") as SemanticBlock)) {
+    for (const statement of fieldOf(block, "statements")) {
+      if (keeps) break;
+      const value = fieldOf(statement, "value") as SemanticValue | undefined;
+      // A call handed a block this body built hands it on to whoever the call
+      // is: a runtime setter writes it into an object the caller still holds,
+      // and a body that calls one keeps what it built past the call.
+      for (const one of statementValues(statement)) {
+        walkValues(one, (inner) => {
+          if (keeps || inner.k !== "call") return;
+          const call = fieldOf(inner, "call");
+          const args = fieldOf(call, "args") as SemanticValue[];
+          if (args.some((argument) => ownsRegionBlock(argument, built, reach)) &&
+              !calleeKeepsNothing(String(fieldOf(call, "callee")), reach)) keeps = true;
+        });
+      }
+      if (keeps) break;
+      if (statement.k === "let") {
+        const held = String(fieldOf(statement, "slot").name);
+        declared.add(held);
+        if (value !== undefined && ownsRegionBlock(value, built, reach)) built.add(held);
+        continue;
+      }
+      if (value !== undefined && statement.k === "set") {
+        const held = String(fieldOf(statement, "name"));
+        if (ownsRegionBlock(value, built, reach)) {
+          if (!declared.has(held)) keeps = true;
+          else built.add(held);
+        }
+        continue;
+      }
+      if (statement.k === "setElement" || statement.k === "fill") {
+        const buffer = fieldOf(statement, "buffer") as SemanticValue;
+        if (value !== undefined && ownsRegionBlock(value, built, reach) && !ownsRegionBlock(buffer, built, reach)) keeps = true;
+        continue;
+      }
+      if (statement.k === "storeField") {
+        const object = fieldOf(statement, "object") as SemanticValue;
+        if (value !== undefined && ownsRegionBlock(value, built, reach) && !ownsRegionBlock(object, built, reach)) keeps = true;
+        continue;
+      }
+      if (statement.k === "retain" && value !== undefined && ownsRegionBlock(value, built, reach)) keeps = true;
+    }
+  }
+  reach.reading.delete(name);
+  reach.keepsBuilt.set(name, keeps);
+  return keeps;
+}
+
+/**
  * Whether a function puts anything it was handed somewhere that outlives the
  * call.
  *
@@ -564,6 +640,10 @@ function keepsWhatItIsGiven(callee: SemanticFunction, reach: Reach): boolean {
   // with the call unless it is handed back, which is read below.
   const given = new Set<string>((fieldOf(callee, "params") as readonly { readonly name: string }[]).map((param) => String(fieldOf(param, "name"))));
   const declared = new Set<string>();
+  // The names of the function that hold a block it built itself. Such a block
+  // dies with the call unless it is put somewhere the caller still holds, and
+  // a function that puts one into an object it found keeps it past the call.
+  const built = new Set<string>();
   const holdsGiven = (value: SemanticValue): boolean => {
     let found = false;
     walkValues(value, (inner) => {
@@ -603,6 +683,7 @@ function keepsWhatItIsGiven(callee: SemanticFunction, reach: Reach): boolean {
         // nothing, and the loop above it was marked for a reuse that would
         // write over a block the caller still holds.
         if (holdsGiven(fieldOf(statement, "value"))) given.add(fieldOf(statement, "slot").name);
+        if (ownsRegionBlock(fieldOf(statement, "value"), built, reach)) built.add(fieldOf(statement, "slot").name);
         // The hand-off below is read here as well. The `continue` used to skip
         // it, and the comment above it named this very form.
         if (handsOn(fieldOf(statement, "value"))) return true;
@@ -612,14 +693,21 @@ function keepsWhatItIsGiven(callee: SemanticFunction, reach: Reach): boolean {
         if (handsOn(value)) return true;
       }
       switch (statement.k) {
-        case "set":
+        case "set": {
           // A name of its own is as safe as anything else; a name it found is
           // somewhere the caller can still be holding the block it was given.
-          if (!declared.has(String(fieldOf(statement, "name"))) && holdsGiven(fieldOf(statement, "value"))) return true;
+          const name = String(fieldOf(statement, "name"));
+          const value = fieldOf(statement, "value") as SemanticValue;
+          const keeps = holdsGiven(value) || ownsRegionBlock(value, built, reach);
+          if (!declared.has(name) && keeps) return true;
+          if (declared.has(name) && ownsRegionBlock(value, built, reach)) built.add(name);
           break;
+        }
         case "setElement":
         case "fill":
           if (!declared.has(String(fieldOf(statement, "buffer"))) && holdsGiven(fieldOf(statement, "value"))) return true;
+          if (ownsRegionBlock(fieldOf(statement, "value"), built, reach) &&
+              !ownsRegionBlock(fieldOf(statement, "buffer") as SemanticValue, built, reach)) return true;
           break;
         case "storeField":
           // Writing into an object it was given puts the block where the owner
@@ -628,6 +716,11 @@ function keepsWhatItIsGiven(callee: SemanticFunction, reach: Reach): boolean {
           // this very statement is the function's own.
           if (holdsGiven(fieldOf(statement, "object") as SemanticValue)) return true;
           if (holdsGiven(fieldOf(statement, "value")) && String(fieldOf(fieldOf(statement, "object"), "k")) !== "newObject") return true;
+          // A block the function built and stored into an object it found is
+          // just as much kept: `block.statements = grown` leaves the new block
+          // where the caller's object still reads it after the call.
+          if (ownsRegionBlock(fieldOf(statement, "value"), built, reach) &&
+              !ownsRegionBlock(fieldOf(statement, "object") as SemanticValue, built, reach)) return true;
           break;
         case "retain":
           if (holdsGiven(fieldOf(statement, "value") as SemanticValue)) return true;
