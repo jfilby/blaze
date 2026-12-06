@@ -1600,6 +1600,13 @@ proc blaze_rt_dict_values*(dictValue: BlazeValue): ptr float64 {.exportc, cdecl.
       values[position] = blazeDynValues[at].entries[position][1]
   cast[ptr float64](values)
 
+proc blaze_rt_dict_values_pointers*(handle: float64): ptr float64 {.exportc, cdecl.} =
+  ## The values of a dynamic list as the block of entries the adapter holds.
+  ## The C runtime carries the pointers behind handle words; the adapter's
+  ## entries are the words themselves, so the block it lays down is the one
+  ## its dictionary read answers.
+  blaze_rt_dict_values(blazeValueFromDynamic(handle))
+
 proc blaze_rt_dict_set*(dictValue: BlazeValue, key: cstring, value: float64): float64 {.exportc, cdecl.} =
   let dict = blazeDynamicFromValue(dictValue)
   ## A value written under a key, and the dictionary handed back. A key the

@@ -19,9 +19,11 @@ verifyProgram = false
 # generated C and its compile flags, not the review fingerprint, so a frontend
 # or IR edit reuses every function whose object did not change.
 objectCache = true
-# Two workers keep the parent and both full compiler graphs inside the host's
-# memory; a third graph swaps and the kernel kills a worker.
-workerProcesses = 2
+# One worker keeps the parent and the compiler graph inside the host's memory.
+# Two full graphs have been killed by the kernel on this host, so generation
+# runs in the parent; the permanent object cache is what makes the next build
+# cheap when only one function's C changed.
+workerProcesses = 1
 
 # The build has four cores; code generation is independent per function.
 [generation]

@@ -4764,9 +4764,15 @@ ${guarded ? '  if (header->references > 1) blaze_rt_refuse("a block that is resi
      needs still gets at least twice the block it had, so the next append of a
      similar size is free. */
   size_t wanted = header->capacity + header->capacity / 2 + 16;
+  // A list that grows keeps being a list. The block moves, and the address the
+  // registry remembered was the old one: a read of the grown block through the
+  // dynamic bridge would find no entry and take its address for a number.
+  const uint32_t oldSlot = blaze_pointer_find(pointer);
+  const int wasArray = oldSlot != 0 && blaze_rt_registry[oldSlot - 1].kind == BLAZE_HANDLE_ARRAY;
   void* grown = blaze_rt_block(bytes < wanted ? wanted : bytes, header->alignment, 1);
   memcpy(grown, pointer, header->length);
   blaze_rt_release(pointer);
+  if (grown != NULL && wasArray) blaze_pointer_array(grown, bytes, BLAZE_ENTRY_OWNED);
   return grown;
 }
 
@@ -5372,7 +5378,12 @@ void blaze_rt_object_describe(void* object, const char* descriptor) {
     slot = blaze_value_index(&handle);
     blaze_pointer_remember(object, slot);
   }
-  blaze_rt_registry[slot - 1].descriptor = descriptor;
+  blaze_rt_entry* entry = &blaze_rt_registry[slot - 1];
+  // A value registered by an address before it was described is the record the
+  // descriptor now names: a buffer handle that answers a record's fields would
+  // otherwise be refused by every read of one.
+  if (entry->kind != BLAZE_HANDLE_RECORD) entry->kind = BLAZE_HANDLE_RECORD;
+  entry->descriptor = descriptor;
 }
 
 double blaze_rt_object_has_field(const void* object, const char* field) {
@@ -5644,6 +5655,19 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
   if (dictValue.tag == BLAZE_VALUE_HANDLE && dictValue.kind == BLAZE_HANDLE_NUMBER &&
       payload >= 4096 && payload <= 0x00007fffffffffffULL && (payload % 8) == 0) {
     return (double*)(uintptr_t)payload;
+  }
+  /* A compiled block a record field holds may reach the dynamic bridge as the
+     address itself, tagged as the number its bits are. The header in front of
+     it says whether the address is a block; one that is is remembered as the
+     list it is, so every read after the first finds the entry it expects. */
+  if (dictValue.tag == BLAZE_VALUE_NUMBER &&
+      payload >= 0x100000ULL && payload <= 0x00007fffffffffffULL && (payload % 8) == 0) {
+    void* candidate = (void*)(uintptr_t)payload;
+    const blaze_rt_header* block = (const blaze_rt_header*)((char*)candidate - BLAZE_RT_HEADER_SIZE);
+    if (block->magic == BLAZE_RT_MAGIC) {
+      blaze_pointer_array(candidate, block->length, BLAZE_ENTRY_EXTERNAL);
+      return (double*)(uintptr_t)candidate;
+    }
   }
   /* A value the runtime boxes as an array holds each element as the dynamic
      word it is. A read at a compiled list type wants the block those words
@@ -7162,9 +7186,14 @@ BlazeValue blaze_value_from_text(const char* text) {
 double blaze_value_ref(void* pointer) {
   if (pointer == NULL) return 0.0;
   if (blaze_pointer_find(pointer) == 0) {
-    const uint64_t length = blaze_rt_header_of(pointer)->length;
-    BlazeValue handle = blaze_registry_register(BLAZE_HANDLE_BUFFER, pointer, length, BLAZE_ENTRY_EXTERNAL);
+    const blaze_rt_header* header = blaze_rt_header_of(pointer);
+    // An address whose block carries a layout is the record it was laid out
+    // as; a field read of it asks the registry for a record and not for a
+    // buffer of bytes.
+    const uint32_t kind = header->descriptor != NULL ? BLAZE_HANDLE_RECORD : BLAZE_HANDLE_BUFFER;
+    BlazeValue handle = blaze_registry_register(kind, pointer, header->length, BLAZE_ENTRY_EXTERNAL);
     blaze_pointer_remember(pointer, blaze_value_index(&handle));
+    blaze_rt_registry[blaze_value_index(&handle) - 1].descriptor = header->descriptor;
   }
   return blaze_dynamic_from_value(blaze_pointer_value(pointer));
 }
