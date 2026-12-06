@@ -102,6 +102,29 @@ function countedLoop(bound: SemanticValue): SemanticBlock["statements"][number] 
   };
 }
 
+test("a folded do-while keeps the test after its body", () => {
+  // Folding the condition rebuilt the loop under the `while` kind, which runs
+  // the test before the first turn. The test of a do-while runs after the body.
+  const statement: SemanticBlock["statements"][number] = {
+    k: "loop", line: 2,
+    loop: {
+      kind: "doWhile",
+      condition: bin("add", constOf("1", I32), constOf("2", I32), I32),
+      header: "b1",
+      exit: "b2",
+      body: { id: "b2", releases: [], statements: [], terminator: { k: "jump", target: "b1", releases: [] } },
+    },
+  };
+  const fn = fnOf({
+    id: "entry",
+    releases: [],
+    statements: [statement],
+    terminator: { k: "return", value: constOf("0", I32) },
+  }, I32);
+  const after = optimizeSemanticFunction(fn).entry.statements.find((one) => one.k === "loop");
+  assert.ok(after !== undefined && after.loop.kind === "doWhile", "the loop is still a do-while");
+});
+
 test("a right shift by nothing keeps the conversion it is as well", () => {
   // `>>>` reads both of its sides as the unsigned 32 bit numbers the language
   // reads them as, so the shift is a conversion as well as a shift: `x >>> 0`

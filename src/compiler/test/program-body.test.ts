@@ -631,6 +631,17 @@ async function program(
   return { directory, binary: outcome.outputPath, build: outcome.build };
 }
 
+test("a number written as a call argument is the value it spells", async () => {
+  // The smallest program: `console.log(3)` is one call with one literal, and
+  // the literal is the argument rather than a token the call leaves behind.
+  const { directory, binary } = await program("console.log(3);\n");
+  const source = run("node", ["--experimental-strip-types", "main.ts"], { cwd: directory, timeoutMs: 60_000 });
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, source.stdout);
+  assert.equal(delivered.stdout, "3\n");
+});
+
 test("console.error writes its values to the error stream", async () => {
   // The values are written the way console.log writes them — a space between
   // and a line at the end — but on the stream the runtime reports failures on.

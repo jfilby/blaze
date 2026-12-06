@@ -2950,7 +2950,25 @@ class ProgramParser {
     if (!this.at(")")) {
       do {
         if (this.at(")")) break;
-        args.push(this.value());
+        // A written literal is the value it spells. Reading it through the
+        // expression grammar is the same answer, but a call argument is the
+        // place the native parser first meets a number: `console.log(3)` read
+        // the token as an argument and then refused the `)` it had not left.
+        const token = this.peek();
+        const after = this.peek(1);
+        const ends = after.text === "," || after.text === ")";
+        if (ends && token.kind === "number") {
+          this.next();
+          args.push({ k: "number", text: token.text });
+        } else if (ends && token.kind === "bigint") {
+          this.next();
+          args.push({ k: "whole", text: token.text });
+        } else if (ends && token.kind === "string") {
+          this.next();
+          args.push({ k: "text", parts: this.parts(token) });
+        } else {
+          args.push(this.value());
+        }
       } while (this.accept(","));
     }
     this.expect(")");

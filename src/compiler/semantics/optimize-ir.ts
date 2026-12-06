@@ -1528,7 +1528,9 @@ function foldLoop(loop: SemanticLoop): SemanticLoop {
   }
   const oldCondition = fieldOf(loop, "condition") as SemanticValue;
   const condition = foldSemanticValue(oldCondition);
-  return condition === oldCondition ? loop : { kind: "while", condition, header: String(fieldOf(loop, "header")), exit: String(fieldOf(loop, "exit")), body: fieldOf(loop, "body") as SemanticBlock };
+  // A do-while tests after its body runs; writing the folded condition under
+  // the while kind ran the test before the first turn and skipped the body.
+  return condition === oldCondition ? loop : { kind: loop.kind, condition, header: String(fieldOf(loop, "header")), exit: String(fieldOf(loop, "exit")), body: fieldOf(loop, "body") as SemanticBlock };
 }
 
 /* -------------------------------------------------------------------------- */
