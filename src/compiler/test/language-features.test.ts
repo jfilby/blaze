@@ -713,6 +713,37 @@ test("a list read through a name still grows the field it came from", async () =
   }
 });
 
+test("a callback inside a callback keeps the enclosing parameter and its answer", async () => {
+  // The inner callback reads `held`, a parameter of `check`, while a module
+  // value of the same spelling exists. It also answers a boolean from a call:
+  // the callback is not the void walker around it, and its name is the
+  // parameter rather than the module getter.
+  const source = [
+    "function owns(value: number, held: Set<string>): boolean {",
+    "  return held.has(String(value));",
+    "}",
+    "function walk(values: number[], fn: (value: number) => void): void {",
+    "  for (const value of values) fn(value);",
+    "}",
+    "function check(values: number[], held: Set<string>): boolean {",
+    "  let keeps = false;",
+    "  walk(values, (inner) => {",
+    "    if (keeps) return;",
+    "    if (values.some((argument) => owns(argument, held))) keeps = true;",
+    "  });",
+    "  return keeps;",
+    "}",
+    "const held = new Set<string>();",
+    "held.add(`1`);",
+    "console.log(check([1, 2], held), check([2, 3], held));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "true false", `the ${backend} backend keeps the enclosing parameter and the callback's answer`);
+  }
+});
+
 test("a closure keeps a captured dynamic handle", async () => {
   // A map is a dynamic handle. The closure carries the handle's word; boxing
   // that word again as a buffer gave the closure a value the map was not.

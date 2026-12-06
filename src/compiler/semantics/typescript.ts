@@ -16104,6 +16104,12 @@ class TypeScriptParser {
     if (this.arrowAt() === null) return read();
     const savedHint = this.arrowParameters;
     const savedPending = this.pendingArrow;
+    // A callback hint names the parameters of the arrow at the cursor and
+    // nothing about what it answers. A function-shaped parameter names both,
+    // and is the expected shape the arrow is read at.
+    const savedExpected = this.expectedShape;
+    if (shape !== null && shape.kind === "function") this.expectedShape = shape;
+    else if (callback !== null) this.expectedShape = null;
     // A parameter declared as a function is a signature, and the arrow written
     // at it is read against the parameters and result that signature states:
     // `walkValues(value, (one) => ...)` hands `one` the type the declaration
@@ -16123,6 +16129,7 @@ class TypeScriptParser {
     } finally {
       this.arrowParameters = savedHint;
       this.pendingArrow = savedPending;
+      this.expectedShape = savedExpected;
     }
   }
 
@@ -16628,7 +16635,10 @@ class TypeScriptParser {
     const savedLoops = this.loops;
     const savedTargets = this.breakTargets;
     this.valueTypes = new Map(savedTypes);
-    this.parameterNames = new Set();
+    // The parameters of the functions around this arrow are still names of
+    // this body: a module value spelled like one of them is the parameter, not
+    // the getter the module offers for its own value.
+    this.parameterNames = new Set(savedParameterNames);
     this.declaredValues = new Map(savedDeclaredValues);
     this.valueShapes = new Map(savedShapes);
     this.valueClasses = new Map(savedClasses);
