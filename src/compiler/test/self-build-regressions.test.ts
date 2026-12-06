@@ -655,6 +655,27 @@ test("a block refuses a name it declares twice", () => {
   );
 });
 
+test("an indexed access type names the field's declaration", () => {
+  // `value as Analysis["classes"]` names the type the declaration gives the
+  // field. The cast used to read as an unshaped handle, and the literal was
+  // laid out with a handle where the reader expected the class table pointer.
+  const source = [
+    "interface ClassTable { names: string[] }",
+    "interface Analysis { path: string; classes?: ClassTable }",
+    "function make(table: unknown): Analysis {",
+    "  return { path: `x`, classes: table as Analysis[\"classes\"] };",
+    "}",
+    "function main(): void { console.log(make({ names: [] }).path); }",
+    "main();",
+    "",
+  ].join("\n");
+  const program = programOf("typescript", { "1.ts": source }, "1.ts");
+  const objects = program.files[0]?.functions["make"]?.definition.objects ?? {};
+  const layout = Object.values(objects).find((one) => (one.fields ?? []).some((field) => field.name === "classes"));
+  const field = (layout?.fields ?? []).find((one) => one.name === "classes");
+  assert.match(String(field?.type), /^ref<ClassTable/, "the field is the class table pointer");
+});
+
 test("a class list of records names the element's layout", () => {
   // `Token[]` is a list whose element the `Token` declaration lays out. The
   // list shape carries no name of its own, so reading it through the shape

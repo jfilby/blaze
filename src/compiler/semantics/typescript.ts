@@ -4564,6 +4564,47 @@ class TypeScriptParser {
     return (fieldOf(this.classTable, "names") as Set<string>).has(typeName) ? typeName : null;
   }
 
+  /**
+   * The type one field of a declaration names, for `T["field"]`.
+   *
+   * An indexed access names the type the declaration gives that field. The
+   * field's own declaration is the one the layout pass will lay the value out
+   * at, so the type is read from it rather than left as the unshaped handle an
+   * unresolved annotation would become.
+   */
+  private indexedAccessType(ownerName: string, fieldName: string): TypeExpr | null {
+    try {
+      const shape = resolveTypeName(this.typeTable, ownerName);
+      if (shape.kind === "record") {
+        const field = (fieldOf(shape, "fields") as Map<string, ResolvedField>).get(fieldName);
+        if (field !== undefined) return this.typeExprOfShape(fieldOf(field, "type") as ResolvedType);
+      }
+    } catch {
+      // The declaration may be one the link holds rather than one this table
+      // can expand; the text below reads the field it wrote.
+    }
+    // A declaration the link has not expanded yet still names its field's
+    // written type. The layout the field belongs to is named by the table the
+    // declaration was written in, so the answer keeps that stem.
+    const declarations = fieldOf(this.typeTable, "declarations") as Map<string, TypeDecl>;
+    const imported = fieldOfOptional(this.typeTable, "imported") as Map<string, TypeDecl> | undefined;
+    const declaration = declarations.get(ownerName) ?? imported?.get(ownerName);
+    if (declaration === undefined) {
+      // The declaration may be an import the graph has not bound yet: the
+      // file is read again once it is, and this field is read then.
+      this.notePendingType(ownerName);
+      return null;
+    }
+    const field = (fieldOf(declaration, "fields") as Map<string, TypeField>).get(fieldName);
+    if (field === undefined) return null;
+    const written = String(fieldOf(field, "typeName")).trim();
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(written)) {
+      const stem = String(fieldOf(fieldOf(declaration, "scope"), "stem") ?? "");
+      return { kind: "ref", of: null, name: `${written}__${stem}` };
+    }
+    return this.typeForName(written, Number(fieldOf(field, "line")));
+  }
+
   /** A type annotation, where a class is a reference the layout pass settles. */
   private typeForName(typeName: string, line: number): TypeExpr {
     if (typeName === "void") return NOTHING;
@@ -4571,6 +4612,11 @@ class TypeScriptParser {
     // and the contract has no spelling for the modifier.
     const text = typeName.trim().replace(/^readonly(?![A-Za-z0-9_$])\s*/, "");
     if (text === "any") return ANY_TYPE;
+    const indexed = /^([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*["']([^"']+)["']\s*\]$/.exec(text);
+    if (indexed !== null) {
+      const held = this.indexedAccessType(indexed[1] as string, indexed[2] as string);
+      if (held !== null) return held;
+    }
     if (text === "bigint" && this.wideBigint) return parseType("u256");
     // An interface, an alias and an imported type name are read by the type
     // table before the text is treated as an unknown name: what a contract can
@@ -8680,6 +8726,15 @@ class TypeScriptParser {
     // already the one its declaration states.
     while (this.tokens[from]?.text === "readonly") from += 1;
     if (from >= end) return ANY_TYPE;
+    // `T["field"]` is the type the declaration gives that field.
+    if (end - from === 4 &&
+        this.tokens[from]?.kind === "ident" &&
+        this.tokens[from + 1]?.text === "[" &&
+        this.tokens[from + 2]?.kind === "string" &&
+        this.tokens[from + 3]?.text === "]") {
+      const held = this.indexedAccessType(String(fieldOf(this.tokens[from], "text")), String(fieldOf(this.tokens[from + 2], "text")));
+      if (held !== null) return held;
+    }
     // A name the file or its imports declare as a type is read by the type
     // table: an alias is the type it names, and an interface is the fields the
     // member chain after it reads. A class is the reference it already was.
@@ -22704,11 +22759,21 @@ class TypeScriptParser {
         // the value the record names.
         const declared = (fieldOfOptional(expected, "fields") as Map<string, ResolvedField>)?.get(name);
         const index = declared === undefined && expected !== null && expected.index !== null ? expected.index : null;
-        const value = declared !== undefined
+        let value = declared !== undefined
           ? this.readAt(this.typeExprOfShape(declared.type), () => this.readExpression(), this.shapeForRead(declared.type))
           : index !== null
             ? this.readAt(this.typeExprOfShape(index), () => this.readExpression(), this.shapeForRead(index))
             : this.readExpression();
+        // A field the declaration types as a named reference is the pointer
+        // that reference names. The value may cross the dynamic bridge as a
+        // handle — `fieldOf(parser, "classTable")` does — and the literal's
+        // layout has to hold the pointer the reader of the field will load.
+        const heldType = this.valueTypeOf(value);
+        if (heldType.kind === "ref" && heldType.name !== undefined) {
+          const converted: Expression = { k: "call", name: "blaze_rt_pointer_or_handle", args: [value], returns: heldType };
+          this.expressionTypes.set(converted, heldType);
+          value = converted;
+        }
         put(name, value);
       } else if (key.kind === "ident") {
         // `{ line }` is `{ line: line }`: the field is named by the name the

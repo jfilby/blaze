@@ -598,6 +598,29 @@ test("a list field read through a dynamic bridge is the block it holds", async (
   }
 });
 
+test("a record field read through the dynamic bridge is the record", async () => {
+  // The field is written through a dynamic layout and read at the record the
+  // cast names: the handle the field carries is the pointer the reader loads.
+  const source = [
+    "function fieldOf(value: unknown, key: string): unknown {",
+    "  return (value as Record<string, unknown>)[key];",
+    "}",
+    "class Box { value: number = 7; }",
+    "class Holder { box: Box = new Box(); }",
+    "function read(): number {",
+    "  const holder = new Holder();",
+    "  const box = fieldOf(holder, `box`) as Box;",
+    "  return box.value;",
+    "}",
+    "console.log(read());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "7", `the ${backend} backend reads the record field`);
+  }
+});
+
 test("a dynamic array of records is read as the records it holds", async () => {
   // An untyped list field grows through the runtime's dynamic array, which
   // boxes each record as a handle. A cast to a record list reads the block of

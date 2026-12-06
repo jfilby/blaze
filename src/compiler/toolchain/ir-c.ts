@@ -2643,6 +2643,14 @@ class FunctionEmitter {
           }
           return `({ ${wide} ${out}; ${RUNTIME_NAME}_u256_from_u64(&${out}, (uint64_t)(((struct ${layout}*)(uintptr_t)(${object}))->${member})); ${out}; })`;
         }
+        // A named reference is the pointer it names. The field may have been
+        // written through a dynamic layout, which carries the registry handle
+        // instead: the bridge answers the pointer for a record handle and the
+        // word itself for a pointer, so the read is the same field either way.
+        if (String(fieldOf(read,"kind")) === "ref" && fieldOf(read,"of") === null && fieldOf(read,"name") !== undefined) {
+          const word = this.temporary("blaze_ref_word");
+          return `({ double ${word}; memcpy(&${word}, &((struct ${layout}*)(uintptr_t)(${object}))->${member}, sizeof ${word}); (${declaredType(read)})(uintptr_t)${RUNTIME_NAME}_pointer_or_handle(${word}); })`;
+        }
         return `((struct ${layout}*)(uintptr_t)(${object}))->${member}`;
       }
       case "global": {
