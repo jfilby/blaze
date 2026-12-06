@@ -372,18 +372,19 @@ resolves its semantic IR and enters the program-IR optimizer. It also compiles
 its own region analysis: a nested callback keeps the enclosing parameters and
 answers its own result rather than inheriting the void of the walker around it.
 
-It stops in `foldStatement` on a statement's `ref<any>` value. The value is a
-numeric pointer to a block the registry now names as an array: the storage the
-statement's value was written into has been reused, so the field holds a
-pointer to something that is no longer the record. The region marks are gone
-from the `ProgramLowering` path, so the storage is not freed by that loop; it
-is freed by a later region enter. A callee's marked loop rewinds the region
-slab to its base, and the blocks a caller allocated before the call share that
-slab; the runtime's nested-region guard only protects a caller that is itself
-inside a region. The next slice is a region whose base is scoped to the call —
-a rewind at a depth-zero enter may take only what that call has allocated, or
-the slab is sealed when its loop leaves — so a callee cannot free a block the
-caller still holds. The three-stage build follows that.
+The region service now names a base by the loop's enter call site: a loop's
+next turn rewinds the base it set, while a different loop or a call into
+another function starts a base at the current cursor. A callee can no longer
+free a block the caller allocated before the call. The runtime probe opens two
+regions from two functions and checks that the first function's block survives
+the second's rewind.
+
+This passed `foldStatement`. The native compiler now reaches the optimizer's
+value walk and stops in `__closure_optimize_ir_22`, a `walkSemanticValue`
+visitor that reads a child as a semantic value and finds something else. The
+next slice is that walk's children: a text part or a closure capture read
+through a dynamic list reaches the visitor as a word it loads as a record. The
+three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
