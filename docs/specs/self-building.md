@@ -365,9 +365,9 @@ the program lowering. The frame stack grows the `BlockFrame` pointers its
 declaration names.
 
 It stops in `ProgramLowering_print`: a statement's `values` block is read as a
-list of `DraftValue` pointers, while the block a print statement holds was
-grown with boxed handles. The next slice is that list crossing, then the
-three-stage build.
+list of `DraftValue` pointers, while the block a print statement holds carries
+words the lookup cannot follow. The next slice is that print-value block
+crossing, then the three-stage build.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses two worker processes: three full compiler graphs exhaust this host's
