@@ -819,7 +819,7 @@ class FunctionBody {
           const handle = written.type.kind === "ref"
             ? fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [written], F64), "value") as SemanticValue
             : written;
-          const listed = fieldOfValue(this.runtimeCall("blaze_rt_dict_values_from_handle", [handle], ANY_REF), "value") as SemanticValue;
+          const listed = fieldOfValue(this.runtimeCall(this.valuesReader(slot), [handle], ANY_REF), "value") as SemanticValue;
           written = { ...listed, type: slot } as SemanticValue;
         }
         // A wide number has no compound operator a backend can write, and a
@@ -2851,6 +2851,21 @@ class FunctionBody {
   }
 
   /** A runtime call of one builtin, kept for what it does or read for what it answers. */
+  /**
+   * The runtime read that lays a dynamic list down at the element the target
+   * list holds. A list of named references holds pointers, so each word is the
+   * pointer behind the handle it names; a list of numbers or texts holds the
+   * words themselves, which the dynamic read already answers.
+   */
+  private valuesReader(type: SemanticType): string {
+    const element = type.kind === "slice" || type.kind === "array"
+      ? fieldOfValue(type, "of") as SemanticType | undefined
+      : undefined;
+    return element !== undefined && element.kind === "ref" && element.name !== undefined
+      ? "blaze_rt_dict_values_pointers"
+      : "blaze_rt_dict_values_from_handle";
+  }
+
   private runtimeCall(name: string, args: readonly SemanticValue[], returns: SemanticType): Typed {
     const builtin = builtinFor(name) as BuiltinSignature;
     const call = this.semanticCall(
@@ -3635,7 +3650,7 @@ class FunctionBody {
       const handle = dynamic
         ? fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue
         : value;
-      const listed = fieldOfValue(this.runtimeCall("blaze_rt_dict_values_from_handle", [handle], ANY_REF), "value") as SemanticValue;
+      const listed = fieldOfValue(this.runtimeCall(this.valuesReader(type), [handle], ANY_REF), "value") as SemanticValue;
       return { ...listed, type } as SemanticValue;
     }
     if (isNumber(type) && !isWideType(type) && !isNumber(from)) return this.asNumber(value);

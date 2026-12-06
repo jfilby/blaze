@@ -4194,6 +4194,13 @@ class TypeScriptParser {
    * function the first wrote.
    */
   private collectHelpers = new Map<string, { name: string; returns: TypeExpr }>();
+  /**
+   * The field a name was declared from. A list is a block a push replaces, and
+   * `const statements = fieldOf(block, "statements"); statements.push(x)` names
+   * the field's list: the grown block is written back to the field as well as
+   * to the name, which is what the source's shared array does.
+   */
+  private readonly listAliases = new Map<string, { base: string; field: string }>();
   /** The suffix the next collection helper takes, so each is a name of its own. */
   private collectCount = 0;
 
@@ -9633,6 +9640,21 @@ class TypeScriptParser {
         declaredType = ANY_TYPE;
       }
       this.valueTypes.set(name.text, declaredType ?? asserted ?? initType);
+      // The field this name was read from, where the name is a short spelling
+      // of a list a field holds: a push through the name grows the field too.
+      const aliasBase = init.k === "member" && init.base.k === "ident"
+        ? { base: init.base.name === "this" && this.currentClass !== null ? this.selfName : init.base.name, field: init.field }
+        : init.k === "call" && (init.name === "fieldOf" || init.name.endsWith("__fieldOf")) && (fieldOf(init, "args") as Expression[]).length === 2
+          ? (() => {
+              const args = fieldOf(init, "args") as Expression[];
+              const owner = args[0] as Expression;
+              const key = textValue(args[1] as Expression);
+              return key !== null && owner.k === "ident" ? { base: owner.name === "this" && this.currentClass !== null ? this.selfName : owner.name, field: key } : null;
+            })()
+          : null;
+      const aliasedType = declaredType ?? asserted ?? initType;
+      if (aliasBase !== null && (aliasedType.kind === "slice" || aliasedType.kind === "array")) this.listAliases.set(name.text, aliasBase);
+      else this.listAliases.delete(name.text);
       if (this.isRegexValue(init)) this.valueRegexes.add(name.text);
       else this.valueRegexes.delete(name.text);
       const declaration = { kind: "declare" as const, name: name.text, type: declaredType ?? asserted, init, line: name.line };
@@ -11014,10 +11036,28 @@ class TypeScriptParser {
       return { kind: "indexAssign", buffer: String(fieldOf(value, "target")), index, op: "=", value: call, line };
     }
     const base = fieldOf(value, "base") as string | null;
-    if (base === null) {
-      return { kind: "assign", target: String(fieldOf(value, "target")), op: "=", value: call, line };
-    }
-    return { kind: "memberAssign", base, field: String(fieldOf(value, "target")), op: "=", value: call, line };
+    const target = String(fieldOf(value, "target"));
+    const write: Statement = base === null
+      ? { kind: "assign", target, op: "=", value: call, line }
+      : { kind: "memberAssign", base, field: target, op: "=", value: call, line };
+    // A name declared from a field is the field's list under another spelling:
+    // the source's push changes the array both names hold, so the grown block
+    // is written back to the field as well.
+    // A pop is read for the element it answers, and a name the source reads it
+    // through is not a write the field has to see. The push is the write the
+    // source made; the list the field keeps is grown with it.
+    const alias = base === null && String(fieldOf(value, "op")) === "push" ? this.listAliases.get(target) : undefined;
+    if (alias === undefined) return write;
+    return {
+      kind: "if",
+      condition: { k: "literal", text: "true" },
+      then: [
+        write,
+        { kind: "memberAssign", base: alias.base, field: alias.field, op: "=", value: { k: "ident", name: target }, line },
+      ],
+      otherwise: [],
+      line,
+    };
   }
 
   /**
@@ -15089,6 +15129,23 @@ class TypeScriptParser {
                 const field = fieldOf(found, "field") as ClassField;
                 const held = this.typeForName(String(fieldOf(field, "typeName")), Number(fieldOf(field, "line")));
                 if (held.kind === "slice" || held.kind === "array") declaredFieldSequence = held;
+              }
+            }
+            // A member read through a name of a type the file imports has no
+            // class declaration here, but the shape the type table holds says
+            // the list its field is. The push then grows a block of that
+            // element, and the block the field keeps is the one its reader
+            // loads references from.
+            if (declaredFieldSequence === null && receiver.k === "member") {
+              const shape = this.shapeOf(receiver);
+              if (shape !== null && shape.kind === "list") {
+                const held = shape.of as ResolvedType;
+                // A shape that names no record is the dynamic element the read
+                // already handles; naming it here would build a block of words
+                // where the source's list held handles.
+                if (held.kind === "ref" && held.name !== null) {
+                  declaredFieldSequence = { kind: "slice", of: this.typeExprOfShape(held) };
+                }
               }
             }
             const sequence = place === null ? null : (declaredFieldSequence ?? this.valueTypeOf(receiver));
@@ -23370,6 +23427,10 @@ class TypeScriptParser {
     }
     if (receiver.k === "ident") {
       this.pendingBefore.push({ kind: "assign", target: receiver.name, op: "=", value: answered, line });
+      const alias = this.listAliases.get(receiver.name);
+      if (alias !== undefined) {
+        this.pendingBefore.push({ kind: "memberAssign", base: alias.base, field: alias.field, op: "=", value: answered, line });
+      }
       return answered;
     }
     if (receiver.k === "index" && receiver.base.k === "ident") {

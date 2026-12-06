@@ -690,6 +690,29 @@ test("a class field declared as a list grows the block it declares", async () =>
   }
 });
 
+test("a list read through a name still grows the field it came from", async () => {
+  // `const items = bag.items; items.push(v)` grows the field's list, as the
+  // source's shared array does. The grown block is written back to the field,
+  // not only to the name that aliases it.
+  const source = [
+    "class Bag {",
+    "  items: number[] = [];",
+    "}",
+    "function grow(bag: Bag): number {",
+    "  const items = bag.items;",
+    "  items.push(4);",
+    "  items.push(5);",
+    "  return bag.items.length;",
+    "}",
+    "console.log(grow(new Bag()));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "2", `the ${backend} backend grows the field through its name`);
+  }
+});
+
 test("a closure keeps a captured dynamic handle", async () => {
   // A map is a dynamic handle. The closure carries the handle's word; boxing
   // that word again as a buffer gave the closure a value the map was not.

@@ -788,6 +788,42 @@ test("an object alignment that leaves the allocator no budget is refused, not wr
   assert.equal(worked.stdout.trim(), "ok");
 });
 
+test("a deep copy answers a number itself and keeps a cloned list a list", async () => {
+  // A record field typed any holds a number where no reference is, so the copy
+  // is the number; and a block the copy lays down is registered as a list, so
+  // a later dynamic read of it answers its entries rather than refusing its
+  // address as no live pointer.
+  const directory = await scratch("blaze-clone-");
+  const runtime = await buildStandaloneRuntime(directory);
+  const probe = [
+    "#include <stdio.h>",
+    "#include <stdint.h>",
+    `#include "${RUNTIME_NAME}.h"`,
+    "int main(void) {",
+    "  BlazeValue five = blaze_value_number(5.0);",
+    "  BlazeValue copy = blaze_rt_clone(five);",
+    '  if (blaze_value_number_of(&copy) != 5.0) { printf("number changed\\n"); return 1; }',
+    "  void* block = blaze_rt_array_new(2, sizeof(double));",
+    "  ((double*)block)[0] = 3.0;",
+    "  ((double*)block)[1] = 4.0;",
+    '  void* cloned = blaze_rt_clone_block(block, "f64");',
+    "  BlazeValue view = blaze_value_from_dynamic((double)(uintptr_t)cloned);",
+    "  double* values = blaze_rt_dict_values(view);",
+    "  if (blaze_rt_object_size(cloned) != 2 * sizeof(double)) { printf(\"wrong length\\n\"); return 2; }",
+    '  printf("%.17g %.17g\\n", values[0], values[1]);',
+    "  return 0;",
+    "}",
+    "",
+  ].join("\n");
+  const path = join(directory, "probe.c");
+  await writeFile(path, probe, "utf8");
+  const built = run("gcc", ["-std=c11", "-O2", "-I", directory, "-o", join(directory, "probe"), path, runtime.objectPath, "-lm"]);
+  assert.equal(built.code, 0, built.stderr);
+  const delivered = run(join(directory, "probe"), [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "3 4");
+});
+
 test("a processor count past the stack arrays does not write past them", async () => {
   // The jobs and the thread handles of a team are two arrays on the stack of
   // whoever asked for the team, and the part count came from a processor count

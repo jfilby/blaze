@@ -202,6 +202,7 @@ const DICTIONARY_SERVICES: ReadonlyMap<string, DictionaryAnswer> = new Map<strin
   ["blaze_rt_dict_delete_numkey", "number"],
   ["blaze_rt_dict_key_num_at", "number"],
   ["blaze_rt_dict_values", "pointer"],
+  ["blaze_rt_dict_values_pointers", "pointer"],
   ["map.values", "pointer"],
   ["blaze_rt_json_field_key", "text"],
   ["blaze_rt_json_field_value", "dynamic"],
@@ -11465,7 +11466,7 @@ class Machine {
     if (String(fieldOf(call, "builtin")) === "true") {
       this.builtin(call);
       const callee = String(fieldOf(call, "callee"));
-      const pointerResult = callee === "blaze_pointer_of_handle" || callee === "blaze_rt_dict_values_from_handle";
+      const pointerResult = callee === "blaze_pointer_of_handle" || callee === "blaze_rt_dict_values_from_handle" || callee === "blaze_rt_dict_values_pointers";
       if (
         wanted !== null && String(fieldOf(wanted, "kind")) !== "void" &&
         !(pointerResult && (isReference(wanted) || isSequence(wanted)))
@@ -11808,7 +11809,7 @@ class Machine {
       this.callForeign("blaze_rt_number_of_ref");
       return;
     }
-    if (callee === "blaze_rt_dict_values_from_handle" && argument !== undefined) {
+    if ((callee === "blaze_rt_dict_values_from_handle" || callee === "blaze_rt_dict_values_pointers") && argument !== undefined) {
       this.at(argument, NUMBER);
       const handle = this.hold(NUMBER, "blaze_values_handle");
       this.store(handle);

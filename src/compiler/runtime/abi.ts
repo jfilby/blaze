@@ -1318,6 +1318,7 @@ entry(
   entry("blaze_rt_array_equal", "double", [["left", "void*"], ["right", "void*"]], "Compares two blocks of elements by what they hold.", "Two lists are equal when they hold the same number of bytes and every byte is the same; inlined module constants are different blocks that say the same thing.", { tags: ["object"] }),
   entry("blaze_rt_array_join", "void*", [["left", "void*"], ["right", "void*"]], "Joins two blocks of elements.", "Returns a block holding the left's bytes followed by the right's; the header states how many elements it holds.", { tags: ["object"] }),
   entry("blaze_rt_dict_values", "double*", [["dict", "BlazeValue"]], "Lays a dictionary's values down as a block.", "Returns the block, in the order the keys were first written; its header states how many values it holds.", { tags: ["object"] }),
+  entry("blaze_rt_dict_values_pointers", "double*", [["handle", "double"]], "Lays a dynamic list's values down as the pointers behind them.", "Returns a block whose words are the pointers the handles name, so a reader that loads it as a list of references reads the objects the values were. A word that names no handle is left as it stands.", { tags: ["object"] }),
   entry("blaze_rt_dict_key_at", "const char*", [["dict", "BlazeValue"], ["index", "double"]], "Reads the key of one entry of a dictionary by its position.", "Returns the key, or the empty text when the position names no entry. The key belongs to the dictionary and is valid until the entry is removed.", { tags: ["object"] }),
   entry("blaze_rt_dict_value_at", "double", [["dict", "BlazeValue"], ["index", "double"]], "Reads the value of one entry of a dictionary by its position.", "Returns the value, or zero when the position names no entry.", { tags: ["object"] }),
   entry("blaze_rt_dict_value_at_ref", "double", [["dict", "BlazeValue"], ["index", "double"]], "Reads the reference held by one entry of a dictionary by its position.", "Returns the reference, or zero when the position names no entry.", { tags: ["object"] }),
@@ -5632,27 +5633,6 @@ void* blaze_rt_array_join(void* left, void* right) {
    first written. A program reads the entries of a map by walking this: the
    header of the block states how many there are, and the block is the list the
    program holds. */
-/* One word of a block as the value a compiled list of references holds: a
-   handle names the pointer, text or number behind it, and a word that is not a
-   handle is already the value the block stores. */
-static double blaze_rt_block_word(double item) {
-  const BlazeValue one = blaze_value_from_dynamic(item);
-  if (one.tag != BLAZE_VALUE_HANDLE) return item;
-  if (one.kind == BLAZE_HANDLE_RECORD || one.kind == BLAZE_HANDLE_ARRAY || one.kind == BLAZE_HANDLE_OBJECT) {
-    void* pointer = blaze_pointer_of_value(&one, one.kind, "blaze_rt_dict_values");
-    return pointer == NULL ? item : (double)(uintptr_t)pointer;
-  }
-  if (one.kind == BLAZE_HANDLE_STRING) {
-    void* pointer = blaze_pointer_of_value(&one, BLAZE_HANDLE_STRING, "blaze_rt_dict_values");
-    return pointer == NULL ? item : (double)(uintptr_t)pointer;
-  }
-  if (one.kind == BLAZE_HANDLE_NUMBER || one.kind == BLAZE_HANDLE_BOOLEAN || one.kind == BLAZE_HANDLE_NIL) {
-    blaze_dyn* boxed = blaze_dyn_lookup(item);
-    return boxed == NULL ? item : boxed->number;
-  }
-  return item;
-}
-
 double* blaze_rt_dict_values(BlazeValue dictValue) {
   const double dict = blaze_dyn_untagged(dictValue);
   /* A sequence a compiled layout holds is read through the dynamic bridge as
@@ -5675,14 +5655,7 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
     if (array == NULL) {
       blaze_rt_entry* entry = blaze_registry_entry_of_payload(payload);
       if (entry != NULL && entry->kind == BLAZE_HANDLE_ARRAY && entry->pointer != NULL) {
-        const size_t count = entry->length / sizeof(double);
-        double* values = (double*)blaze_rt_array_new(count, sizeof(double));
-        for (size_t at = 0; at < count; at += 1) {
-          double item = 0.0;
-          memcpy(&item, (unsigned char*)entry->pointer + at * sizeof(double), sizeof item);
-          values[at] = blaze_rt_block_word(item);
-        }
-        return values;
+        return (double*)entry->pointer;
       }
       if (payload >= 4096 && payload <= 0x00007fffffffffffULL && (payload % 8) == 0) {
         return (double*)(uintptr_t)payload;
@@ -5692,7 +5665,24 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
       const size_t count = array->count;
       double* values = (double*)blaze_rt_array_new(count, sizeof(double));
       for (size_t at = 0; at < count; at += 1) {
-        values[at] = blaze_rt_block_word(((double*)array->items)[at]);
+        const double item = ((double*)array->items)[at];
+        const BlazeValue one = blaze_value_from_dynamic(item);
+        if (one.tag == BLAZE_VALUE_HANDLE &&
+            (one.kind == BLAZE_HANDLE_RECORD || one.kind == BLAZE_HANDLE_ARRAY || one.kind == BLAZE_HANDLE_OBJECT)) {
+          values[at] = (double)(uintptr_t)blaze_pointer_of_value(&one, one.kind, "blaze_rt_dict_values");
+          continue;
+        }
+        if (one.tag == BLAZE_VALUE_HANDLE && one.kind == BLAZE_HANDLE_STRING) {
+          values[at] = (double)(uintptr_t)blaze_pointer_of_value(&one, BLAZE_HANDLE_STRING, "blaze_rt_dict_values");
+          continue;
+        }
+        if (one.tag == BLAZE_VALUE_HANDLE &&
+            (one.kind == BLAZE_HANDLE_NUMBER || one.kind == BLAZE_HANDLE_BOOLEAN || one.kind == BLAZE_HANDLE_NIL)) {
+          blaze_dyn* boxed = blaze_dyn_lookup(item);
+          values[at] = boxed == NULL ? item : boxed->number;
+          continue;
+        }
+        values[at] = item;
       }
       return values;
     }
@@ -5703,6 +5693,33 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
   if (values == NULL) blaze_rt_raise("out of memory");
   for (size_t at = 0; at < count; at += 1) values[at] = d->entries[at].value;
   blaze_pointer_array(values, count * sizeof(double), BLAZE_ENTRY_OWNED);
+  return values;
+}
+
+/* The values of a dynamic list as the pointers a compiled list of references
+   holds. A word that names a registry entry is that entry's address, carried
+   as the bits of a pointer so a reader that loads the block as references
+   reads the object the word named; a number that is an address the registry
+   knows is laid down the same way. Any other word is already the value the
+   block stores and is left as it is. */
+double* blaze_rt_dict_values_pointers(double handle) {
+  double* values = blaze_rt_dict_values(blaze_value_from_dynamic(handle));
+  if (values == NULL) return values;
+  const size_t count = blaze_rt_object_size(values) / sizeof(double);
+  for (size_t at = 0; at < count; at += 1) {
+    uint64_t payload = 0;
+    memcpy(&payload, &values[at], sizeof payload);
+    blaze_rt_entry* entry = blaze_registry_entry_of_payload(payload);
+    void* pointer = entry == NULL ? NULL : entry->pointer;
+    if (pointer == NULL) {
+      const double word = values[at];
+      if (isfinite(word) && word >= 4096.0 && (long double)word <= (long double)UINTPTR_MAX) {
+        void* address = (void*)(uintptr_t)word;
+        if (blaze_pointer_find(address) != 0) pointer = address;
+      }
+    }
+    if (pointer != NULL) memcpy(&values[at], &pointer, sizeof pointer);
+  }
   return values;
 }
 
@@ -7074,6 +7091,11 @@ static double blaze_dyn_register(void* p) {
      must not free a pointer to it. Handle 0 stays the invalid handle. */
   BlazeValue handle = blaze_registry_register(blaze_dyn_kind_of(d), p, d->count, BLAZE_ENTRY_EXTERNAL);
   blaze_rt_registry[blaze_value_index(&handle) - 1].dynamic = 1;
+  // A dynamic value is passed as the word its handle is, but a lowering may
+  // also carry the address of the value it holds. The pointer table is what
+  // reads that address back as the handle it names, so the address of a boxed
+  // value is remembered beside the entries of compiled objects.
+  blaze_pointer_remember(p, blaze_value_index(&handle));
   double number = 0.0;
   memcpy(&number, &handle.payload, sizeof number);
   return number;
@@ -9261,6 +9283,10 @@ void* blaze_rt_clone_block(void* block, const char* element) {
   if (size == 0) return NULL;
   const size_t count = (size_t)(header->length / size);
   void* copy = blaze_rt_allocate(count * size);
+  // The copy is a list in its own right: a later dynamic read of it asks the
+  // registry which entry the address names, and an address no entry names is
+  // a number rather than the block the read wanted.
+  blaze_pointer_array(copy, (uint64_t)count * (uint64_t)size, BLAZE_ENTRY_OWNED);
   for (size_t index = 0; index < count; index += 1) {
     blaze_rt_clone_at((unsigned char*)copy + index * size, (const unsigned char*)block + index * size, element);
   }
@@ -9323,7 +9349,11 @@ static double blaze_rt_clone_dynamic(double value) {
    a text and nothing are copied by being themselves, which is what the
    language's own deep copy answers for them. */
 BlazeValue blaze_rt_clone(BlazeValue value) {
-  if (value.tag == BLAZE_VALUE_HANDLE && value.kind == BLAZE_HANDLE_ARRAY) {
+  // Only a handle names storage there is more than one of; a number, a truth
+  // and nothing are the value itself. A record field typed ref<any> holds a
+  // number the source put there, and copying it is copying that number.
+  if (value.tag != BLAZE_VALUE_HANDLE) return value;
+  if (value.kind == BLAZE_HANDLE_ARRAY) {
     return blaze_value_from_dynamic(blaze_rt_clone_dynamic(blaze_dyn_untagged(value)));
   }
   void* object = blaze_pointer_of_value(&value, BLAZE_HANDLE_RECORD, "blaze_rt_clone");

@@ -204,6 +204,7 @@ function builtinTable(): Map<string, BuiltinSignature> {
   table.set("blaze_rt_number_of_ref", { params: [{ kind: "ref", of: null }], returns: F64, arity: 1 });
   table.set("blaze_rt_to_number", { params: [ANY], returns: F64, arity: 1 });
   table.set("blaze_rt_dict_values_from_handle", { params: [F64], returns: { kind: "ref", of: null }, arity: 1 });
+  table.set("blaze_rt_dict_values_pointers", { params: [F64], returns: { kind: "ref", of: null }, arity: 1 });
   table.set("blaze_rt_object_get_from_handle", { params: [F64, TEXT], returns: { kind: "ref", of: null }, arity: 2 });
   table.set("blaze_rt_object_set_from_handle", { params: [F64, TEXT, F64], returns: { kind: "ref", of: null }, arity: 3 });
 
