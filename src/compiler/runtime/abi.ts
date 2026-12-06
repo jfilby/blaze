@@ -5632,6 +5632,27 @@ void* blaze_rt_array_join(void* left, void* right) {
    first written. A program reads the entries of a map by walking this: the
    header of the block states how many there are, and the block is the list the
    program holds. */
+/* One word of a block as the value a compiled list of references holds: a
+   handle names the pointer, text or number behind it, and a word that is not a
+   handle is already the value the block stores. */
+static double blaze_rt_block_word(double item) {
+  const BlazeValue one = blaze_value_from_dynamic(item);
+  if (one.tag != BLAZE_VALUE_HANDLE) return item;
+  if (one.kind == BLAZE_HANDLE_RECORD || one.kind == BLAZE_HANDLE_ARRAY || one.kind == BLAZE_HANDLE_OBJECT) {
+    void* pointer = blaze_pointer_of_value(&one, one.kind, "blaze_rt_dict_values");
+    return pointer == NULL ? item : (double)(uintptr_t)pointer;
+  }
+  if (one.kind == BLAZE_HANDLE_STRING) {
+    void* pointer = blaze_pointer_of_value(&one, BLAZE_HANDLE_STRING, "blaze_rt_dict_values");
+    return pointer == NULL ? item : (double)(uintptr_t)pointer;
+  }
+  if (one.kind == BLAZE_HANDLE_NUMBER || one.kind == BLAZE_HANDLE_BOOLEAN || one.kind == BLAZE_HANDLE_NIL) {
+    blaze_dyn* boxed = blaze_dyn_lookup(item);
+    return boxed == NULL ? item : boxed->number;
+  }
+  return item;
+}
+
 double* blaze_rt_dict_values(BlazeValue dictValue) {
   const double dict = blaze_dyn_untagged(dictValue);
   /* A sequence a compiled layout holds is read through the dynamic bridge as
@@ -5654,7 +5675,14 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
     if (array == NULL) {
       blaze_rt_entry* entry = blaze_registry_entry_of_payload(payload);
       if (entry != NULL && entry->kind == BLAZE_HANDLE_ARRAY && entry->pointer != NULL) {
-        return (double*)entry->pointer;
+        const size_t count = entry->length / sizeof(double);
+        double* values = (double*)blaze_rt_array_new(count, sizeof(double));
+        for (size_t at = 0; at < count; at += 1) {
+          double item = 0.0;
+          memcpy(&item, (unsigned char*)entry->pointer + at * sizeof(double), sizeof item);
+          values[at] = blaze_rt_block_word(item);
+        }
+        return values;
       }
       if (payload >= 4096 && payload <= 0x00007fffffffffffULL && (payload % 8) == 0) {
         return (double*)(uintptr_t)payload;
@@ -5664,24 +5692,7 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
       const size_t count = array->count;
       double* values = (double*)blaze_rt_array_new(count, sizeof(double));
       for (size_t at = 0; at < count; at += 1) {
-        const double item = ((double*)array->items)[at];
-        const BlazeValue one = blaze_value_from_dynamic(item);
-        if (one.tag == BLAZE_VALUE_HANDLE &&
-            (one.kind == BLAZE_HANDLE_RECORD || one.kind == BLAZE_HANDLE_ARRAY || one.kind == BLAZE_HANDLE_OBJECT)) {
-          values[at] = (double)(uintptr_t)blaze_pointer_of_value(&one, one.kind, "blaze_rt_dict_values");
-          continue;
-        }
-        if (one.tag == BLAZE_VALUE_HANDLE && one.kind == BLAZE_HANDLE_STRING) {
-          values[at] = (double)(uintptr_t)blaze_pointer_of_value(&one, BLAZE_HANDLE_STRING, "blaze_rt_dict_values");
-          continue;
-        }
-        if (one.tag == BLAZE_VALUE_HANDLE &&
-            (one.kind == BLAZE_HANDLE_NUMBER || one.kind == BLAZE_HANDLE_BOOLEAN || one.kind == BLAZE_HANDLE_NIL)) {
-          blaze_dyn* boxed = blaze_dyn_lookup(item);
-          values[at] = boxed == NULL ? item : boxed->number;
-          continue;
-        }
-        values[at] = item;
+        values[at] = blaze_rt_block_word(((double*)array->items)[at]);
       }
       return values;
     }
