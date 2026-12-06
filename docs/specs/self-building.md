@@ -367,18 +367,21 @@ declaration names.
 The print-value crossing is resolved. A dynamic list read at a list of named
 references is laid down as the pointers behind its words, and a statement list
 grown through a name that aliases a field is written back to the field. The
-native compiler now reads the smallest project's body, validates its contract,
-resolves its semantic IR and enters the program-IR optimizer.
+native compiler reads the smallest project's body, validates its contract,
+resolves its semantic IR and enters the program-IR optimizer. It also compiles
+its own region analysis: a nested callback keeps the enclosing parameters and
+answers its own result rather than inheriting the void of the walker around it.
 
-It stops in `foldStatement`: a statement record a block still holds has already
-been released, and the registry names the reused memory as a buffer. The region
-pass now follows a block a callee builds into the places a call can leave it,
-so a turn that calls a function storing its own block into an object the caller
-holds keeps its storage fresh. The native compiler still reaches a released
-statement record; with the runtime's region rewind disabled the failure moves
-to the optimizer's closure walk, so the remaining lifetime site is a value
-written through a runtime setter (`blaze_rt_object_set_from_handle`) and the
-loops that still carry a region around it. The three-stage build follows that.
+It stops in `foldStatement` on a statement's `ref<any>` value. The value is a
+numeric pointer to a block the registry now names as an array: the storage the
+statement's value was written into has been reused, so the field holds a
+pointer to something that is no longer the record. The region marks are gone
+from the `ProgramLowering` path, so this is ownership rather than a region: a
+dynamic field does not retain what it stores, and the next slice is retaining a
+value written into a statement's field (or typing that field as a named
+`SemanticValue` reference, whose stores own their value). The region pass
+already refuses a turn whose callee keeps a block it builds, including through a
+runtime setter. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
