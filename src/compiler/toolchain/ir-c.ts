@@ -3000,7 +3000,11 @@ class FunctionEmitter {
     const pointer = `(${held}.pointer)`;
     if (isTextType(fieldOf(value,"type"))) return `((const char*)(uintptr_t)${pointer})`;
     if (String(fieldOf(fieldOf(value,"type"),"kind")) === "ref" && fieldOf(fieldOf(value,"type"),"of") === null && fieldOf(fieldOf(value,"type"),"name") === undefined) {
-      return `blaze_value_ref((void*)(${pointer}))`;
+      // The capture stored the handle's bits in the pointer-shaped word.
+      // Re-boxing that address as a buffer handed the closure a different
+      // value; the word is the handle the source captured.
+      const word = this.temporary("blaze_capture_ref");
+      return `({ double ${word}; memcpy(&${word}, &${held}.pointer, sizeof ${word}); ${word}; })`;
     }
     return `((${declaredType(fieldOf(value,"type"))})(uintptr_t)${pointer})`;
   }

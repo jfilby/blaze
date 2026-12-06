@@ -669,6 +669,25 @@ test("a walk visits an element its body appends", async () => {
   assert.equal(output.trim(), "4", "the C backend re-reads the length of the walk");
 });
 
+test("a closure keeps a captured dynamic handle", async () => {
+  // A map is a dynamic handle. The closure carries the handle's word; boxing
+  // that word again as a buffer gave the closure a value the map was not.
+  const source = [
+    "function make(): number {",
+    "  const values = new Map<string, number>();",
+    "  values.set(`a`, 7);",
+    "  const read = (): number => values.get(`a`) ?? 0;",
+    "  return read();",
+    "}",
+    "console.log(make());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "7", `the ${backend} backend keeps the captured map`);
+  }
+});
+
 test("a closure that appends to a captured list grows it for the reader", async () => {
   // The list is captured by the arrow, so the append writes through the box.
   // A for-of over the captured list reads the box's list, not the box itself.
