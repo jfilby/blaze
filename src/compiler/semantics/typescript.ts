@@ -15076,8 +15076,23 @@ class TypeScriptParser {
                 }
               }
             }
-            const sequence = place === null ? null : this.valueTypeOf(receiver);
-            const valueSequence = this.valueTypeOf(receiver);
+            // A field the class declares as a list is that list, even where
+            // the read of the member only knows the class reference. The push
+            // then grows a block of the element type the declaration names,
+            // rather than the dynamic array of boxed handles.
+            let declaredFieldSequence: TypeExpr | null = null;
+            if (receiver.k === "member" && receiver.base.k === "ident" &&
+                (receiver.base.name === "this" || receiver.base.name === this.selfName) &&
+                this.currentClass !== null) {
+              const found = findField(this.classTable, this.currentClass.name, receiver.field, false);
+              if (found !== null) {
+                const field = fieldOf(found, "field") as ClassField;
+                const held = this.typeForName(String(fieldOf(field, "typeName")), Number(fieldOf(field, "line")));
+                if (held.kind === "slice" || held.kind === "array") declaredFieldSequence = held;
+              }
+            }
+            const sequence = place === null ? null : (declaredFieldSequence ?? this.valueTypeOf(receiver));
+            const valueSequence = declaredFieldSequence ?? this.valueTypeOf(receiver);
             const elements = valueSequence.kind === "slice" || valueSequence.kind === "array" ? valueSequence : null;
             if (place === null && target.field === "pop" && args.length === 0 && elements !== null) {
               // A list no name holds is read into a name of its own, and the

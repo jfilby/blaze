@@ -669,6 +669,27 @@ test("a walk visits an element its body appends", async () => {
   assert.equal(output.trim(), "4", "the C backend re-reads the length of the walk");
 });
 
+test("a class field declared as a list grows the block it declares", async () => {
+  // `this.items.push(x)` grows the field's block of the element the field
+  // declares, not a dynamic array of handles the reader would cast back.
+  const source = [
+    "class Bag {",
+    "  items: number[] = [];",
+    "  add(value: number): void { this.items.push(value); }",
+    "  size(): number { return this.items.length; }",
+    "}",
+    "const bag = new Bag();",
+    "bag.add(3);",
+    "bag.add(4);",
+    "console.log(bag.size());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "2", `the ${backend} backend grows the field's block`);
+  }
+});
+
 test("a closure keeps a captured dynamic handle", async () => {
   // A map is a dynamic handle. The closure carries the handle's word; boxing
   // that word again as a buffer gave the closure a value the map was not.
