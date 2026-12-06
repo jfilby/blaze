@@ -4419,6 +4419,12 @@ static _Thread_local char* blaze_rt_region_at = NULL;
 static _Thread_local char* blaze_rt_region_end = NULL;
 static _Thread_local size_t blaze_rt_region_room = 0;
 static _Thread_local unsigned blaze_rt_region_depth = 0;
+/* The loop whose turn owns the current base, named by the call site that
+   entered it. A base is only rewound by the same loop's next turn: a different
+   loop or a call into another function starts its own base at the current
+   cursor, so it cannot hand out, or take back, a block the caller still
+   holds. */
+static _Thread_local uint64_t blaze_rt_region_owner = 0;
 
 /* How much a region asks for when it starts. It is big enough that the tree of
    a benchmark run is built without ever reaching for a second one, and small
@@ -4648,8 +4654,18 @@ void blaze_rt_region_enter(void) {
      enter shares the cursor the outer region is filling rather than rewinding
      it, and the inner loop loses its own reuse and keeps its blocks sound. */
   if (blaze_rt_region_depth++ == 0) {
-    blaze_pointer_forget_range(blaze_rt_region_base, blaze_rt_region_end);
-    blaze_rt_region_at = blaze_rt_region_base;
+    // The caller's address is one per emitted loop: the same loop on its next
+    // turn answers the same address, and a different loop or function answers
+    // another. Only the same loop may rewind the base; a new one starts a base
+    // where the cursor already stands, so the blocks before it are left alone.
+    const uint64_t owner = (uint64_t)(uintptr_t)__builtin_return_address(0);
+    if (blaze_rt_region_owner == owner) {
+      blaze_pointer_forget_range(blaze_rt_region_base, blaze_rt_region_end);
+      blaze_rt_region_at = blaze_rt_region_base;
+    } else {
+      blaze_rt_region_owner = owner;
+      blaze_rt_region_base = blaze_rt_region_at;
+    }
   }
 }
 

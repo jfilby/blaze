@@ -836,6 +836,51 @@ test("a deep copy answers a number itself and keeps a cloned list a list", async
   assert.equal(delivered.stdout.trim(), "3 4");
 });
 
+test("a region does not rewind over a block another region kept", async () => {
+  // `first` allocates a block in its region and returns it; `second` opens a
+  // region from another call site. A shared base would rewind over the block
+  // `first` kept and hand its bytes to `second`; each loop's base begins at the
+  // cursor the call found, so `second` cannot take what `first` still holds.
+  const directory = await scratch("blaze-region-");
+  const runtime = await buildStandaloneRuntime(directory);
+  const probe = [
+    "#include <stdio.h>",
+    "#include <stdint.h>",
+    `#include "${RUNTIME_NAME}.h"`,
+    "static double* first(void) {",
+    "  blaze_rt_region_enter();",
+    "  double* block = (double*)blaze_rt_array_new(2, sizeof(double));",
+    "  block[0] = 11.0;",
+    "  block[1] = 22.0;",
+    "  blaze_rt_region_leave();",
+    "  return block;",
+    "}",
+    "static double* second(void) {",
+    "  blaze_rt_region_enter();",
+    "  double* block = (double*)blaze_rt_array_new(2, sizeof(double));",
+    "  block[0] = 33.0;",
+    "  block[1] = 44.0;",
+    "  blaze_rt_region_leave();",
+    "  return block;",
+    "}",
+    "int main(void) {",
+    "  double* live = first();",
+    "  double* other = second();",
+    "  if (live == other || live[0] != 11.0 || live[1] != 22.0) { printf(\"region took a live block\\n\"); return 1; }",
+    '  printf("%.17g %.17g\\n", live[0], live[1]);',
+    "  return 0;",
+    "}",
+    "",
+  ].join("\n");
+  const path = join(directory, "probe.c");
+  await writeFile(path, probe, "utf8");
+  const built = run("gcc", ["-std=c11", "-O2", "-I", directory, "-o", join(directory, "probe"), path, runtime.objectPath, "-lm"]);
+  assert.equal(built.code, 0, built.stderr);
+  const delivered = run(join(directory, "probe"), [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout.trim(), "11 22");
+});
+
 test("a processor count past the stack arrays does not write past them", async () => {
   // The jobs and the thread handles of a team are two arrays on the stack of
   // whoever asked for the team, and the part count came from a processor count
