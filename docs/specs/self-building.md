@@ -360,13 +360,14 @@ The native build now advances through the module graph. Its `ModuleAnalysis`
 fields cross the dynamic bridge as the pointers their declaration names, and
 `readModuleGraph` no longer reads a handle where it expects a class table.
 
-The smallest project now reads its body and reaches the contract phase. It
-stops in `ProgramLowering_statements`: the `frames` field is declared as a list
-of `BlockFrame` but grown through the dynamic array, whose elements are boxed
-handles; the next turn reads one of those words as the `BlockFrame` pointer it
-expects. The next slice is the typed append on a class field, so the list the
-frame stack grows holds the pointers its declaration names. The three-stage
-build follows it.
+The smallest project now reads its body, reaches the contract phase and walks
+the program lowering. The frame stack grows the `BlockFrame` pointers its
+declaration names.
+
+It stops in `ProgramLowering_print`: a statement's `values` block is read as a
+list of `DraftValue` pointers, while the block a print statement holds was
+grown with boxed handles. The next slice is that list crossing, then the
+three-stage build.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses two worker processes: three full compiler graphs exhaust this host's
