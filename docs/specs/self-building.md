@@ -354,8 +354,14 @@ graph.
 The smallest project now reaches the program-body parser with the token block
 the scanner wrote. The parser's token list is a list of the `Token` layout, not
 an unshaped handle, and `values[values.length] = value` grows it the way the
-source does. The next slice is the dynamic-array and reference-key crossings
-the parser's own module state uses, then the three-stage build.
+source does.
+
+The native build now advances through the module graph and stops in
+`readModuleGraph`: the `ModuleAnalysis` literal is laid out with `classes` as
+an unshaped handle, while the graph reads the same offset as a
+`ClassTable` pointer. The next slice is to lay an object literal's fields out
+at the declaration its annotation names, so the value written is the pointer
+the reader expects. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses two worker processes: three full compiler graphs exhaust this host's
