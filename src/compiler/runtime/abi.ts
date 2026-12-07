@@ -5830,9 +5830,6 @@ static blaze_rt_dict_entry* blaze_rt_dict_find(blaze_rt_dict* d, const char* key
 
 double blaze_rt_dict_get(BlazeValue dictValue, const char* key) {
   const double dict = blaze_dyn_untagged(dictValue);
-  // A field read of an absent value is absent: the dynamic word is the boxed
-  // null, not a dictionary the runtime did not make.
-  if (blaze_value_from_dynamic(dict).kind == BLAZE_HANDLE_NIL) return 0.0 / 0.0;
   blaze_dyn* object = NULL;
   if (blaze_rt_dict_dynamic(dict, &object)) {
     const int at = blaze_rt_dynamic_field(object, key);
@@ -5862,7 +5859,6 @@ double blaze_rt_dict_get(BlazeValue dictValue, const char* key) {
 
 double blaze_rt_dict_has(BlazeValue dictValue, const char* key) {
   const double dict = blaze_dyn_untagged(dictValue);
-  if (blaze_value_from_dynamic(dict).kind == BLAZE_HANDLE_NIL) return 0.0;
   blaze_dyn* object = NULL;
   if (blaze_rt_dict_dynamic(dict, &object)) return blaze_rt_dynamic_field(object, key) >= 0 ? 1.0 : 0.0;
   if (dict != 0.0 && key != NULL) {
@@ -5939,18 +5935,6 @@ static int blaze_rt_record_set_value(BlazeValue dictValue, const char* key, doub
       // record or a block is the handle the address is read out of.
       double reference = value;
       const BlazeValue held = blaze_value_from_dynamic(value);
-      // A dynamic array of handles is not the block the field's reader loads:
-      // its entries are the dynamic words. Lay them down as a compiled block of
-      // the pointers they name, exactly as the read bridge does.
-      if (held.tag == BLAZE_VALUE_HANDLE && held.kind == BLAZE_HANDLE_ARRAY &&
-          blaze_dyn_lookup(value) != NULL) {
-        double* block = blaze_rt_dict_values_pointers(value);
-        if (block != NULL) {
-          const void* stored = block;
-          memcpy(field, &stored, sizeof stored);
-          return 1;
-        }
-      }
       if (held.tag == BLAZE_VALUE_HANDLE &&
           (held.kind == BLAZE_HANDLE_RECORD || held.kind == BLAZE_HANDLE_ARRAY || held.kind == BLAZE_HANDLE_STRING)) {
         reference = (double)(uintptr_t)blaze_pointer_of_handle(value);
@@ -7288,12 +7272,6 @@ double blaze_value_ref(void* pointer) {
   return blaze_dynamic_from_value(blaze_pointer_value(pointer));
 }
 void* blaze_pointer_of_handle(double handle) {
-  // A lowering may carry a reference as the number its address is. That number
-  // is the address, not a handle payload: reading its bits as a payload names
-  // no entry and handed back a word that was never a pointer.
-  if (isfinite(handle) && handle >= 4096.0 && (long double)handle <= (long double)UINTPTR_MAX) {
-    return (void*)(uintptr_t)handle;
-  }
   // The word is either a handle's payload or the bits of a raw pointer a body
   // carried as a double. Reading it through the dynamic value helper would
   // cast a pointer's tiny double to an integer and lose every bit, so inspect
@@ -10726,33 +10704,6 @@ double blaze_rt_object_set_from_handle(double handle, const char* field, double 
   if (strcmp(kind, "bool") == 0) {
     at[0] = value != 0.0 ? 1 : 0;
     return handle;
-  }
-  // A slice, array or named reference is a pointer in the field, while the
-  // value the dynamic write carries is a handle word or an address. Store the
-  // address the word names, carried as the bits of a pointer, so the field's
-  // reader loads the block or record instead of the handle's index.
-  if ((strncmp(kind, "slice<", 6) == 0 || strncmp(kind, "array<", 6) == 0 ||
-       (strncmp(kind, "ref<", 4) == 0 && strcmp(kind, "ref<any>") != 0))) {
-    const BlazeValue held = blaze_value_from_dynamic(value);
-    void* pointer = NULL;
-    if (held.tag == BLAZE_VALUE_HANDLE && held.kind == BLAZE_HANDLE_ARRAY && blaze_dyn_lookup(value) != NULL) {
-      pointer = blaze_rt_dict_values_pointers(value);
-    } else if (held.tag == BLAZE_VALUE_HANDLE &&
-        (held.kind == BLAZE_HANDLE_RECORD || held.kind == BLAZE_HANDLE_ARRAY || held.kind == BLAZE_HANDLE_OBJECT)) {
-      pointer = blaze_pointer_of_value(&held, held.kind, "blaze_rt_object_set");
-    } else {
-      uint64_t bits = 0;
-      memcpy(&bits, &value, sizeof bits);
-      if (isfinite(value) && value >= 4096.0 && (long double)value <= (long double)UINTPTR_MAX) {
-        pointer = (void*)(uintptr_t)value;
-      } else if (bits >= 0x100000ULL && bits <= 0x00007fffffffffffULL && (bits % 8) == 0) {
-        pointer = (void*)(uintptr_t)bits;
-      }
-    }
-    if (pointer != NULL) {
-      memcpy(at, &pointer, sizeof pointer);
-      return handle;
-    }
   }
   const void* pointer = (const void*)(uintptr_t)value;
   memcpy(at, &pointer, sizeof pointer);
