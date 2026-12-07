@@ -904,6 +904,17 @@ class FunctionBody {
         if (answerType.kind === "primitive" && answerType.name === "f64" && isWideType(value.type)) {
           value = fieldOfValue(this.runtimeCall("Number", [value], F64), "value") as SemanticValue;
         }
+        // A helper declared to answer `null` answers nothing, and a body that
+        // returns its call answers the absent reference its own declaration
+        // names. The call still runs for what it does; the value handed back is
+        // the empty pointer of the return type, not a void where a reference is
+        // read.
+        if (answerType.kind === "ref" && value.type.kind === "void") {
+          if (String(fieldOfValue(value, "k")) === "call") {
+            this.write({ k: "call", call: fieldOfValue(value, "call") as SemanticCall, line: Number(fieldOfValue(statement, "line")) });
+          }
+          value = { k: "nothing", type: answerType };
+        }
         // The typed value, not the source syntax that produced it, says whether
         // this is still a dynamic handle. An element, choice, coalesce or field
         // can carry one just as a call or name can.

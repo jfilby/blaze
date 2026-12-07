@@ -4237,7 +4237,15 @@ class TypeScriptParser {
    */
   private readonly assertedValues = new Set<Expression>();
   /** The declaration statement each local name was written by. */
-  private readonly declarationStatements = new Map<string, { type: TypeExpr | null }>();
+  /**
+   * The declarations a body writes, so a whole name beside a wide one is
+   * declared wide wherever the body reads it.
+   *
+   * It is the body's own map: a declaration of one function is no declaration
+   * of the next, and a name `left` in a function that folds whole numbers is
+   * not the `left` a body above it declared.
+   */
+  private declarationStatements = new Map<string, { type: TypeExpr | null }>();
   /**
    * Whether the file's bigints reach past the machine word. A `bigint` is
    * arbitrary precision in the language; this compiler holds it at the machine
@@ -4721,6 +4729,23 @@ class TypeScriptParser {
   }
 
   /**
+   * The layout name a shape's declaration gives it, where the shape has one.
+   *
+   * A record expanded from an interface or a union alias keeps the name it was
+   * declared under, and a list of one is a block of the pointers that layout
+   * says. A generic declaration is expanded per argument list and its layout is
+   * written for the instantiation, so the bare declaration name is not one this
+   * read may name.
+   */
+  private declarationRefName(shape: ResolvedType): string | null {
+    const name = fieldOf(shape, "name") as string | undefined;
+    if (name === undefined) return null;
+    const declaration = typeDeclared(this.typeTable, name);
+    if (declaration !== undefined && (fieldOf(declaration, "params") as readonly string[]).length > 0) return null;
+    return this.layoutRefName(name);
+  }
+
+  /**
    * The layout name an object type written in an annotation holds.
    *
    * `{ pattern: Expression; flags: Expression }` is a record with no name in
@@ -4841,7 +4866,13 @@ class TypeScriptParser {
         if (arms !== undefined && arms.some((arm) => String(fieldOf(arm, "kind")) !== "record" && String(fieldOf(arm, "kind")) !== "ref")) {
           return ANY_TYPE;
         }
-        return name === null ? ANY_TYPE : { kind: "ref", of: null, name };
+        // A union alias carries the name it was declared under, and a list of
+        // one is a block of the pointers that layout says. Reading the element
+        // through the shape alone made it the unshaped reference an `any` is.
+        // An interface is named where an annotation writes it and stays the
+        // unshaped reference where only the shape is in hand.
+        const declared = name ?? (arms === undefined ? null : this.declarationRefName(shape));
+        return declared === null ? ANY_TYPE : { kind: "ref", of: null, name: declared };
       }
       default:
         return ANY_TYPE;
@@ -5721,6 +5752,7 @@ class TypeScriptParser {
     const savedSelf = this.selfName;
     const savedTypes = this.valueClasses;
     const savedValueTypes = this.valueTypes;
+    const savedDeclarations = this.declarationStatements;
     const savedDeclaredValues = this.declaredValues;
     const savedShapes = this.valueShapes;
     const savedArrows = this.valueArrows;
@@ -5732,6 +5764,7 @@ class TypeScriptParser {
     this.selfName = self ? this.instanceName(params) : "self";
     this.valueClasses = new Map();
     this.valueTypes = new Map();
+    this.declarationStatements = new Map();
     this.declaredValues = new Map();
     this.seedStateAllocations();
     this.valueShapes = new Map();
@@ -5761,6 +5794,7 @@ class TypeScriptParser {
       this.selfName = savedSelf;
       this.valueClasses = savedTypes;
       this.valueTypes = savedValueTypes;
+      this.declarationStatements = savedDeclarations;
       this.declaredValues = savedDeclaredValues;
       this.valueShapes = savedShapes;
       this.valueArrows = savedArrows;
@@ -8016,6 +8050,7 @@ class TypeScriptParser {
     this.currentClass = null;
     this.valueClasses = new Map();
     this.valueTypes = new Map();
+    this.declarationStatements = new Map();
     this.parameterNames = new Set();
     this.declaredValues = new Map();
     this.seedStateAllocations();

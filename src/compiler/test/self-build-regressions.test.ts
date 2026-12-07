@@ -1372,3 +1372,73 @@ test("a void callback's concise body runs a value-returning call", () => {
   const contract = phase.program.files[0].functions[name];
   assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the void arrow returns nothing");
 });
+
+test("an empty list in an annotated record is built at the union's layout", () => {
+  // The compiler writes the entry block as `const entry: SemanticBlock = {
+  // id: "entry", statements: [], ... }`, and `SemanticStatement` is a union
+  // alias imported from another module. The expected type of the record's
+  // field used to be read through the shape alone, which erased the union to
+  // the unshaped handle: the empty list was the dynamic array, and the block a
+  // program built wrote a dynamic handle where a compiled block is read.
+  const types = 'export type Tagged = { k: "one"; n: number } | { k: "two"; text: string };';
+  const source = [
+    'import type { Tagged } from "./types.ts";',
+    "interface Block { statements: Tagged[] }",
+    "export function demo(): number {",
+    "  const block: Block = { statements: [] };",
+    '  block.statements.push({ k: "one", n: 1 });',
+    "  return block.statements.length;",
+    "}",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n`, "types.ts": types }, "1.ts");
+  const semantics = semanticsOf(phase);
+  const fn = semantics["demo"];
+  const contract = phase.program.files[0].functions["demo"];
+  assert.ok(fn !== undefined && contract !== undefined, "the function is resolved");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the list resolves as the block it is");
+  const ir = printSemanticFunction(fn);
+  assert.match(ir, /element\[ref<Tagged__types>\]/, "the empty list is built at the union's layout");
+  assert.doesNotMatch(ir, /element\[ref<any>\]/, "the element is not erased to an unshaped handle");
+});
+
+test("a later body's wide operand does not widen an earlier body's declaration", () => {
+  // The declarations a body writes were a map of the whole file. A `left` in
+  // a function folding a wide whole number found the `left` a function above
+  // it declared, and declared that one wide: the first body then handed a
+  // record back where its slot read four limbs.
+  const source = [
+    "interface Node { n: number }",
+    "function first(value: Node): Node | null {",
+    "  const left: Node | null = value;",
+    "  return left;",
+    "}",
+    "function second(left: bigint): bigint {",
+    "  return left << BigInt(2);",
+    "}",
+    "export function demo(value: Node): number {",
+    "  const found = first(value);",
+    "  return found === null ? 0 : found.n + Number(second(1n));",
+    "}",
+  ].join("\n");
+  const { fn, contract } = resolved(source, "first");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the record stays the slot's type");
+});
+
+test("a function hands back the absent reference a void helper answers", () => {
+  // A helper declared to answer nothing answers a void, and a body that
+  // returns its call answers the absent value its own declaration names. The
+  // call ran and the body handed back a void where the declaration read a
+  // reference, which the validator refused.
+  const source = [
+    "function skip(): void { return; }",
+    "export function demo(flag: boolean): { n: number } | null {",
+    "  if (!flag) return skip();",
+    "  return { n: 1 };",
+    "}",
+  ].join("\n");
+  const { fn, contract } = resolved(source, "demo");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the return is the absent reference");
+  const ir = printSemanticFunction(fn);
+  assert.match(ir, /call skip/, "the helper runs for what it does");
+  assert.match(ir, /nothing\[ref</, "the body hands back the absent reference");
+});

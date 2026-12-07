@@ -7963,3 +7963,35 @@ test("a module map a function writes is read and written through its getter", as
   ].join("\n"));
   assert.equal(output.trim(), "6");
 });
+
+test("a dynamic list written into a named list field is read as the block it is", async () => {
+  // `put` writes the field through a key the read cannot name, so the write
+  // crosses the runtime's dynamic setter. The field is declared `Item[]`, and
+  // a dynamic list of records written into it has to become the compiled block
+  // of the pointers those records are; stored as the dynamic handle it was,
+  // the typed read loaded the handle as a block and refused a pointer the
+  // runtime did not make.
+  const source = [
+    "interface Item { n: number }",
+    "class Box { items: Item[] = []; }",
+    "function put(box: any, key: string, value: any): void {",
+    "  box[key] = value;",
+    "}",
+    "function demo(): string {",
+    "  const box = new Box();",
+    "  const dynamic: any[] = [];",
+    "  dynamic.push({ n: 1 });",
+    "  dynamic.push({ n: 2 });",
+    "  put(box, `items`, dynamic);",
+    "  const held = box as Box;",
+    "  const items = held.items;",
+    "  const first = items[0];",
+    "  const second = items[1];",
+    "  return `${items.length} ${first.n} ${second.n}`;",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "2 1 2");
+});

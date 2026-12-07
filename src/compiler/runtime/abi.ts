@@ -5907,6 +5907,17 @@ double blaze_rt_own_key(BlazeValue value, const char* key) {
   return 0.0;
 }
 
+/* Whether a field's declared kind is a list of references a layout named.
+   Such a field holds the block whose words are the pointers of those records;
+   a slice of ref<any> holds the dynamic words instead, and a list written
+   into it stays the dynamic list it is. */
+static int blaze_rt_field_lays_pointers(const char* kind) {
+  if (kind == NULL) return 0;
+  if (strncmp(kind, "slice<ref<", 10) != 0 && strncmp(kind, "array<ref<", 10) != 0) return 0;
+  const char* inner = kind + 10;
+  return strncmp(inner, "any>", 4) != 0 && strncmp(inner, "any,", 4) != 0;
+}
+
 /* A field written by the name a dictionary entry would use. A compiled
    record holds the field at the offset and kind its descriptor states; a
    dictionary or dynamic object is left to the dictionary setter. */
@@ -5935,6 +5946,18 @@ static int blaze_rt_record_set_value(BlazeValue dictValue, const char* key, doub
       // record or a block is the handle the address is read out of.
       double reference = value;
       const BlazeValue held = blaze_value_from_dynamic(value);
+      // A named list is a block of the pointers its entries name, and a
+      // dynamic array written into one is laid down as that block. The list a
+      // record of an erased layout holds keeps its dynamic words.
+      if (held.tag == BLAZE_VALUE_HANDLE && held.kind == BLAZE_HANDLE_ARRAY &&
+          blaze_rt_field_lays_pointers(kind) && blaze_dyn_lookup(value) != NULL) {
+        double* block = blaze_rt_dict_values_pointers(value);
+        if (block != NULL) {
+          const void* stored = block;
+          memcpy(field, &stored, sizeof stored);
+          return 1;
+        }
+      }
       if (held.tag == BLAZE_VALUE_HANDLE &&
           (held.kind == BLAZE_HANDLE_RECORD || held.kind == BLAZE_HANDLE_ARRAY || held.kind == BLAZE_HANDLE_STRING)) {
         reference = (double)(uintptr_t)blaze_pointer_of_handle(value);
@@ -10738,8 +10761,12 @@ double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field,
     return handle;
   }
   const void* pointer = NULL;
+  const BlazeValue held = blaze_value_from_dynamic(value);
   if (strcmp(kind, "text") == 0) {
-    pointer = blaze_rt_to_text(blaze_value_from_dynamic(value));
+    pointer = blaze_rt_to_text(held);
+  } else if (blaze_rt_field_lays_pointers(kind) && held.tag == BLAZE_VALUE_HANDLE &&
+             held.kind == BLAZE_HANDLE_ARRAY && blaze_dyn_lookup(value) != NULL) {
+    pointer = blaze_rt_dict_values_pointers(value);
   } else {
     pointer = blaze_pointer_of_handle(value);
   }
