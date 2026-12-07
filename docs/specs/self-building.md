@@ -379,16 +379,23 @@ free a block the caller allocated before the call. The runtime probe opens two
 regions from two functions and checks that the first function's block survives
 the second's rewind.
 
-This passed `foldStatement`. The native compiler now reaches the optimizer's
-value walk and stops in `__closure_optimize_ir_22`: a callback parameter over a
-named record is typed `ref<any>` in the lifted arrow, while the function
-handing it the record writes the pointer. The call passes a pointer where the
-closure reads a double, so the visitor reads the pointer's bits as a value. A
-small program of a `walk(items: Item[], fn: (item: Item) => void)` and an arrow
-that reads `item.n` prints 7 under Node and faults in the native build. The next
-slice is preserving the named layout on a callback parameter's record shape, so
-the lifted arrow's parameter is the pointer the caller passes; the regression
-test is that program. The three-stage build follows that.
+A callback parameter over a named record is now the pointer the caller
+passes. A record expanded from an interface or a union alias carries the
+declaration name, and the arrow hints built for a function-typed argument use
+it; the general type conversion is unchanged. The interface and union repros
+agree with Node on both backends, and the compiler's own IR and subset checks
+read all 109 sources.
+
+This passed the optimizer's value walk. The native compiler now stops in
+`markWithin` on the program entry's statements list: the block's header magic is
+1, so the entry holds an address that is no longer a live block. The list is
+built by a collection helper whose loop carries a region. The region base is
+named by the enter call site, and two calls to the same helper share that site,
+so the second call's first turn rewinds the block the first call returned and
+the entry still holds. A call-site token cannot tell two calls of one helper
+apart. The next slice is a region scope that spans one loop invocation: begin
+before the loop, rewind at the top of each turn, and end on every exit, so each
+call starts its own base. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
