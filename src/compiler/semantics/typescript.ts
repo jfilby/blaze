@@ -4841,11 +4841,7 @@ class TypeScriptParser {
         if (arms !== undefined && arms.some((arm) => String(fieldOf(arm, "kind")) !== "record" && String(fieldOf(arm, "kind")) !== "ref")) {
           return ANY_TYPE;
         }
-        // A record expanded from a named declaration is that declaration's
-        // layout. A callback parameter typed as an interface is the pointer
-        // the caller hands over, and the name is what keeps it one.
-        const written = name ?? (fieldOf(shape, "name") as string | undefined);
-        return written === undefined || written === null ? ANY_TYPE : { kind: "ref", of: null, name: this.layoutRefName(written) };
+        return name === null ? ANY_TYPE : { kind: "ref", of: null, name };
       }
       default:
         return ANY_TYPE;
@@ -5435,7 +5431,7 @@ class TypeScriptParser {
     // untyped parameters.
     const savedArrow = this.arrowParameters;
     if (this.expectedShape !== null && this.expectedShape.kind === "function" && this.arrowAt() !== null) {
-      this.arrowParameters = this.expectedShape.params.map((param) => ({ type: this.typeExprOfShape(param), shape: param }));
+      this.arrowParameters = this.expectedShape.params.map((param) => ({ type: this.arrowParameterType(param), shape: param }));
     }
     try {
       const value = (read as (ignored?: unknown) => Expression)(undefined);
@@ -14374,6 +14370,23 @@ class TypeScriptParser {
             replace(entries);
             continue;
           }
+          // A record the read names is still a record the runtime can
+          // enumerate: its layout states the fields, and the loop reads a key
+          // and a value by position. This is the same entries the opaque path
+          // takes, now that an interface parameter has a named type rather than
+          // the unshaped reference.
+          {
+            const sourceShape = source === undefined ? null : this.shapeOf(source);
+            if (source !== undefined && sourceShape !== null && sourceShape.kind === "record" && sourceShape.index === null) {
+              const entries: Expression = { k: "call", name: "__collection_entries", args: [source] };
+              const dynamic: CollectionValue = { kind: "map", key: { kind: "text" }, value: ANY_TYPE };
+              this.collectionExpressions.set(entries, dynamic);
+              this.iteratedCollections.set(entries, dynamic);
+              this.expressionTypes.set(entries, ANY_TYPE);
+              replace(entries);
+              continue;
+            }
+          }
           this.report(
             "Object.entries reads a record or a map in a loop that names the two values",
             "an entry is two values of two types, which a list does not hold unless the loop reads them",
@@ -16120,7 +16133,7 @@ class TypeScriptParser {
     // gave the callback, not the opaque value a type this contract cannot spell
     // would be.
     const signature = callback ?? (shape !== null && shape.kind === "function"
-      ? shape.params.map((param) => ({ type: this.typeExprOfShape(param), shape: param }))
+      ? shape.params.map((param) => ({ type: this.arrowParameterType(param), shape: param }))
       : null);
     if (signature !== null) this.arrowParameters = signature;
     // The element the callback is handed is the element of a list this read
@@ -16135,6 +16148,19 @@ class TypeScriptParser {
       this.pendingArrow = savedPending;
       this.expectedShape = savedExpected;
     }
+  }
+
+  /**
+   * The type an arrow parameter is handed at a function-typed argument. A
+   * record expanded from an interface or a union alias is that declaration's
+   * layout: the caller passes its pointer, so the arrow parameter is the named
+   * reference rather than the opaque value an unnamed record becomes.
+   */
+  private arrowParameterType(param: ResolvedType): TypeExpr {
+    if (param.kind === "record" && param.name !== undefined) {
+      return { kind: "ref", of: null, name: this.layoutRefName(param.name) };
+    }
+    return this.typeExprOfShape(param);
   }
 
   /**
