@@ -380,11 +380,15 @@ regions from two functions and checks that the first function's block survives
 the second's rewind.
 
 This passed `foldStatement`. The native compiler now reaches the optimizer's
-value walk and stops in `__closure_optimize_ir_22`, a `walkSemanticValue`
-visitor that reads a child as a semantic value and finds something else. The
-next slice is that walk's children: a text part or a closure capture read
-through a dynamic list reaches the visitor as a word it loads as a record. The
-three-stage build follows that.
+value walk and stops in `__closure_optimize_ir_22`: a callback parameter over a
+named record is typed `ref<any>` in the lifted arrow, while the function
+handing it the record writes the pointer. The call passes a pointer where the
+closure reads a double, so the visitor reads the pointer's bits as a value. A
+small program of a `walk(items: Item[], fn: (item: Item) => void)` and an arrow
+that reads `item.n` prints 7 under Node and faults in the native build. The next
+slice is preserving the named layout on a callback parameter's record shape, so
+the lifted arrow's parameter is the pointer the caller passes; the regression
+test is that program. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
