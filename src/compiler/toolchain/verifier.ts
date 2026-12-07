@@ -643,7 +643,7 @@ export function verifyCandidate(request: VerifyRequest): VerificationResult {
     timeoutMs: 120_000,
     heapBytes: GENERATED_HEAP_BYTES,
   });
-  if (fieldOf(execution, "spawnError") !== undefined) {
+  if (fieldOf(execution, "spawnError")) {
     throw verificationError(
       `cannot run the candidate for ${functionName}`,
       String(fieldOf(execution, "spawnError")),

@@ -3810,7 +3810,7 @@ export async function compileFunctionC(request: CompileFunctionRequest): Promise
       fieldOf(request,"sourcePath"),
     ]);
     const stopped = run(fieldOf(stop,"command"), (fieldOf(stop,"args") as string[]), { timeoutMs: 120_000 });
-    if (fieldOf(stopped,"spawnError") !== undefined) {
+    if (fieldOf(stopped, "spawnError")) {
       throw new CompilerError("TargetError", "compile", "the C compiler is not available", fieldOf(stopped,"spawnError"), "", "", "");
     }
     if (fieldOf(stopped,"code") !== 0) {
@@ -3820,7 +3820,7 @@ export async function compileFunctionC(request: CompileFunctionRequest): Promise
     // assembly are one compilation rather than two that happen to agree.
     const assembly = assembleCommand(toolchain, fieldOf(request,"target"), fieldOf(request,"assemblyPath"), fieldOf(request,"objectPath"));
     const assembled = run(fieldOf(assembly,"command"), (fieldOf(assembly,"args") as string[]), { timeoutMs: 120_000 });
-    if (fieldOf(assembled,"spawnError") !== undefined) {
+    if (fieldOf(assembled, "spawnError")) {
       throw new CompilerError("TargetError", "compile", "the assembler is not available", fieldOf(assembled,"spawnError"), "", "", "");
     }
     if (fieldOf(assembled,"code") !== 0) {
@@ -3839,7 +3839,7 @@ export async function compileFunctionC(request: CompileFunctionRequest): Promise
       fieldOf(request,"sourcePath"),
     ]);
     const compiled = run(fieldOf(command,"command"), (fieldOf(command,"args") as string[]), { timeoutMs: 120_000 });
-    if (fieldOf(compiled,"spawnError") !== undefined) {
+    if (fieldOf(compiled, "spawnError")) {
       throw new CompilerError("TargetError", "compile", "the C compiler is not available", fieldOf(compiled,"spawnError"), "", "", "");
     }
     if (fieldOf(compiled,"code") !== 0) {

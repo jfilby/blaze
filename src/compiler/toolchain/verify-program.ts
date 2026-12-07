@@ -383,7 +383,7 @@ function stopFailure(binary: RunResult): string | null {
   // wrong output would hand a program that never executed to the model as a
   // verified implementation, and reporting it as a clean exit would say it
   // verified against itself.
-  if (runField(binary,"spawnError") !== undefined) return `the delivered program did not run: ${runField(binary,"spawnError")}`;
+  if (runField(binary, "spawnError")) return `the delivered program did not run: ${runField(binary,"spawnError")}`;
   if (runField(binary,"timedOut")) return "the delivered program did not finish";
   if (runField(binary,"signal") !== null) return `the delivered program was terminated by ${runField(binary,"signal")}`;
   if (runField(binary,"code") === null) return "the delivered program did not report an exit status";
@@ -443,7 +443,7 @@ export async function verifyProgram(request: ProgramVerificationRequest): Promis
     if (sqliteSource) before.push("--import", await sqlitePreludePath());
   }
   const source = run(String(fieldOf(toolchain,"command")), [...before, sourcePath, ...arguments_], { cwd: String(fieldOf(request,"directory")), timeoutMs: 120_000 });
-  if (runField(source,"spawnError") !== undefined) {
+  if (runField(source, "spawnError")) {
     throw new CompilerError("VerificationError", "verify", `${toolchain.command} is not available, so the program cannot be checked`, `${runField(source,"spawnError")}\ninstall ${toolchain.command}, or build this project as a function entry`, "", "", "");
   }
   if (Number(runField(source,"code")) !== 0) {

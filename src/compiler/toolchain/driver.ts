@@ -2515,7 +2515,7 @@ export async function buildProgramDriver(request: ProgramDriverRequest): Promise
   }
   const command = compileCommand(toolchain, linkOptions);
   const result = run(String(fieldOf(command,"command")), fieldOf(command,"args") as readonly string[], { timeoutMs: 120_000 });
-  if (fieldOf(result,"spawnError") !== undefined) {
+  if (fieldOf(result, "spawnError")) {
     throw driverError("the C compiler is not available", String(fieldOf(result,"spawnError")));
   }
   if (Number(fieldOf(result,"code")) !== 0) {

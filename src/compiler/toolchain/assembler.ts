@@ -292,7 +292,7 @@ export function assertAssemblerSupportsArch(
     input: ".text\n.globl probe\nprobe:\n\tret\n",
     timeoutMs: 30_000,
   });
-  if (fieldOf(result, "spawnError") !== undefined) {
+  if (fieldOf(result, "spawnError")) {
     throw new CompilerError("TargetError", "assemble", "the assembler is not available", String(fieldOf(result, "spawnError")), "", "", "");
   }
   if (Number(fieldOf(result, "code")) !== 0) {
@@ -380,7 +380,7 @@ export async function assemble(request: AssembleRequest): Promise<AssembleResult
   const toolchain = toolchainForTarget(fieldOf(request, "target") as TargetSpec);
   const command = assembleCommand(toolchain, fieldOf(request, "target") as TargetSpec, String(fieldOf(request, "assemblyPath")), String(fieldOf(request, "objectPath")));
   const result = run(String(fieldOf(command, "command")), fieldOf(command, "args") as readonly string[], { timeoutMs: 60_000 });
-  if (fieldOf(result, "spawnError") !== undefined) {
+  if (fieldOf(result, "spawnError")) {
     throw new CompilerError("TargetError", "assemble", "the assembler is not available", String(fieldOf(result, "spawnError")), "", "", "");
   }
   if (Number(fieldOf(result, "code")) !== 0) {

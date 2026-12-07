@@ -158,7 +158,7 @@ export async function compileC(request: CompileCRequest): Promise<CompileCResult
     sourcePath,
   ]);
   const compiled = run(String(fieldOf(command, "command")), fieldOf(command, "args") as readonly string[], { timeoutMs: 120_000 });
-  if (fieldOf(compiled, "spawnError") !== undefined) {
+  if (fieldOf(compiled, "spawnError")) {
     throw new CompilerError("TargetError", "compile", "the C compiler is not available", String(fieldOf(compiled, "spawnError")), "", "", "");
   }
   const exitCode = fieldOf(compiled, "code") as number | null;

@@ -78,7 +78,7 @@ export function benchmarkCandidate(request: BenchmarkRequest): BenchmarkResult {
       timeoutMs: 300_000,
       heapBytes: GENERATED_HEAP_BYTES,
     });
-    if (fieldOf(execution, "spawnError") !== undefined) {
+    if (fieldOf(execution, "spawnError")) {
       throw new CompilerError("BenchmarkError", "benchmark", `cannot run the candidate for ${functionName}`, fieldOf(execution, "spawnError") as string | undefined, functionName, candidateName, "");
     }
 

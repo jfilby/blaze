@@ -2037,7 +2037,7 @@ export async function buildFacilRuntime(
     ]);
     const compiled = await runAsync(String(fieldOf(command, "command")), fieldOf(command, "args") as string[], { timeoutMs: 300_000 });
     const exitStatus = fieldOf(compiled, "code");
-    if (fieldOf(compiled, "spawnError") !== undefined || exitStatus === null || Number(exitStatus) !== 0) {
+    if (fieldOf(compiled, "spawnError") || exitStatus === null || Number(exitStatus) !== 0) {
       throw new CompilerError("LinkError", "compile", "the HTTP adapter did not compile", `${adapterSource}\n${failureText(compiled)}`, "", "", "");
     }
   })();
@@ -2060,7 +2060,7 @@ export async function buildFacilRuntime(
       timeoutMs: 300_000,
     });
     const exitStatus = fieldOf(compiled, "code");
-    if (fieldOf(compiled, "spawnError") !== undefined || exitStatus === null || Number(exitStatus) !== 0) {
+    if (fieldOf(compiled, "spawnError") || exitStatus === null || Number(exitStatus) !== 0) {
       throw new CompilerError("LinkError", "compile", "facil.io did not compile", `${unitSource}\n${failureText(compiled)}`, "", "", "");
     }
     return objectPath;
@@ -2075,7 +2075,7 @@ export async function buildFacilRuntime(
   const bundle = relocatableLinkCommand(toolchain, bundledObject, bundleObjects);
   const linked = run(String(fieldOf(bundle, "command")), fieldOf(bundle, "args") as string[], { timeoutMs: 120_000 });
   const linkStatus = fieldOf(linked, "code");
-  if (fieldOf(linked, "spawnError") !== undefined || linkStatus === null || Number(linkStatus) !== 0) {
+  if (fieldOf(linked, "spawnError") || linkStatus === null || Number(linkStatus) !== 0) {
     throw new CompilerError("LinkError", "link", "the HTTP runtime did not bundle", String(fieldOf(linked, "stderr")).trim(), "", "", "");
   }
 

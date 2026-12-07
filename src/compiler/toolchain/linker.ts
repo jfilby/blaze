@@ -789,7 +789,7 @@ export function link(request: LinkRequest): void {
   for (const one of libraries) options[options.length] = one;
   const command = compileCommand(toolchain, options);
   const result = run(String(fieldOf(command, "command")), fieldOf(command, "args") as string[], { timeoutMs: 120_000 });
-  if (fieldOf(result, "spawnError") !== undefined) {
+  if (fieldOf(result, "spawnError")) {
     throw linkError("the C compiler is not available", String(fieldOf(result, "spawnError")), String(fieldOf(request, "functionName")));
   }
   if (Number(fieldOf(result, "code")) !== 0) {

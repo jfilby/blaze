@@ -519,7 +519,9 @@ export function spawnSync(
   const handle = exec.new();
   exec.arg(handle, command);
   for (const argument of args) exec.arg(handle, argument);
-  if (cwd !== undefined) exec.cwd(handle, cwd);
+  // An empty directory is no directory: a child that chdirs to "" answers
+  // ENOENT, which reads as a command that could not be started at all.
+  if (cwd !== undefined && cwd !== "") exec.cwd(handle, cwd);
   applyEnvironment(handle, env);
   if (input !== undefined) exec.input(handle, input);
   const timeout = timeoutMs === undefined ? 0 : timeoutMs;

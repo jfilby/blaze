@@ -81,7 +81,7 @@ export function identifyCompiler(toolchain: Toolchain): Promise<string> {
       fieldOf(command, "args") as readonly string[],
       { timeoutMs: 30_000 },
     );
-    if (fieldOf(version, "spawnError") !== undefined) {
+    if (fieldOf(version, "spawnError")) {
       throw new CompilerError("TargetError", "compile", "the C compiler is not available", String(fieldOf(version, "spawnError")), "", "", "");
     }
     const exitCode = fieldOf(version, "code") as number | null;
@@ -195,7 +195,7 @@ export async function compileRuntimeSource(request: {
     fieldOf(command, "args") as readonly string[],
     { timeoutMs: 120_000 },
   );
-  if (fieldOf(compiled, "spawnError") !== undefined) {
+  if (fieldOf(compiled, "spawnError")) {
     await discard(building);
     throw new CompilerError("TargetError", "compile", "the C compiler is not available", String(fieldOf(compiled, "spawnError")), "", "", "");
   }

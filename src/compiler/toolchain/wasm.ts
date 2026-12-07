@@ -159,7 +159,7 @@ export async function buildWasm(request: WasmBuildRequest): Promise<WasmBuildRes
   await writeFile(String(fieldOf(request, "textPath")), text, "utf8");
 
   const assembled = run("wat2wasm", ["--no-check", String(fieldOf(request, "textPath")), "-o", String(fieldOf(request, "modulePath"))], { timeoutMs: 60_000 });
-  if (fieldOf(assembled, "spawnError") !== undefined) {
+  if (fieldOf(assembled, "spawnError")) {
     throw new CompilerError("TargetError", "assemble", "a wasm build needs the WebAssembly text assembler wat2wasm", "install wabt (https://github.com/WebAssembly/wabt) so that wat2wasm is on PATH", "", "", "");
   }
   if (Number(fieldOf(assembled, "code")) !== 0) {
