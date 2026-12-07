@@ -4841,7 +4841,11 @@ class TypeScriptParser {
         if (arms !== undefined && arms.some((arm) => String(fieldOf(arm, "kind")) !== "record" && String(fieldOf(arm, "kind")) !== "ref")) {
           return ANY_TYPE;
         }
-        return name === null ? ANY_TYPE : { kind: "ref", of: null, name };
+        // A record expanded from a named declaration is that declaration's
+        // layout. A callback parameter typed as an interface is the pointer
+        // the caller hands over, and the name is what keeps it one.
+        const written = name ?? (fieldOf(shape, "name") as string | undefined);
+        return written === undefined || written === null ? ANY_TYPE : { kind: "ref", of: null, name: this.layoutRefName(written) };
       }
       default:
         return ANY_TYPE;

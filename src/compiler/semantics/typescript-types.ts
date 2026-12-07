@@ -136,6 +136,14 @@ export type ResolvedType =
       fields: Map<string, ResolvedField>;
       index: ResolvedType | null;
       /**
+       * The declaration the record was expanded from, where it had one. A
+       * record written as an interface or a union alias is also the named
+       * layout its callers pass; keeping the name lets a callback parameter
+       * be the pointer the caller hands it, not the opaque reference an
+       * unnamed record becomes.
+       */
+      name?: string;
+      /**
        * The arms a union of records was written as, in the order the source
        * wrote them. A record built from an interface has no arms; one built
        * from a union keeps them so that a value can say which arm it is.
@@ -736,7 +744,12 @@ function instantiateUncached(
     if (seen.has(decl)) return { kind: "ref", name };
     seen.add(decl);
     try {
-      return resolveTypeText(scope, String(fieldOf(decl, "target") ?? "any"), params, seen);
+      const target = resolveTypeText(scope, String(fieldOf(decl, "target") ?? "any"), params, seen);
+      // An alias keeps the name it was written under: a union of records is
+      // one layout at a callback boundary, and the name is what says which.
+      return String(fieldOf(target, "kind")) === "record" && fieldOf(target, "name") === undefined
+        ? { ...(target as Extract<ResolvedType, { kind: "record" }>), name }
+        : target;
     } finally {
       seen.delete(decl);
     }
@@ -765,7 +778,7 @@ function instantiateUncached(
     }
     const declIndex = fieldOf(decl, "index") as string | null;
     if (declIndex !== null) index = resolveTypeText(scope, declIndex, params, seen);
-    return { kind: "record", fields, index };
+    return { kind: "record", fields, index, name };
   } finally {
     seen.delete(decl);
   }

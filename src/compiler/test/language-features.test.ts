@@ -713,6 +713,57 @@ test("a list read through a name still grows the field it came from", async () =
   }
 });
 
+test("a callback parameter over an interface is the record pointer the caller passes", async () => {
+  // A callback parameter written as an interface is the layout's pointer, not
+  // the opaque reference a record without a name becomes: the caller hands it
+  // the pointer and the arrow reads the fields through it.
+  const source = [
+    "interface Item {",
+    "  n: number;",
+    "}",
+    "function walk(items: Item[], fn: (item: Item) => void): void {",
+    "  for (const item of items) fn(item);",
+    "}",
+    "function use(): number {",
+    "  let total = 0;",
+    "  walk([{ n: 3 }, { n: 4 }], (item) => {",
+    "    total += item.n;",
+    "  });",
+    "  return total;",
+    "}",
+    "console.log(use());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "7", `the ${backend} backend passes the interface pointer`);
+  }
+});
+
+test("a callback parameter over a union alias is the record pointer the caller passes", async () => {
+  // A union of records is one layout at a callback boundary; the alias name is
+  // what makes the arrow's parameter the pointer the caller passes.
+  const source = [
+    "type Item = { k: `a`; n: number } | { k: `b`; s: string };",
+    "function walk(items: Item[], fn: (item: Item) => void): void {",
+    "  for (const item of items) fn(item);",
+    "}",
+    "function use(): number {",
+    "  let total = 0;",
+    "  walk([{ k: `a`, n: 3 }, { k: `b`, s: `x` }], (item) => {",
+    "    if (item.k === `a`) total += item.n;",
+    "  });",
+    "  return total;",
+    "}",
+    "console.log(use());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "3", `the ${backend} backend passes the union pointer`);
+  }
+});
+
 test("a callback inside a callback keeps the enclosing parameter and its answer", async () => {
   // The inner callback reads `held`, a parameter of `check`, while a module
   // value of the same spelling exists. It also answers a boolean from a call:
