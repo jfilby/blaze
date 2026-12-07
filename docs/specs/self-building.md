@@ -205,10 +205,12 @@ source is seeded from the host, and a block refuses a duplicate declaration.
    build time); the fixed-point test agrees today only because every stage runs
    with cwd `src/compiler`, which happens to equal the Node package root.
 5. **A filesystem failure reads as success.** `core/platform-native.ts:178` and
-   `:198` answer the runtime's empty text for a failed read
-   (`runtime/abi.ts:10047-10053`) where Node rejects or throws, so a missing
-   project, source or replay file becomes an empty string and the diagnostic
-   names the wrong problem. `writeFile`, `appendFile`, `mkdir`, `copyFile`,
+   `:198` drop what the runtime answers where Node rejects or throws: a read of
+   a directory is the runtime's empty text (`runtime/abi.ts:10271-10277`), and
+   a missing or unreadable file is worse - `blaze_rt_file_read` raises
+   (`:7797`) and a raise prints and exits with status 2 (`:7148-7152`), so a
+   missing project, source or replay file ends the native compiler where Node
+   rejects into a caller's catch. `writeFile`, `appendFile`, `mkdir`, `copyFile`,
    `rename`, `rm` and `syncFile` (`:183-285`) drop the runtime's 0/1 answer, so a
    record write or an artifact copy can report success with nothing on disk and
    the next build reads stale state; `stat` (`:247`) answers a missing path with
@@ -275,6 +277,54 @@ source is seeded from the host, and a block refuses a duplicate declaration.
     and a program reading `globalThis.WebAssembly` receives null. The engine
     check belongs in the runtime, or the target should be refused with a clear
     message.
+
+11. **A temporary directory is made under the temporary directory, whatever
+    the prefix says.** `core/platform-native.ts:262-270` joins `tmpdir()` with
+    `${prefix}${pid}-${attempt}`. Node's `mkdtemp` appends its suffix to the
+    prefix itself: an absolute prefix names an absolute path, and a relative one
+    is made relative to the process's directory. The compiler's only caller
+    passes an absolute one, `mkdtemp(join(tmpdir(), "blaze-sqlite-"))`
+    (`toolchain/verify-program.ts:315`), so the path asked for is
+    `/tmp/tmp/blaze-sqlite-...`: the parent is not there, every make fails, and
+    after 256 attempts the function answers `/tmp/tmp/blaze-sqlite-`, which
+    nothing made. Every file written under it then fails through finding 5's
+    dropped answers, and a relative prefix is put in the temporary directory
+    where Node puts it beside the caller. The prefix is a path, not a name.
+12. **A command's input is written before its output is read.**
+    `runtime/abi.ts:8334-8343` writes the whole of `command->input` into the
+    child's stdin and only then starts the poll loop that drains its output
+    (`:8349`). The Node child does not have that shape, and it costs three
+    things. A child that exits before it reads all of its input closes the pipe,
+    and SIGPIPE is not ignored on this path - `blaze_rt_process_run` does it
+    (`:10333`) and this does not - so the write kills the compiler. A child that
+    fills its output pipe before it reads its input blocks in `write` while the
+    parent blocks in `write` too: neither side runs. And the deadline is taken
+    after the write (`:8353`), so the timeout covers neither of those. The
+    verifier hands a run request to the delivered program on stdin
+    (`toolchain/verifier.ts:642`), and a request for a large function can pass
+    the pipe's capacity. The write belongs in the poll loop beside the reads,
+    with SIGPIPE ignored for the duration.
+13. **A recursive remove follows a symbolic link into its target.**
+    `runtime/abi.ts:7894-7918` asks `stat` (`:7898`), which follows a link, and
+    recurses into the directory it names before removing the path. The
+    compiler's `rm` (`core/platform-native.ts:284`) is lowered to `fs.rmSync`
+    and so to this entry (`toolchain/ir-c.ts:293`,
+    `toolchain/ir-machine.ts:233`). Node's `rm` on a symbolic link removes the
+    link and not what it names: a build directory or a state directory that is a
+    link has its target emptied and the link left. The walk should ask `lstat`
+    and remove a link as a file, which is what `blaze_rt_path_remove` already
+    does through `blaze_remove_tree` (`:10150`).
+14. **A text write stops at its first zero byte.** The runtime carries a text
+    with its length (`blaze_rt_text_length`, `runtime/abi.ts:4947-4956`), but
+    the file services measure it with `strlen`: the write (`:7833-7841`), the
+    append (`:10262-10269`) and the box a read answers with (`:7409-7416`, from
+    `:7823`). A file holding a zero byte is read as the text before it and
+    written as the text before it. A WebAssembly module begins with `\0asm`, so
+    this is every module: `toolchain/ir-wasm.ts:5235` and `:5274` write the
+    module bytes through `writeFile`, and `toolchain/wasm.ts:178` reads one back
+    as a text. Either the file services take the length the text carries, or
+    binary bytes are written and read through a byte service rather than a text
+    one.
 
 What the audit found sound: number-to-text formatting matches V8 on `0.1 + 0.2`,
 `1e21`, `1e-7`, `1e20`, `5e-324`, `1.7976931348623157e308`, `1/3`, `-0`,
