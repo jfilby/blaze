@@ -15165,6 +15165,27 @@ class TypeScriptParser {
                 }
               }
             }
+            // A name declared from a field is the field's list under another
+            // spelling. The cast that named it may not know the field's element
+            // (an imported record is `any` in this module), so the base's shape
+            // is asked for the declaration the field was written at. The push
+            // then grows the block the field's reader loads references from.
+            if (declaredFieldSequence === null && receiver.k === "ident") {
+              const alias = this.listAliases.get(receiver.name);
+              if (alias !== undefined) {
+                const base = this.shapeOf({ k: "ident", name: alias.base });
+                if (base !== null) {
+                  const found = fieldOfType(this.typeTable, base, alias.field);
+                  const field = found === null ? null : fieldOf(found, "type") as ResolvedType;
+                  if (field !== null && field.kind === "list") {
+                    const held = field.of as ResolvedType;
+                    if (held.kind === "ref" || held.kind === "primitive" || held.kind === "text") {
+                      declaredFieldSequence = { kind: "slice", of: this.typeExprOfShape(held) };
+                    }
+                  }
+                }
+              }
+            }
             const sequence = place === null ? null : (declaredFieldSequence ?? this.valueTypeOf(receiver));
             const valueSequence = declaredFieldSequence ?? this.valueTypeOf(receiver);
             const elements = valueSequence.kind === "slice" || valueSequence.kind === "array" ? valueSequence : null;
