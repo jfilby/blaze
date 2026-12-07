@@ -392,18 +392,25 @@ loop is left, and the runtime keeps a stack of invocation bases. Two calls of
 one helper each begin their own base. The runtime probe grows a block twice and
 checks the first call's block survives the second.
 
-The native compiler still stops in `markWithin` on the program entry's
-statements list. The diagnostics place the change precisely: immediately after
-`resolveProgram` the entry's `statements` is a valid compiled block, and by
-`markRegionLoops` it is a dynamic array (its first word is the array kind).
-Nothing writes the field through a runtime setter; the optimizer's passes
-rebuild a block's statements through a local alias of
-`fieldOf(block, "statements")`. The local is typed `SemanticStatement[]`, but
-`SemanticStatement` is a name the frontend does not hold in that module, so the
-push takes the dynamic path and writes a dynamic list pointer into the field.
-The next slice is the alias push's element: where a name aliases a field, read
-the field's declared element shape from the base and grow a compiled block of
-it. The three-stage build follows that.
+The native compiler's diagnostics place the change precisely: immediately after
+`resolveProgram` the program entry's `statements` is a valid compiled block, and
+by `markRegionLoops` it is a dynamic array. The optimizer's passes rebuild a
+block's statements through a local of `fieldOf(block, "statements")`. The local
+is typed `SemanticStatement[]`, but `SemanticStatement` is a name the frontend
+does not hold in that module, so the list is dynamic and the field's compiled
+reader finds a dynamic array. A push through a name aliasing the field now uses
+the field's declared element, which is not the write this pass makes.
+
+A broad runtime bridge that laid a dynamic list down as a compiled block when it
+was written into a slice field made the native program IR resolve and validate
+and the build reach the C toolchain. It also changed legitimate `any[]` fields,
+and five language programs failed, so it was reverted. The host fixes it needed
+remain: a command is not asked to `chdir` to an empty directory, and a spawn
+result's absence is tested for truth rather than against `undefined`, which the
+native record cannot tell from an empty word. The next slice is a typed
+`setFieldOn(record, field, list)`: when the record's declared field is a list of
+names, the write grows the compiled block of those pointers, while an `any[]`
+field keeps the dynamic list it is. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
