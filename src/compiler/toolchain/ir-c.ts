@@ -1360,12 +1360,20 @@ class FunctionEmitter {
         // still runs the loop it was given, in the order the source wrote it.
         const canonicalBound = !readEveryTurn(fieldOf(loop,"to"));
         const canonicalStep = given === null || !readEveryTurn(given);
+        // The region belongs to this invocation of the loop: it begins here
+        // and is rewound at every turn, so two calls of one helper do not
+        // share a base and the second cannot take the first's blocks.
+        const openedRegion = this.region;
+        const markedRegion = fieldOf(loop,"region") === true;
+        if (markedRegion) this.write([`${pad(depth)}${RUNTIME_NAME}_region_begin();`]);
         if (fieldOf(loop,"parallel") === true && canonicalBound && canonicalStep) {
           this.write([`${pad(depth)}${this.parallelDirective(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>)}`]);
         }
         this.write([`${pad(depth)}for (${written} ${variable} = ${from ?? start}; ${variable} ${bound} ${end}; ${move}) {`]);
         this.turn(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>, depth + 1);
         this.write([`${pad(depth)}}`]);
+        if (markedRegion) this.write([`${pad(depth)}${RUNTIME_NAME}_region_finish();`]);
+        this.region = openedRegion;
         break;
       }
       case "each": {
@@ -1379,6 +1387,9 @@ class FunctionEmitter {
         // source wrote it.
         const length = fieldOf(loop,"parallel") === true && readEveryTurn(fieldOf(loop,"length")) ? this.temporary("blaze_length") : null;
         if (length !== null) this.write([`${pad(depth)}size_t ${length} = ${walk as string};`]);
+        const openedRegion = this.region;
+        const markedRegion = fieldOf(loop,"region") === true;
+        if (markedRegion) this.write([`${pad(depth)}${RUNTIME_NAME}_region_begin();`]);
         if (fieldOf(loop,"parallel") === true) {
           this.write([`${pad(depth)}${this.parallelDirective(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>)}`]);
         }
@@ -1401,6 +1412,8 @@ class FunctionEmitter {
         ]);
         this.turn(loop as Extract<SemanticLoop, { kind: "counted" | "each" }>, depth + 1);
         this.write([`${pad(depth)}}`]);
+        if (markedRegion) this.write([`${pad(depth)}${RUNTIME_NAME}_region_finish();`]);
+        this.region = openedRegion;
         break;
       }
     }
@@ -1423,11 +1436,10 @@ class FunctionEmitter {
       this.block(fieldOf(loop,"body"), depth);
       return;
     }
-    this.write([`${pad(depth)}${RUNTIME_NAME}_region_enter();`]);
+    this.write([`${pad(depth)}${RUNTIME_NAME}_region_rewind();`]);
     const opened = this.region;
     this.region = { header: fieldOf(loop,"header") };
     this.block(fieldOf(loop,"body"), depth);
-    this.write([`${pad(depth)}${RUNTIME_NAME}_region_leave();`]);
     this.region = opened;
   }
 
@@ -1472,14 +1484,15 @@ class FunctionEmitter {
     // the cursor, and a block released on that path reached the slab's released
     // list while the region was still rewound over the same bytes — two live
     // blocks in one piece of memory from the next turn on.
-    if (String(fieldOf(terminator,"target")) !== String(fieldOf(open,"header")) && this.region !== null && String(fieldOf(this.region,"header")) === String(fieldOf(open,"header"))) this.leaveRegion(depth);
+    // A break reaches the end written after the loop, which ends the
+    // invocation's region; a return has no path there and ends it here.
     this.write([`${pad(depth)}${String(fieldOf(terminator,"target")) === String(fieldOf(open,"header")) ? "continue;" : "break;"}`]);
   }
 
   /** Leaves the region the code being written is inside, where there is one. */
   private leaveRegion(depth: number): void {
     if (this.region === null) return;
-    this.write([`${pad(depth)}${RUNTIME_NAME}_region_leave();`]);
+    this.write([`${pad(depth)}${RUNTIME_NAME}_region_finish();`]);
     this.region = null;
   }
 

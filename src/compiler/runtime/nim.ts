@@ -521,6 +521,27 @@ proc blaze_rt_region_leave*() {.exportc, cdecl.} =
   ## start again.
   blazeRegionLeave()
 
+var blazeRegionScopes: array[64, pointer]
+
+proc blaze_rt_region_begin*() {.exportc, cdecl.} =
+  ## Begin the region of one loop invocation where the cursor stands now.
+  if blazeRegionDepth < 64:
+    blazeRegionScopes[blazeRegionDepth] = blazeRegionAt
+  inc blazeRegionDepth
+
+proc blaze_rt_region_rewind*() {.exportc, cdecl.} =
+  ## Rewind one invocation's region to the cursor it began at.
+  if blazeRegionDepth > 0 and blazeRegionDepth <= 64:
+    let base = blazeRegionScopes[blazeRegionDepth - 1]
+    if base != nil:
+      blazeRegionAt = base
+
+proc blaze_rt_region_finish*() {.exportc, cdecl.} =
+  ## End the invocation's region. Nothing is freed; the next invocation begins
+  ## where this one finished.
+  if blazeRegionDepth > 0:
+    dec blazeRegionDepth
+
 proc blaze_rt_parallel_for*(count: csize_t, turn: proc (frame: pointer, first, last: csize_t) {.cdecl.}, frame: pointer) {.exportc, cdecl.} =
   ## Run the turn over the counters [0, count). This host runs the turns in
   ## order, in one part, on the thread that called: a Nim host would need

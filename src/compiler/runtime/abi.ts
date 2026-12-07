@@ -1449,6 +1449,30 @@ entry(
     { tags: ["memory"] },
   ),
   entry(
+    "blaze_rt_region_begin",
+    "void",
+    [],
+    "Begins the region of one loop invocation at the current cursor.",
+    "The compiler emits this once before a marked loop, rewinds it at the top of every turn, and ends it where the loop is left. Two calls of one helper each begin their own region, so the second call cannot rewind a block the first call returned and the caller still holds.",
+    { tags: ["memory"] },
+  ),
+  entry(
+    "blaze_rt_region_rewind",
+    "void",
+    [],
+    "Rewinds the open region to the cursor its invocation began at.",
+    "Only the blocks this invocation allocated since it began are handed back: a block the caller held before the call lies before the base and is left alone.",
+    { tags: ["memory"] },
+  ),
+  entry(
+    "blaze_rt_region_finish",
+    "void",
+    [],
+    "Ends the region begun by blaze_rt_region_begin.",
+    "Nothing is freed at the end: the blocks of the invocation are the caller's if the region was left without a return, and the next invocation begins at the cursor this one finished at.",
+    { tags: ["memory"] },
+  ),
+  entry(
     "blaze_rt_parallel_for",
     "void",
     [
@@ -4425,6 +4449,12 @@ static _Thread_local unsigned blaze_rt_region_depth = 0;
    cursor, so it cannot hand out, or take back, a block the caller still
    holds. */
 static _Thread_local uint64_t blaze_rt_region_owner = 0;
+/* One entry per open marked-loop invocation: where its cursor began and which
+   slab that base was in. A rewind uses the base only while the slab is still
+   the one the invocation began in; a turn that filled the slab starts its
+   notice in the fresh one, and the old blocks are abandoned, not freed. */
+typedef struct { char* base; char* slab; } blaze_rt_region_scope;
+static _Thread_local blaze_rt_region_scope blaze_rt_region_scopes[64];
 
 /* How much a region asks for when it starts. It is big enough that the tree of
    a benchmark run is built without ever reaching for a second one, and small
@@ -4674,6 +4704,34 @@ void blaze_rt_region_leave(void) {
      the compiler writes the closing call on the path out of the body as well.
      One call too many ends the outermost region; one call too few would leave
      the thread allocating from a cursor nothing rewinds again. */
+  if (blaze_rt_region_depth > 0) blaze_rt_region_depth -= 1;
+}
+
+void blaze_rt_region_begin(void) {
+  if (blaze_rt_region_depth < 64) {
+    blaze_rt_region_scopes[blaze_rt_region_depth].base = blaze_rt_region_at;
+    blaze_rt_region_scopes[blaze_rt_region_depth].slab = blaze_rt_region_base;
+  }
+  blaze_rt_region_depth += 1;
+}
+
+void blaze_rt_region_rewind(void) {
+  if (blaze_rt_region_depth == 0) return;
+  const unsigned at = blaze_rt_region_depth - 1;
+  if (at >= 64) return;
+  char* base = blaze_rt_region_scopes[at].base;
+  // A slab that filled is abandoned rather than moved, so an invocation whose
+  // turn outgrew it continues in the fresh slab and rewinds from its start.
+  if (blaze_rt_region_scopes[at].slab != blaze_rt_region_base) base = blaze_rt_region_base;
+  if (base == NULL) base = blaze_rt_region_base;
+  if (base == NULL) return;
+  blaze_pointer_forget_range(base, blaze_rt_region_end);
+  blaze_rt_region_at = base;
+  blaze_rt_region_scopes[at].base = base;
+  blaze_rt_region_scopes[at].slab = blaze_rt_region_base;
+}
+
+void blaze_rt_region_finish(void) {
   if (blaze_rt_region_depth > 0) blaze_rt_region_depth -= 1;
 }
 
