@@ -386,16 +386,24 @@ it; the general type conversion is unchanged. The interface and union repros
 agree with Node on both backends, and the compiler's own IR and subset checks
 read all 109 sources.
 
-This passed the optimizer's value walk. The native compiler now stops in
-`markWithin` on the program entry's statements list: the block's header magic is
-1, so the entry holds an address that is no longer a live block. The list is
-built by a collection helper whose loop carries a region. The region base is
-named by the enter call site, and two calls to the same helper share that site,
-so the second call's first turn rewinds the block the first call returned and
-the entry still holds. A call-site token cannot tell two calls of one helper
-apart. The next slice is a region scope that spans one loop invocation: begin
-before the loop, rewind at the top of each turn, and end on every exit, so each
-call starts its own base. The three-stage build follows that.
+A marked loop's region now spans one invocation: the C emitter begins it
+before the loop, rewinds it at the top of every turn, and finishes it where the
+loop is left, and the runtime keeps a stack of invocation bases. Two calls of
+one helper each begin their own base. The runtime probe grows a block twice and
+checks the first call's block survives the second.
+
+The native compiler still stops in `markWithin` on the program entry's
+statements list. The diagnostics place the change precisely: immediately after
+`resolveProgram` the entry's `statements` is a valid compiled block, and by
+`markRegionLoops` it is a dynamic array (its first word is the array kind).
+Nothing writes the field through a runtime setter; the optimizer's passes
+rebuild a block's statements through a local alias of
+`fieldOf(block, "statements")`. The local is typed `SemanticStatement[]`, but
+`SemanticStatement` is a name the frontend does not hold in that module, so the
+push takes the dynamic path and writes a dynamic list pointer into the field.
+The next slice is the alias push's element: where a name aliases a field, read
+the field's declared element shape from the base and grow a compiled block of
+it. The three-stage build follows that.
 
 The build generates the compiler's functions through the C emitter. Generation
 uses one worker process on this host: two full compiler graphs exhaust its
