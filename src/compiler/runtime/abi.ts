@@ -7524,15 +7524,11 @@ const char* blaze_rt_to_text_or_absent(double handle) {
    dynamic value as the handle its kind names, and both are the text the method
    parameter reads. */
 const char* blaze_rt_text_of_word(double word) {
-  if (word == 0.0) return NULL;
+  if (word == 0.0 || word != word) return NULL;
   const BlazeValue value = blaze_value_from_dynamic(word);
   if (value.tag == BLAZE_VALUE_HANDLE) {
-    uint64_t payload = 0;
-    memcpy(&payload, &word, sizeof payload);
-    if (blaze_registry_entry_of_payload(payload) != NULL) {
-      if (value.kind == BLAZE_HANDLE_NIL) return NULL;
-      return blaze_rt_to_text(value);
-    }
+    if (value.kind == BLAZE_HANDLE_NIL) return NULL;
+    return blaze_rt_to_text(value);
   }
   return (const char*)(uintptr_t)word;
 }

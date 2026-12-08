@@ -15421,12 +15421,35 @@ class TypeScriptParser {
           const callValue = this.expressionFunctionType(receiver);
           if (target.field === "call" && args.length >= 1 && (callValue !== null || this.classOfExpression(receiver) === null)) {
             const held = callValue;
+            // A method field is a closure that already holds the object it
+            // runs on, so `obj.method.call(obj, x)` hands that object twice:
+            // the closure captures it, and `.call` has no receiver to rebind.
+            // An arrow is the same: its `this` is lexical. The first argument
+            // is dropped where it names the object the field was read from.
+            const sameRead = (left: Expression, right: Expression): boolean =>
+              sameValue(left, right) ||
+              (left.k === "ident" && right.k === "ident" && left.name === right.name) ||
+              (left.k === "member" && right.k === "member" &&
+                left.field === right.field && sameRead(left.base, right.base));
+            const receiverArgs = receiver.k === "call" ? fieldOf(receiver, "args") as Expression[] : [];
+            const fieldRead = receiver.k === "call" &&
+              (String(fieldOf(receiver, "name")) === "fieldOf" || String(fieldOf(receiver, "name")).endsWith("__fieldOf")) &&
+              receiverArgs.length === 2;
+            const bound =
+              (receiver.k === "member" && sameRead(receiver.base, args[0] as Expression)) ||
+              (fieldRead && sameRead(receiverArgs[0] as Expression, args[0] as Expression));
+            const written = bound ? args.slice(1) : args;
             // The arguments name the arity of this call: a function type with
             // a rest parameter states fewer than the call actually passes, so
-            // the invoke is written at the arity the source spelled out.
-            const params = args.map(() => ANY_TYPE);
+            // the invoke is written at the arity the source spelled out. A
+            // bound method's own parameters are the types its fields state; a
+            // text written at the call stays the text the method reads.
+            const declared = held !== null ? held.params : null;
+            const params = bound && declared !== null && declared.length === written.length
+              ? declared
+              : written.map(() => ANY_TYPE);
             const returns = held !== null ? held.returns : ANY_TYPE;
-            const called: Expression = { k: "invoke", callee: receiver, args, params, returns };
+            const called: Expression = { k: "invoke", callee: receiver, args: written, params, returns };
             if (held !== null && held.shape !== undefined) this.expressionShapes.set(called, held.shape);
             replace(called);
             continue;
