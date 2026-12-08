@@ -15426,7 +15426,7 @@ class TypeScriptParser {
             // value of a dynamic field read does not carry. The base's shape
             // and the key are both written here, so the call is read at the
             // parameters the declaration states.
-            if (held === null && receiver.k === "call") {
+            if ((held === null || held.rest === true) && receiver.k === "call") {
               const receiverName = String(fieldOf(receiver, "name"));
               const receiverArgs = fieldOf(receiver, "args") as Expression[];
               const key = receiverArgs.length === 2 ? textValue(receiverArgs[1] as Expression) : null;

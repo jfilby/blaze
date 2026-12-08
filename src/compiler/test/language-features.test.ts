@@ -8116,7 +8116,7 @@ test("a method read by name is called with the receiver its field holds", async 
     "class E {",
     "  private t: T;",
     "  constructor(t: T) { this.t = t; }",
-    "  run(): string { return (fieldOf(this.t, `lit`) as any).call(this.t, `a`, `b`); }",
+    "  run(): string { return (fieldOf(this.t, `lit`) as (...args: any[]) => any).call(this.t, `a`, `b`); }",
     "}",
     "console.log(new E(new D()).run());",
     "",
