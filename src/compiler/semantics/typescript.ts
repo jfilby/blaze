@@ -6418,6 +6418,15 @@ class TypeScriptParser {
         value: parameter === undefined ? this.defaultFieldValue(field) : { k: "ident", name: String(fieldOf(parameter, "name")) },
       };
     }
+    // A method is a field of the object it is called on: an interface method
+    // read is a field read by name, and the class object is the record the
+    // field is found in. The closure is written after the object exists,
+    // because it captures the instance the object is.
+    const methodMembers: ClassMethod[] = [];
+    for (const method of fieldOf(info, "methods") as ClassMethod[]) methodMembers[methodMembers.length] = method;
+    for (const method of methodMembers) {
+      objectFields[objectFields.length] = { name: String(fieldOf(method, "name")), value: { k: "null" } };
+    }
     const object: Expression = { k: "object", fields: objectFields };
     const instance = this.instanceName(params);
     const body: Statement[] = [{ kind: "declare", name: instance, type: null, init: object, line: infoLine }];
@@ -6449,6 +6458,26 @@ class TypeScriptParser {
       const fieldCollection = this.collectionOfExpression(value);
       if (fieldCollection !== null) this.classFieldCollections.set(`${info.name}.${fieldName}`, fieldCollection);
       body[body.length] = { kind: "memberAssign", base: instance, field: fieldName, op: "=", value, line: Number(fieldOf(field, "line")) };
+    }
+    // The method field is a closure over the instance: a call through the
+    // field hands the closure its own arguments, and the captured instance is
+    // the receiver the method is entered with.
+    for (const method of methodMembers) {
+      const methodName = String(fieldOf(method, "name"));
+      const methodParams = fieldOf(method, "params") as readonly ClassParam[];
+      const methodLine = Number(fieldOf(method, "line"));
+      const functionName = `${infoName}_${methodName}`;
+      const returns = this.returnTypeForName(String(fieldOf(method, "returnTypeName")), methodLine);
+      const binding: ArrowBinding = {
+        function: functionName,
+        captures: [instance],
+        captureTypes: [this.referenceTo(infoName)],
+        params: this.methodParams(methodParams),
+        returns,
+        line: methodLine,
+      };
+      const arrow: Expression = { k: "arrow", name: functionName, captures: [instance], code: this.closureCode(binding) };
+      body[body.length] = { kind: "memberAssign", base: instance, field: methodName, op: "=", value: arrow, line: methodLine };
     }
     const constructorSource = own ?? (fieldOfOptional(inherited, "body") as ClassMethod | null | undefined) ?? null;
     if (constructorSource !== null) {
@@ -8819,7 +8848,13 @@ class TypeScriptParser {
       const present = members.filter((member) => !this.isAbsentType((fieldOf(member, "start") as number), (fieldOf(member, "end") as number)));
       if (present.length === 1) {
         const only = present[0] as { start: number; end: number };
-        return this.typeFromTokens((fieldOf(only, "start") as number), (fieldOf(only, "end") as number), false);
+        const held = this.typeFromTokens((fieldOf(only, "start") as number), (fieldOf(only, "end") as number), false);
+        // A text has no absence in the value model: the empty text is a
+        // value, and the null pointer an absent one is is no string at all.
+        // The union is the dynamic value, so a `typeof` guard over it is asked
+        // at run time instead of folded to the one member written.
+        if (held.kind === "text") return ANY_TYPE;
+        return held;
       }
       if (present.length === 0) return ANY_TYPE;
     }
@@ -13090,10 +13125,16 @@ class TypeScriptParser {
    */
   private typeofValue(operand: Expression): Expression {
     let type: TypeExpr | null = null;
-    // A name is held at the type its declaration states: a contract type and
-    // the shape beside it do not always agree, and the declaration is the one
-    // the value was typed at.
-    if (operand.k === "ident") type = this.valueTypes.get(operand.name) ?? null;
+    // A name the body declared as the dynamic handle is no one type: the shape
+    // beside it is the value it was read from, not what the handle holds, so
+    // the runtime answers the question. The other names are held at the type
+    // their declaration states: a contract type and the shape beside it do not
+    // always agree, and the declaration is the one the value was typed at.
+    let declaredDynamic = false;
+    if (operand.k === "ident") {
+      type = this.valueTypes.get(operand.name) ?? null;
+      declaredDynamic = type !== null && unknownReference(type);
+    }
     if (operand.k === "bigint") type = BIGINT_RESULT;
     if (operand.k === "literal") type = NUMBER_RESULT;
     if (operand.k === "text") type = TEXT_RESULT;
@@ -13118,21 +13159,28 @@ class TypeScriptParser {
     // refused because the value is not a name.
     if (type === null || unknownReference(type)) {
       type = null;
-      const held = this.valueTypeOf(operand);
-      if (!unknownReference(held)) type = held;
+      if (!declaredDynamic) {
+        const held = this.valueTypeOf(operand);
+        if (!unknownReference(held)) type = held;
+      }
     }
     // An interface erases to a reference with no name, which is the same form a
     // value the read does not know takes: `unknown`, `any`, and the field of a
     // type the module graph has not linked all erase to it. The shape says which
     // of the two the value is, because a declaration the read holds keeps the
     // name of the interface it was written at.
-    if (type === null) {
+    if (type === null && !declaredDynamic) {
       const shape = this.shapeOf(operand);
       // A union of shapes is not one kind: its arms may be a text, a number and
       // a record, and which one a value is is the question `typeof` asks at run
       // time. A single interface erases to the reference its fields are read
-      // through, and that one is an object and says so where it is read.
-      if (shape !== null && shape.kind !== "any" && (shape.kind !== "record" || (fieldOf(shape, "arms") as ResolvedType[] | undefined) === undefined)) type = this.typeExprOfShape(shape);
+      // through, and that one is an object and says so where it is read. A
+      // text shape says nothing here: the handle an absent text is is not the
+      // string the shape names, so the runtime answers.
+      if (shape !== null && shape.kind !== "any" && (shape.kind !== "record" || (fieldOf(shape, "arms") as ResolvedType[] | undefined) === undefined)) {
+        const held = this.typeExprOfShape(shape);
+        if (held.kind !== "text") type = held;
+      }
     }
     if (type === null) {
       const asked: Expression = { k: "call", name: "JSON.typeof", args: [operand] };
@@ -13719,6 +13767,17 @@ class TypeScriptParser {
                 continue;
               }
             }
+          }
+        }
+        // A tuple is the pair record `first`/`second` the value is, so
+        // `pair[0]` is the first and `pair[1]` the second. A dynamic index on
+        // the pair's address read an array the record is not.
+        const pair = this.shapeOf(target);
+        if (pair !== null && pair.kind === "record" && pair.tuple === true) {
+          const position = numberValue(index);
+          if (position === 0n || position === 1n) {
+            replace({ k: "member", base: target, field: position === 0n ? "first" : "second" });
+            continue;
           }
         }
         replace(target.k === "argv" ? { k: "argv", index } : { k: "index", base: target, index });
@@ -17517,18 +17576,23 @@ class TypeScriptParser {
     const line = this.liftedArrows.get(binding.function)?.line ?? binding.line ?? 0;
     const captured = fieldOf(binding, "captures") as string[];
     const written = fieldOf(binding, "params") as { name: string; type: TypeExpr; shape?: ResolvedType | null; default?: Expression; }[];
+    // The closure is the entry's first parameter, and a method may write a
+    // parameter of its own called `self`: the entry's name is one no parameter
+    // of the call already has.
+    let closureSelf = "self";
+    while (written.some((param) => param.name === closureSelf)) closureSelf = `_${closureSelf}`;
     const args: Expression[] = [];
     for (let index = 0; index < captured.length; index += 1) {
       args.push({
         k: "capture",
-        closure: { k: "ident", name: "self" },
+        closure: { k: "ident", name: closureSelf },
         index,
         type: binding.captureTypes[index] ?? ANY_TYPE,
       });
     }
     for (const param of written) args.push({ k: "ident", name: param.name });
     const call: Expression = { k: "call", name: this.calledName(binding.function), args };
-    const params: { name: string; type: TypeExpr; shape?: ResolvedType | null; default?: Expression; }[] = [{ name: "self", type: ANY_TYPE }];
+    const params: { name: string; type: TypeExpr; shape?: ResolvedType | null; default?: Expression; }[] = [{ name: closureSelf, type: ANY_TYPE }];
     for (const param of written) params.push(param);
     const lifted: TypeScriptFunction = {
       name: code,
@@ -18907,7 +18971,7 @@ class TypeScriptParser {
     const shape = this.shapeOf(value);
     if (shape === null || shape.kind !== "function") return null;
     return {
-      params: shape.params.map((param) => this.typeExprOfShape(param)),
+      params: shape.params.map((param) => this.arrowParameterType(param)),
       returns: this.typeExprOfShape(shape.returns),
       shape: shape.returns,
       ...(fieldOf(shape, "rest") === true ? { rest: true as const } : {}),
@@ -23106,7 +23170,11 @@ class TypeScriptParser {
       const padded: { name: string; value: Expression }[] = [];
       for (const [field, declared] of (fieldOf(expected, "fields") as Map<string, ResolvedField>)) {
         const held = written.get(field);
-        padded.push(held ?? { name: field, value: this.zeroFor(this.typeExprOfShape(declared.type)) });
+        const zero = this.typeExprOfShape(declared.type);
+        // A field the literal did not write is absent, which for a text is no
+        // pointer and not the empty string: `typeof` the field is not the
+        // string the empty text is.
+        padded.push(held ?? { name: field, value: zero.kind === "text" ? { k: "null" } : this.zeroFor(zero) });
       }
       const armValue: Expression = { k: "literal", text: String(arm) };
       this.expressionTypes.set(armValue, NUMBER_RESULT);
@@ -23122,7 +23190,8 @@ class TypeScriptParser {
       const padded = fieldSlot[0].slice();
       for (const [name, declared] of (fieldOf(expected, "fields") as Map<string, ResolvedField>)) {
         if (fieldOf(declared, "optional") !== true || written.has(name)) continue;
-        padded.push({ name, value: this.zeroFor(this.typeExprOfShape(declared.type)) });
+        const zero = this.typeExprOfShape(declared.type);
+        padded.push({ name, value: zero.kind === "text" ? { k: "null" } : this.zeroFor(zero) });
       }
       if (padded.length !== fieldSlot[0].length) return { k: "object", fields: padded, written: [...written] };
     }

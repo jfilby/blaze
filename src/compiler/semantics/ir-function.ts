@@ -1153,7 +1153,7 @@ class FunctionBody {
       return;
     }
     const value = this.typed(init, annotation, line);
-    const slot = this.slot(declaredName, value, annotation, line);
+    const slot = this.slot(declaredName, value, annotation, line, declaredType);
     let writtenValue = fieldOfValue(value, "value") as SemanticValue;
     // A declaration reads its initializer at the annotation's type. The value
     // may be an element, choice, coalesce or field rather than a call or name;
@@ -3404,10 +3404,19 @@ class FunctionBody {
   /* ---------------------------------------------------------------------- */
 
   /** The slot a name declared as this value is read by. */
-  private slot(name: string, value: Typed, annotation: Inferred | null, line: number): SemanticSlot {
+  private slot(name: string, value: Typed, annotation: Inferred | null, line: number, declaredType: TypeExpr | null = null): SemanticSlot {
     const valueValue = fieldOfValue(value, "value") as SemanticValue;
     const valueInferred = fieldOfValue(value, "inferred") as Inferred;
-    if (isText(valueValue.type)) return { kind: "text", name, mutable: true, boxed: true };
+    // A declaration the source writes at `any` is the dynamic handle even
+    // where the value it starts at is a text: the assertion is what the name
+    // holds, and a boxed text slot would make `typeof` the declaration answer
+    // the type of the value instead of the handle it was declared as. The
+    // declared type is read rather than the inference: a text annotation is
+    // the unshaped reference in the contract language, and reading that as an
+    // `any` made every annotated text a dynamic slot.
+    const annotatedDynamic = declaredType !== null && declaredType.kind === "ref" &&
+      declaredType.of === null && declaredType.name === undefined;
+    if (isText(valueValue.type) && !annotatedDynamic) return { kind: "text", name, mutable: true, boxed: true };
     // A value the resolver read as a block of unshaped handles keeps that type
     // even where the frontend named a synthetic layout: the slot is what a
     // later walk reads its element from, and naming the layout made the loop

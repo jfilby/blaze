@@ -1291,12 +1291,23 @@ class ProgramEmitter {
   private expression(value: SemanticValue, as: SemanticType | null = null): string {
     const text = this.raw(value, as);
     if (as === null) return text;
+    // An absent value is the zero of the type it is handed as: a dynamic
+    // parameter is the double the ABI carries a value in, and `NULL` is a
+    // pointer passed where the callee reads the one word as a double.
+    if (value.k === "nothing") {
+      if (isTextType(as) || isSequence(as) || (as.kind === "ref" && as.name !== undefined)) return "NULL";
+      return "0.0";
+    }
     // A parameter the source wrote no type for takes the dynamic handle, and a
     // reference held at a layout is a pointer: the two are the same address
     // written two ways, and the conversion is the one the ABI makes.
     const asDynamic = as.kind === "ref" && fieldOf(as, "of") === null && fieldOf(as, "name") === undefined;
     const carried = fieldOf(value, "type") as SemanticType;
     const carriedDynamic = carried.kind === "ref" && fieldOf(carried, "of") === null && fieldOf(carried, "name") === undefined;
+    // A text is a pointer and a dynamic value is the handle its kind names:
+    // handing the pointer to a parameter the source wrote no type for left the
+    // callee reading the pointer's bits as the word a handle is.
+    if (asDynamic && isTextType(carried)) return `${RUNTIME_NAME}_box_string(${text})`;
     if (asDynamic && !carriedDynamic && !isTextType(carried) && isReferenced(carried)) {
       return String((fieldOf(this.target, "handle") as (...args: any[]) => any).call(this.target, text));
     }
@@ -1311,7 +1322,7 @@ class ProgramEmitter {
     // A value the runtime holds is written as the string it is when it is
     // handed to a parameter of a string: the runtime renders it, and the
     // string it answers is the text the value holds.
-    if (fromDynamic && isTextType(as)) return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${text}))`;
+    if (fromDynamic && isTextType(as)) return `${RUNTIME_NAME}_text_of_word(${text})`;
     // A string a use reads as a number is the number its text states: `+text`
     // is the spelling the language writes it by, and the runtime boxes the
     // pointer it carries and answers the number that text names.

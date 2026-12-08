@@ -2477,6 +2477,7 @@ extern BlazeValue blaze_current_promise;
 double blaze_rt_pointer_or_handle(double handle);
 double blaze_rt_handle_of_pointer(void* pointer);
 const char* blaze_rt_to_text_or_absent(double handle);
+const char* blaze_rt_text_of_word(double word);
 double blaze_rt_dynamic_get_ref(double base, double key);
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
 double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value);
@@ -5830,6 +5831,9 @@ static blaze_rt_dict_entry* blaze_rt_dict_find(blaze_rt_dict* d, const char* key
 
 double blaze_rt_dict_get(BlazeValue dictValue, const char* key) {
   const double dict = blaze_dyn_untagged(dictValue);
+  // A field read of an absent value is absent: the dynamic word is the boxed
+  // null or the empty handle, not a dictionary the runtime did not make.
+  if (dict == 0.0 || (dictValue.tag == BLAZE_VALUE_HANDLE && dictValue.kind == BLAZE_HANDLE_NIL)) return 0.0 / 0.0;
   blaze_dyn* object = NULL;
   if (blaze_rt_dict_dynamic(dict, &object)) {
     const int at = blaze_rt_dynamic_field(object, key);
@@ -5859,6 +5863,7 @@ double blaze_rt_dict_get(BlazeValue dictValue, const char* key) {
 
 double blaze_rt_dict_has(BlazeValue dictValue, const char* key) {
   const double dict = blaze_dyn_untagged(dictValue);
+  if (dict == 0.0 || (dictValue.tag == BLAZE_VALUE_HANDLE && dictValue.kind == BLAZE_HANDLE_NIL)) return 0.0;
   blaze_dyn* object = NULL;
   if (blaze_rt_dict_dynamic(dict, &object)) return blaze_rt_dynamic_field(object, key) >= 0 ? 1.0 : 0.0;
   if (dict != 0.0 && key != NULL) {
@@ -7430,8 +7435,11 @@ double blaze_rt_box_bool(int truth) {
   return blaze_dyn_register(d);
 }
 double blaze_rt_box_string(const char* value) {
+  // A text value that is no pointer is the absent text, not the empty text:
+  // the empty text is the string the source wrote, and the type of an absent
+  // value is not a string.
+  if (value == NULL) return blaze_rt_box_null();
   blaze_dyn* d = blaze_dyn_new(BLAZE_DYN_TEXT);
-  if (value == NULL) return blaze_dyn_register(d);
   const size_t length = strlen(value);
   d->text = blaze_dyn_text(value, length);
   d->count = length;
@@ -7508,6 +7516,25 @@ const char* blaze_rt_to_text_or_absent(double handle) {
   if (value.tag == BLAZE_VALUE_NULL) return NULL;
   if (value.tag == BLAZE_VALUE_HANDLE && value.kind == BLAZE_HANDLE_NIL) return NULL;
   return blaze_rt_to_text(value);
+}
+
+/* The text a dynamic word names, where the word may also be the raw pointer a
+   text literal already is. A method entry a call through an interface enters
+   takes the word the field holds: a text literal crosses as its pointer and a
+   dynamic value as the handle its kind names, and both are the text the method
+   parameter reads. */
+const char* blaze_rt_text_of_word(double word) {
+  if (word == 0.0) return NULL;
+  const BlazeValue value = blaze_value_from_dynamic(word);
+  if (value.tag == BLAZE_VALUE_HANDLE) {
+    uint64_t payload = 0;
+    memcpy(&payload, &word, sizeof payload);
+    if (blaze_registry_entry_of_payload(payload) != NULL) {
+      if (value.kind == BLAZE_HANDLE_NIL) return NULL;
+      return blaze_rt_to_text(value);
+    }
+  }
+  return (const char*)(uintptr_t)word;
 }
 const char* blaze_rt_to_text(BlazeValue value) {
   if (value.tag == BLAZE_VALUE_NUMBER) {

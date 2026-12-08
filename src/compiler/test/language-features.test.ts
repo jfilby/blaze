@@ -5894,17 +5894,18 @@ test("a value whose type the source did not write is tested at run time", async 
 test("a text beside a truth in a condition is tested as a truth", async () => {
   // `text || flag` hands back one of its arms and is therefore written as a
   // text, but a condition needs a boolean. The truth read normalizes both arms
-  // instead of asking C to choose between a `const char*` and a bool.
+  // instead of asking C to choose between a `const char*` and a bool. A false
+  // arm is the empty text, so the choice the condition reads is false too.
   const source = [
     "function demo(text: string, flag: boolean): string {",
     "  return text || flag ? `yes` : `no`;",
     "}",
-    "console.log(demo(``, true), demo(`x`, false));",
+    "console.log(demo(``, true), demo(`x`, false), demo(``, false));",
     "",
   ].join("\n");
   for (const backend of ["c", "machine"] as const) {
     const output = await agreesWithNode(source, {}, backend);
-    assert.equal(output.trim(), "yes yes", `the ${backend} backend tests the mixed logical`);
+    assert.equal(output.trim(), "yes yes no", `the ${backend} backend tests the mixed logical`);
   }
 });
 
@@ -7994,4 +7995,111 @@ test("a dynamic list written into a named list field is read as the block it is"
   ].join("\n");
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "2 1 2");
+});
+
+test("an absent text is not a string the typeof guard accepts", async () => {
+  // A union of a text and an absent member has no member the value model can
+  // hold: the absent text is no pointer, and boxing it as the empty string
+  // made `typeof` answer string. The union is the dynamic value, and the boxed
+  // absence is the null handle the guard tests against.
+  const source = [
+    "interface Held { name?: string }",
+    "function pick(value: string | undefined): string {",
+    "  return typeof value === `string` ? value : `none`;",
+    "}",
+    "function demo(held: Held): string {",
+    "  return pick(held.name);",
+    "}",
+    "console.log(demo({ name: `x` }), demo({}));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "x none");
+});
+
+test("a field read of an absent value answers absence", async () => {
+  // `record["model"]` over an absent record is the absent field, not a
+  // dictionary the runtime did not make. A build reads the previous record
+  // before it knows whether one is there.
+  const source = [
+    "function read(value: any): string {",
+    "  const field = value[`model`];",
+    "  return field === undefined ? `none` : String(field);",
+    "}",
+    "console.log(read(null), read({ model: `x` }));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "none x");
+});
+
+test("a cast to an optional text is the handle a typeof guard tests", async () => {
+  // `field as string | undefined` names the dynamic handle, not the text the
+  // read was laid out as: the absent field is no pointer, and the `typeof`
+  // guard has to tell the two apart at run time.
+  const source = [
+    "interface Held { name?: string }",
+    "function demo(held: Held): string {",
+    "  const value = held.name as string | undefined;",
+    "  return typeof value === `string` ? value : `none`;",
+    "}",
+    "console.log(demo({ name: `x` }), demo({}));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "x none");
+});
+
+test("an absent dynamic written into a text field is the absence it was", async () => {
+  // A record field declared text holds the null pointer for a dynamic value
+  // that is absent: rendering it as the text "null" makes the field read as a
+  // string that is always there, and the truth of it is not the absence.
+  const source = [
+    "interface R { s: string }",
+    "function make(v: any): R { return { s: v }; }",
+    "function demo(v: any): string {",
+    "  const r = make(v);",
+    "  return r.s ? r.s : `none`;",
+    "}",
+    "console.log(demo(`x`), demo(null));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "x none");
+});
+
+test("a tuple is indexed by the pair fields it is held as", async () => {
+  // A tuple is the pair record `first`/`second` at run time. `pair[0]` used
+  // to read the pair's address as an array handle, which answered nothing the
+  // pair held.
+  const source = [
+    "interface Entry { params: readonly (readonly [string, string])[] }",
+    "function demo(): string {",
+    "  const entries: Entry = { params: [[`a`, `b`], [`c`, `d`]] };",
+    "  let out = ``;",
+    "  for (const param of entries.params) out += `${param[0]}${param[1]}`;",
+    "  return out;",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "abcd");
+});
+
+test("an interface method is a field of the object it is called on", async () => {
+  // A call through an interface reads the method from the record by name. The
+  // class object carried no method field, so the read found nothing and the
+  // call entered a null closure.
+  const source = [
+    "interface Greeter { greet(name: string): string }",
+    "class English implements Greeter {",
+    "  greet(name: string): string { return `hi ${name}`; }",
+    "}",
+    "function use(g: Greeter): string { return g.greet(`x`); }",
+    "console.log(use(new English()));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "hi x");
 });

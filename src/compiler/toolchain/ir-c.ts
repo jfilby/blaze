@@ -1511,7 +1511,9 @@ class FunctionEmitter {
     }
     switch (kind) {
       case "text":
-        return `((${text})[0] != '\\0')`;
+        // An absent text is no pointer, and the language's test of it is
+        // false: reading the first byte of it is reading address zero.
+        return `((${text}) != NULL && (${text})[0] != '\\0')`;
       case "reference":
         return `((${text}) != 0)`;
       case "boolean":
@@ -2114,7 +2116,7 @@ class FunctionEmitter {
       // argument crosses; lowering it with no expected type left the handle's
       // double in a `const char*` or numeric field.
       const declared = this.declaredField(fieldOf(value,"layout"), fieldOf(field,"name"));
-      const expr = this.expression(fieldOf(field,"value"), declared, 0);
+      const expr = this.expression(fieldOf(field,"value"), declared, 0, true);
       // A field that holds no value starts as nothing, and nothing is written
       // the way the field reads it: a number is zero and a pointer is null.
       // A reference the source left unshaped is a `double` here and not a
@@ -2197,7 +2199,7 @@ class FunctionEmitter {
   }
 
   /** A value read as the type a use fixes it at. */
-  private expression(value: SemanticValue, as: SemanticType | null, depth: number): string {
+  private expression(value: SemanticValue, as: SemanticType | null, depth: number, preserveFieldAbsence = false): string {
     if (String(fieldOf(value,"k")) === "select") return this.selectExpression(value as SemanticValue & { k: "select" }, as, depth);
     let written = this.raw(value, depth);
     // A block service states the element type of the block it answers, but
@@ -2340,7 +2342,13 @@ class FunctionEmitter {
           return `${RUNTIME_NAME}_dict_get_text(${written.slice(prefix.length)}`;
         }
       }
-      return `${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${written}))`;
+      // A field of a record holds the absence of a dynamic value as the null
+      // pointer: its reader tests the pointer, and a rendered absence is a
+      // string that is always there. A text use elsewhere renders the value
+      // the source would print.
+      return preserveFieldAbsence
+        ? `${RUNTIME_NAME}_to_text_or_absent(${written})`
+        : `${RUNTIME_NAME}_text_of_word(${written})`;
     }
     if (fromDynamic && as !== null && isBoolean(as)) return `(${RUNTIME_NAME}_to_number(${written}) != 0.0)`;
     // A dictionary key may be a number read as the text that spells it: the
@@ -2525,7 +2533,11 @@ class FunctionEmitter {
       case "functionRef":
         return cSymbolName(String(fieldOf(value,"symbol") ?? fieldOf(value,"name")));
       case "local":
-        if (isTextType(fieldOf(value,"type")) && this.boxedTexts.has(this.names.read(fieldOf(value,"name")))) {
+        // A boxed text slot is the cell the text is written through, and the
+        // read of it is the text itself whatever type the use states: a loop
+        // key read as a dynamic value is still the cell's text, and handing
+        // the cell to a boxer boxed the pointer to the cell.
+        if (this.boxedTexts.has(this.names.read(fieldOf(value,"name")))) {
           return `*${this.names.read(fieldOf(value,"name"))}`;
         }
         return this.names.read(fieldOf(value,"name"));
@@ -2862,17 +2874,27 @@ class FunctionEmitter {
         // is bound first.
         const arm = this.temporary("blaze_arm");
         const left = this.raw(fieldOf(value,"left"), depth);
-        // A number arm beside a text is the test, and the text is the value the
-        // operator hands back, so a number that answers is written as the text
-        // of that number.
-        if (isTextType(fieldOf(value,"type")) && (isNumber(fieldOf(fieldOf(value,"left"),"type")) || isNumber(fieldOf(fieldOf(value,"right"),"type")))) {
+        // A number or a truth beside a text is the test, and the text is the
+        // value the operator hands back, so an arm that answers is written as
+        // the text of that arm. A truth that answers is the empty text where
+        // it is false, so a condition written over the choice still reads the
+        // false it meant.
+        const tested = (one: SemanticValue): boolean =>
+          isNumber(fieldOf(one,"type")) || isBoolean(fieldOf(one,"type"));
+        if (isTextType(fieldOf(value,"type")) && (tested(fieldOf(value,"left")) || tested(fieldOf(value,"right")))) {
           const text = (one: SemanticValue): string => {
             const name = this.temporary("blaze_text");
+            if (isBoolean(fieldOf(one,"type"))) {
+              const truth = this.temporary("blaze_truth");
+              this.pending.push(`const bool ${truth} = ${this.raw(one, depth)};`);
+              this.pending.push(`const char* ${name} = ${truth} ? "true" : "";`);
+              return name;
+            }
             this.asText(one, depth, name);
             return name;
           };
-          const first = isNumber(fieldOf(fieldOf(value,"left"),"type")) ? text(fieldOf(value,"left")) : left;
-          const second = isNumber(fieldOf(fieldOf(value,"right"),"type")) ? text(fieldOf(value,"right")) : this.raw(fieldOf(value,"right"), depth);
+          const first = tested(fieldOf(value,"left")) ? text(fieldOf(value,"left")) : left;
+          const second = tested(fieldOf(value,"right")) ? text(fieldOf(value,"right")) : this.raw(fieldOf(value,"right"), depth);
           return (
             `({ ${declaredType(fieldOf(fieldOf(value,"left"),"type"))} ${arm} = ${left}; ` +
             `${this.truth(arm, valueKind(fieldOf(value,"left")), fieldOf(fieldOf(value,"left"),"type"))} ? ` +
@@ -2883,16 +2905,24 @@ class FunctionEmitter {
         // handle a dynamic value is: `a.trim() || b` is a text the program reads
         // as one, and boxing it wrote a `double` where the other arm's
         // `const char*` belongs. The two arms are boxed only where the value is
-        // the dynamic handle, as the `select` below states.
-        const right = isTextType(fieldOf(fieldOf(value,"right"),"type")) && !isTextType(fieldOf(value,"type"))
-          ? `${RUNTIME_NAME}_box_string(${this.raw(fieldOf(value,"right"), depth)})`
-          : isNumber(fieldOf(fieldOf(value,"right"),"type")) && !isNumber(fieldOf(value,"type"))
-            ? `${RUNTIME_NAME}_box_number(${this.raw(fieldOf(value,"right"), depth)})`
-            : this.raw(fieldOf(value,"right"), depth);
+        // the dynamic handle, as the `select` below states: an arm of another
+        // type is the handle its own kind makes, and both arms have to be the
+        // one word C's conditional answers.
+        const whole = fieldOf(value,"type") as SemanticType;
+        const carried = (written: string, type: SemanticType): string =>
+          isTextType(type) && !isTextType(whole)
+            ? `${RUNTIME_NAME}_box_string(${written})`
+            : isNumber(type) && !isNumber(whole)
+              ? `${RUNTIME_NAME}_box_number(${written})`
+              : isBoolean(type) && !isBoolean(whole)
+                ? `${RUNTIME_NAME}_box_bool((${written}) ? 1 : 0)`
+                : written;
+        const right = carried(this.raw(fieldOf(value,"right"), depth), fieldOf(fieldOf(value,"right"),"type") as SemanticType);
+        const leftAnswer = carried(arm, fieldOf(fieldOf(value,"left"),"type") as SemanticType);
         return (
           `({ ${declaredType(fieldOf(fieldOf(value,"left"),"type"))} ${arm} = ${left}; ` +
           `${this.truth(arm, valueKind(fieldOf(value,"left")), fieldOf(fieldOf(value,"left"),"type"))} ? ` +
-          `${String(fieldOf(value,"op")) === "and" ? right : arm} : ${String(fieldOf(value,"op")) === "and" ? arm : right}; })`
+          `${String(fieldOf(value,"op")) === "and" ? right : leftAnswer} : ${String(fieldOf(value,"op")) === "and" ? leftAnswer : right}; })`
         );
       }
       case "coalesce": {
@@ -3061,7 +3091,15 @@ class FunctionEmitter {
       // not an ABI parameter: C forbids void beside the closure's self argument.
       if (String(fieldOf(targetType,"kind")) === "void" && String(fieldOf(argument,"k")) === "nothing") return;
       args.push(this.expression(argument, targetType, depth));
-      types.push(declaredType(targetType));
+      // A parameter named by a declaration another module holds may carry the
+      // bare name here: the layout the object is is the declaration's, with
+      // its own stem. The pointer crosses the closure boundary as the one
+      // word any reference is, so the cast names the word and not a type of
+      // the caller's table.
+      const bareReference = String(fieldOf(targetType,"kind")) === "ref" &&
+        fieldOf(targetType,"name") !== undefined &&
+        fieldOf(this.fn,"objects")[String(fieldOf(targetType,"name"))] === undefined;
+      types.push(bareReference ? "void*" : declaredType(targetType));
       if (String(fieldOf(targetType,"kind")) === "slice" || String(fieldOf(targetType,"kind")) === "array" || String(fieldOf(targetType,"kind")) === "ptr") {
         this.placeLength(argument, targetType, targetType, args, depth);
         types.push(declaredType(USIZE));
@@ -3603,7 +3641,7 @@ class FunctionEmitter {
     if (String(fieldOf(fieldOf(value,"type"),"kind")) === "ref" && fieldOf(fieldOf(value,"type"),"of") === null && fieldOf(fieldOf(value,"type"),"name") === undefined) {
       const handle = this.temporary("blaze_handle");
       this.pending.push(`double ${handle} = ${this.expression(value, fieldOf(value,"type"), depth)};`);
-      this.pending.push(`const char* ${name} = ${RUNTIME_NAME}_to_text(blaze_value_from_dynamic(${handle}));`);
+      this.pending.push(`const char* ${name} = ${RUNTIME_NAME}_text_of_word(${handle});`);
       return `${RUNTIME_NAME}_text_length(${name})`;
     }
     if (isTextType(fieldOf(value,"type"))) {

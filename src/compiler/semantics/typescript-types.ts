@@ -1104,8 +1104,17 @@ class TypeText {
     // of nothing, and the arm a value is could not be named.
     const named = members.map((member) => this.resolveNamedMember(member));
     const present = named.filter((member) => String(fieldOf(member, "kind")) !== "absent");
+    const absent = present.length !== named.length;
     if (present.length === 0) return { kind: "absent" };
-    if (present.length === 1) return present[0] as ResolvedType;
+    if (present.length === 1) {
+      const only = present[0] as ResolvedType;
+      // A text has no absence in the value model: the empty text is a value,
+      // and the null pointer an absent one is is no string at all. A union of
+      // a text and an absent member is the dynamic value, so a `typeof` guard
+      // over it is asked at run time and the absent arm is not read as text.
+      if (absent && String(fieldOf(only, "kind")) === "text") return ANY_TYPE;
+      return only;
+    }
     // A union of records names the fields both write; a union that mixes
     // records with members of another kind keeps the records' fields and
     // every member as an arm, so a value the union holds can still be asked
