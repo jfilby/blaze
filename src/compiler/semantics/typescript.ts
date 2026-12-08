@@ -15420,7 +15420,29 @@ class TypeScriptParser {
           // function form: the receiver's class settles which of the two it is.
           const callValue = this.expressionFunctionType(receiver);
           if (target.field === "call" && args.length >= 1 && (callValue !== null || this.classOfExpression(receiver) === null)) {
-            const held = callValue;
+            let held = callValue;
+            // `fieldOf(target, "method").call(target, x)` names a method by
+            // its key: the function type is the field's declaration, which the
+            // value of a dynamic field read does not carry. The base's shape
+            // and the key are both written here, so the call is read at the
+            // parameters the declaration states.
+            if (held === null && receiver.k === "call") {
+              const receiverName = String(fieldOf(receiver, "name"));
+              const receiverArgs = fieldOf(receiver, "args") as Expression[];
+              const key = receiverArgs.length === 2 ? textValue(receiverArgs[1] as Expression) : null;
+              if (key !== null && (receiverName === "fieldOf" || receiverName.endsWith("__fieldOf"))) {
+                const baseShape = this.shapeOf(receiverArgs[0] as Expression);
+                const field = baseShape === null ? null : fieldOfType(this.typeTable, baseShape, key);
+                const shape = field === null ? null : field.type;
+                if (shape !== null && shape.kind === "function") {
+                  held = {
+                    params: shape.params.map((param) => this.arrowParameterType(param)),
+                    returns: this.typeExprOfShape(shape.returns),
+                    shape: shape.returns,
+                  };
+                }
+              }
+            }
             // A method field is a closure that already holds the object it
             // runs on, so `obj.method.call(obj, x)` hands that object twice:
             // the closure captures it, and `.call` has no receiver to rebind.

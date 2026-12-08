@@ -8103,3 +8103,24 @@ test("an interface method is a field of the object it is called on", async () =>
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "hi x");
 });
+
+test("a method read by name is called with the receiver its field holds", async () => {
+  // `fieldOf(target, "method").call(target, a, b)` names a method through a
+  // dynamic read and then calls it. The field read carries no function type,
+  // so the call used to pass the receiver as an extra argument and read every
+  // parameter as `any`: the method's own parameters are the declaration's.
+  const source = [
+    "interface T { lit(text: string, type: string): string }",
+    "class D implements T { lit(text: string, type: string): string { return `${text}/${type}`; } }",
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "class E {",
+    "  private t: T;",
+    "  constructor(t: T) { this.t = t; }",
+    "  run(): string { return (fieldOf(this.t, `lit`) as any).call(this.t, `a`, `b`); }",
+    "}",
+    "console.log(new E(new D()).run());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "a/b");
+});
