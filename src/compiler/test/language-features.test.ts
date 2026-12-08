@@ -8124,3 +8124,28 @@ test("a method read by name is called with the receiver its field holds", async 
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "a/b");
 });
+
+test("a member method call reads the method's parameters past a rest assertion", async () => {
+  // `(this.target.print as (...args: unknown[]) => string[])(value, ...)` is a
+  // direct member call. The assertion is a cast: the field's declaration
+  // states the parameters, and a trailing argument past the arity is ignored
+  // as JavaScript ignores it.
+  const source = [
+    "interface T { n: number }",
+    "interface P { print(value: string, type: T, kind: string, bigint: boolean, style: string): string }",
+    "class D implements P {",
+    "  print(value: string, type: T, kind: string, bigint: boolean, style: string): string {",
+    "    return `${value}|${type.n}|${kind}|${bigint}|${style}`;",
+    "  }",
+    "}",
+    "class E {",
+    "  private p: P;",
+    "  constructor(p: P) { this.p = p; }",
+    "  run(): string { return (this.p.print as unknown as (...args: unknown[]) => string)(`v`, { n: 3 }, `k`, true, `s`, undefined); }",
+    "}",
+    "console.log(new E(new D()).run());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "v|3|k|true|s");
+});

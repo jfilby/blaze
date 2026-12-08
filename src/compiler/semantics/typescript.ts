@@ -14905,7 +14905,9 @@ class TypeScriptParser {
                   ...args.slice(0, fixed),
                   { k: "buffer", element: typeToString(restElement as TypeExpr), values: args.slice(fixed) } as Expression,
                 ]
-              : args;
+              // JavaScript ignores arguments past a function's declared arity.
+              // A call written with a trailing `undefined` is the same call.
+              : args.slice(0, heldParams.length);
             const calledParams = variadic
               ? [...heldParams.slice(0, fixed), { kind: "slice", of: restElement as TypeExpr } as TypeExpr]
               : fieldOf(heldFunction, "rest") === true
@@ -19011,6 +19013,23 @@ class TypeScriptParser {
           "a method of a class is called as its function; a value held at a function type reads the field the object lays out",
           this.peek(),
         );
+      }
+    }
+    // A member read at a function type is the field its declaration writes:
+    // an assertion beside the read is a cast, and the field's own parameters
+    // are the ones the call is handed. The asserted rest list is not the
+    // method's signature.
+    if (value.k === "member") {
+      const baseShape = this.shapeOf(value.base);
+      const declared = baseShape === null ? null : fieldOfType(this.typeTable, baseShape, String(fieldOf(value, "field")));
+      const fieldShape = declared === null ? null : declared.type;
+      if (fieldShape !== null && fieldShape.kind === "function") {
+        return {
+          params: fieldShape.params.map((param) => this.arrowParameterType(param)),
+          returns: this.typeExprOfShape(fieldShape.returns),
+          shape: fieldShape.returns,
+          ...(fieldOf(fieldShape, "rest") === true ? { rest: true as const } : {}),
+        };
       }
     }
     const shape = this.shapeOf(value);
