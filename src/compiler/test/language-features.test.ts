@@ -8229,3 +8229,24 @@ test("a field a dictionary does not hold is the absence the source tests", async
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "NaN\nabsent\npresent");
 });
+
+test("a coalesce arm read at a record is the pointer the use declares", async () => {
+  // `(fields["selectedCandidates"] ?? {}) as Record<string, string>` decides on
+  // a dynamic field read: the arm is the record the cast names, and the C
+  // emitter binds it at that pointer. Binding the double a dynamic value is
+  // carried in wrote a number where the arm's use read a record pointer.
+  const source = [
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "function line(build: any): string {",
+    "  const fields = build as Record<string, unknown>;",
+    "  const selected = (fields[\"selectedCandidates\"] ?? {}) as Record<string, string>;",
+    "  const names = Object.keys(selected);",
+    "  return names.length === 0 ? \"-\" : names.map((name) => `${name}#${String(fieldOf(selected, name))}`).join(\",\");",
+    "}",
+    "console.log(line({ selectedCandidates: { a: \"1\", b: \"2\" } }));",
+    "console.log(line({}));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "a#1,b#2\n-");
+});

@@ -2876,7 +2876,8 @@ class FunctionEmitter {
         // written down as the test and again as the value that answers, so it
         // is bound first.
         const arm = this.temporary("blaze_arm");
-        const left = this.raw(fieldOf(value,"left"), depth);
+        const leftType = fieldOf(fieldOf(value,"left"),"type") as SemanticType;
+        const left = this.expression(fieldOf(value,"left"), leftType, depth);
         // A number or a truth beside a text is the test, and the text is the
         // value the operator hands back, so an arm that answers is written as
         // the text of that arm. A truth that answers is the empty text where
@@ -2935,7 +2936,8 @@ class FunctionEmitter {
               : isBoolean(type) && !isBoolean(whole)
                 ? `${RUNTIME_NAME}_box_bool((${written}) ? 1 : 0)`
                 : written;
-        const right = carried(this.raw(fieldOf(value,"right"), depth), fieldOf(fieldOf(value,"right"),"type") as SemanticType);
+        const rightValue = fieldOf(value,"right") as SemanticValue;
+        const right = carried(this.expression(rightValue, fieldOf(rightValue,"type") as SemanticType, depth), fieldOf(rightValue,"type") as SemanticType);
         const leftAnswer = carried(arm, fieldOf(fieldOf(value,"left"),"type") as SemanticType);
         return (
           `({ ${declaredType(fieldOf(fieldOf(value,"left"),"type"))} ${arm} = ${left}; ` +
@@ -2954,7 +2956,7 @@ class FunctionEmitter {
         const leftType = String(fieldOf(leftValue,"k")) === "local"
           ? this.names.typeOf(String(fieldOf(leftValue,"name")), fieldOf(leftValue,"type") as SemanticType)
           : fieldOf(leftValue,"type") as SemanticType;
-        const left = this.raw(leftValue, depth);
+        const left = this.expression(leftValue, leftType, depth);
         return (
           `({ ${declaredType(leftType)} ${arm} = ${left}; ` +
           `(${arm}) == ${absenceOf(leftType)} ? ${this.expression(fieldOf(value,"right"), fieldOf(value,"type"), depth)} : ${String(fieldOf(leftValue,"k")) === "local" ? this.expression(leftValue, fieldOf(value,"type"), depth) : arm}; })`
