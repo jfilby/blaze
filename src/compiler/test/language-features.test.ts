@@ -8149,3 +8149,27 @@ test("a member method call reads the method's parameters past a rest assertion",
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "v|3|k|true|s");
 });
+
+test("an absent union field read by name is the nothing it was written as", async () => {
+  // `fieldOf(n, "v")` reads a field the object laid out as a union of record
+  // shapes. A null written there is the zero word, and the view of a record
+  // the read builds has to answer no record rather than an empty one: an
+  // empty record is a value, and the program would take the arm that reads it.
+  const source = [
+    "type U = { k: \"a\"; a: number } | { k: \"b\"; b: number };",
+    "interface Node { k: string; v: U | null }",
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "function makeNone(): Node { return { k: \"leaf\", v: null }; }",
+    "function makeSome(): Node { return { k: \"leaf\", v: { k: \"b\", b: 2 } }; }",
+    "function read(n: Node): string {",
+    "  const v = fieldOf(n, \"v\") as U | null;",
+    "  if (v === null) return \"none\";",
+    "  return String(fieldOf(v, \"k\"));",
+    "}",
+    "console.log(read(makeNone()));",
+    "console.log(read(makeSome()));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "none\nb");
+});

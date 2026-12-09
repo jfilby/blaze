@@ -805,6 +805,9 @@ static size_t blaze_whole_text(int negative, unsigned long long magnitude, char*
  * the pointer it is, so the view costs nothing where the source passed one.
  */
 const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t size, size_t alignment, const char* descriptor) {
+  /* An absent reference is the zero word, and it names no record. The caller
+     reads the null it asked for; a record of no fields would be a value. */
+  if (handle == 0.0) return NULL;
   BlazeValue source = blaze_value_from_dynamic(handle);
   if (source.tag == BLAZE_VALUE_HANDLE && source.kind == BLAZE_HANDLE_RECORD) {
     /* The value may arrive as the address itself, which is what a pointer
