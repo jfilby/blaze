@@ -8389,3 +8389,28 @@ test("a recursive remove unlinks a symbolic link and keeps its target", async ()
     assert.equal(output.stdout.trim(), "0 1", `the ${backend} backend removes the link and keeps the target`);
   }
 });
+
+test("a file holding a zero byte is read and written whole", async () => {
+  // A text carries its length, and a file is the bytes it holds, including the
+  // zero bytes in them. Measuring either with strlen stopped at the first zero
+  // and wrote or read a prefix of the file.
+  const directory = await scratch("blaze-zero-byte-");
+  const input = join(directory, "input.bin");
+  const output = join(directory, "output.bin");
+  await writeFile(input, Buffer.from([0x61, 0x00, 0x62]));
+  const source = [
+    "export function run(): string {",
+    `  const text = fs.readFileSync(\`${input}\`, \`utf8\`) as string;`,
+    `  fs.writeFileSync(\`${output}\`, text);`,
+    "  return `${text.length}`;",
+    "}",
+    "console.log(run());",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", {}, false);
+  const printed = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(printed.code, 0, `the program exits cleanly: ${printed.stderr}`);
+  assert.equal(printed.stdout.trim(), "3", "the text holds three bytes");
+  const bytes = await readFile(output);
+  assert.deepEqual([...bytes], [0x61, 0x00, 0x62], "the file holds the bytes the text holds");
+});

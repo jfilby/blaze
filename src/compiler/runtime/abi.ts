@@ -7451,7 +7451,9 @@ double blaze_rt_box_string(const char* value) {
   // value is not a string.
   if (value == NULL) return blaze_rt_box_null();
   blaze_dyn* d = blaze_dyn_new(BLAZE_DYN_TEXT);
-  const size_t length = strlen(value);
+  /* The length a managed text carries is the length it holds, including the
+     zero bytes in it. A literal has no header and is measured by scanning. */
+  const size_t length = blaze_rt_text_length(value);
   d->text = blaze_dyn_text(value, length);
   d->count = length;
   return blaze_dyn_register(d);
@@ -7540,6 +7542,16 @@ const char* blaze_rt_text_of_word(double word) {
   const BlazeValue value = blaze_value_from_dynamic(word);
   if (value.tag == BLAZE_VALUE_HANDLE) {
     if (value.kind == BLAZE_HANDLE_NIL) return NULL;
+    /* A boxed text carries its length beside its bytes, and the bytes are the
+       pool's. A caller that measures the text, or writes it to a file, needs a
+       string whose length reader answers that count; the raw pool pointer has
+       no registration and would be measured to its first zero byte. */
+    if (value.kind == BLAZE_HANDLE_STRING) {
+      blaze_dyn* boxed = blaze_dyn_lookup(blaze_dyn_untagged(value));
+      if (boxed != NULL && boxed->kind == BLAZE_DYN_TEXT && boxed->text != NULL) {
+        return blaze_rt_string_new((const unsigned char*)boxed->text, boxed->count);
+      }
+    }
     return blaze_rt_to_text(value);
   }
   return (const char*)(uintptr_t)word;
@@ -7860,7 +7872,7 @@ const char* blaze_rt_path_join(const char* left, const char* right) {
 }
 
 double blaze_rt_file_read(const char* path, const char* mode) {
-  FILE* f = fopen(path, "r");
+  FILE* f = fopen(path, "rb");
   if (!f) { blaze_rt_raise("file not found"); return 0.0; }
   /* A file that cannot be sought — a pipe, a terminal — has no length to ask
      for, and ftell answers -1 for it. Reading it as if it had a length read
@@ -7884,9 +7896,9 @@ double blaze_rt_file_read(const char* path, const char* mode) {
     if (feof(f)) break;
   }
   fclose(f);
-  char* answer = (char*)realloc(buf, len + 1);
-  if (!answer) { free(buf); blaze_rt_raise("out of memory"); return 0.0; }
-  answer[len] = 0;
+  const char* answer = blaze_rt_string_new((const unsigned char*)buf, len);
+  free(buf);
+  if (answer == NULL) { blaze_rt_raise("out of memory"); return 0.0; }
   return blaze_rt_box_string(answer);
 }
 
@@ -7901,7 +7913,7 @@ double blaze_rt_file_write(const char* path, const char* text, double append) {
   if (path == NULL) return 0.0;
   FILE* f = fopen(path, append != 0.0 ? "ab" : "wb");
   if (f == NULL) return 0.0;
-  size_t len = text == NULL ? 0 : strlen(text);
+  size_t len = text == NULL ? 0 : blaze_rt_text_length(text);
   size_t wrote = len == 0 ? 0 : fwrite(text, 1, len, f);
   int closed = fclose(f);
   return (wrote == len && closed == 0) ? 1.0 : 0.0;
@@ -8399,29 +8411,33 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
     _exit(127);
   }
   close(out_pipe[1]); close(err_pipe[1]); close(exec_pipe[1]);
-  if (wants_input) {
-    close(in_pipe[0]);
-    size_t wrote = 0;
-    size_t len = strlen(command->input);
-    while (wrote < len) {
-      ssize_t got = write(in_pipe[1], command->input + wrote, len - wrote);
-      if (got <= 0) break;
-      wrote += (size_t)got;
-    }
-    close(in_pipe[1]);
-  }
+  if (wants_input) close(in_pipe[0]);
+  size_t input_written = 0;
+  const size_t input_length = wants_input ? strlen(command->input) : 0;
+  /* A child that exits before it reads its input closes the pipe, and a write
+     to it raises SIGPIPE, which would end the compiler where the source asked
+     for a child that failed. The write is part of the poll loop below: a child
+     that fills its output pipe before reading its input would otherwise block
+     the parent's write while the parent blocks reading the output. */
+  void (*previous_pipe)(int) = signal(SIGPIPE, SIG_IGN);
   int exec_errno = 0;
   ssize_t read_exec = read(exec_pipe[0], &exec_errno, sizeof exec_errno);
   close(exec_pipe[0]);
-  struct pollfd fds[2];
+  struct pollfd fds[3];
   fds[0].fd = out_pipe[0]; fds[0].events = POLLIN; fds[0].revents = 0;
   fds[1].fd = err_pipe[0]; fds[1].events = POLLIN; fds[1].revents = 0;
+  fds[2].fd = -1; fds[2].events = POLLOUT; fds[2].revents = 0;
+  int input_fd = wants_input ? in_pipe[1] : -1;
+  if (wants_input && input_length == 0) { close(input_fd); input_fd = -1; }
   int open_count = 2;
   int expired = 0;
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   long long started_ns = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
   while (open_count > 0) {
+    fds[2].fd = input_fd;
+    fds[2].events = POLLOUT;
+    fds[2].revents = 0;
     int wait_ms = -1;
     if (timeout_ms > 0.0) {
       clock_gettime(CLOCK_MONOTONIC, &now);
@@ -8430,13 +8446,33 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
       if (remaining_ms <= 0) { expired = 1; break; }
       wait_ms = (int)(remaining_ms > 1000 ? 1000 : remaining_ms);
     }
-    int ready = poll(fds, 2, wait_ms);
+    int ready = poll(fds, 3, wait_ms);
     if (ready < 0) {
       if (errno == EINTR) continue;
       break;
     }
-    for (int at = 0; at < 2; at += 1) {
+    for (int at = 0; at < 3; at += 1) {
       if (fds[at].fd < 0) continue;
+      if (at == 2) {
+        if ((fds[at].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+          close(fds[at].fd);
+          input_fd = -1;
+          continue;
+        }
+        if ((fds[at].revents & POLLOUT) != 0 && input_written < input_length) {
+          ssize_t put = write(fds[at].fd, command->input + input_written, input_length - input_written);
+          if (put > 0) input_written += (size_t)put;
+          else if (put < 0 && errno != EINTR && errno != EAGAIN) {
+            close(fds[at].fd);
+            input_fd = -1;
+          }
+        }
+        if (input_fd >= 0 && input_written >= input_length) {
+          close(input_fd);
+          input_fd = -1;
+        }
+        continue;
+      }
       if ((fds[at].revents & (POLLIN | POLLHUP | POLLERR)) == 0) continue;
       char buffer[8192];
       ssize_t got = read(fds[at].fd, buffer, sizeof buffer);
@@ -8456,6 +8492,8 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   }
   if (fds[0].fd >= 0) close(fds[0].fd);
   if (fds[1].fd >= 0) close(fds[1].fd);
+  if (input_fd >= 0) close(input_fd);
+  signal(SIGPIPE, previous_pipe);
   if (expired) {
     command->timed_out = 1;
     kill(child, SIGKILL);
@@ -10332,7 +10370,7 @@ double blaze_rt_file_append(const char* path, const char* text) {
   if (path == NULL) return 0.0;
   FILE* f = fopen(path, "a");
   if (!f) return 0.0;
-  const size_t length = text == NULL ? 0 : strlen(text);
+  const size_t length = text == NULL ? 0 : blaze_rt_text_length(text);
   const size_t written = length == 0 ? 0 : fwrite(text, 1, length, f);
   fclose(f);
   return (double)written;
@@ -10343,7 +10381,9 @@ const char* blaze_rt_file_read_text(const char* path, const char* mode) {
   if (d == NULL || d->kind != BLAZE_DYN_TEXT || d->text == NULL) {
     return blaze_rt_string_new((const unsigned char*)"", 0);
   }
-  return d->text;
+  /* The box's text is the pool's bytes, not a registered string, so the length
+     it carries is put back into a text the length reader can answer. */
+  return blaze_rt_string_new((const unsigned char*)d->text, d->count);
 }
 const char* blaze_rt_host_architecture(void) {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -10363,6 +10403,10 @@ double blaze_rt_length(BlazeValue value) {
   // fields, and a text counts its code points. A value that is none of them
   // is as long as nothing.
   if (value.tag == BLAZE_VALUE_HANDLE && value.kind == BLAZE_HANDLE_STRING) {
+    // A boxed text's entry holds the byte count itself; a managed string's
+    // entry holds the count beside the terminator it owns.
+    blaze_dyn* boxed = blaze_dyn_lookup(blaze_dyn_untagged(value));
+    if (boxed != NULL && boxed->kind == BLAZE_DYN_TEXT) return (double)boxed->count;
     return (double)blaze_registry_length(&value, BLAZE_HANDLE_STRING, "blaze_rt_length") - 1;
   }
   if (value.tag != BLAZE_VALUE_HANDLE) return 0.0;
