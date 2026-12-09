@@ -7633,7 +7633,16 @@ double blaze_rt_box_sequence(const void* block, size_t elementSize, int64_t kind
     for (size_t at = 0; at < count; at += 1) {
       const unsigned char* element = (const unsigned char*)block + at * size;
       double boxed;
-      if (kind == 1) {
+      if (kind == 4) {
+        /* A word the list already holds as the dynamic value it is. */
+        memcpy(&boxed, element, sizeof boxed);
+      } else if (kind == 3) {
+        /* A list of names is a block of their pointers: each element is the
+           record it points at, boxed as the handle a dynamic list holds. */
+        const void* pointer = NULL;
+        memcpy(&pointer, element, sizeof pointer);
+        boxed = pointer == NULL ? 0.0 : blaze_value_ref((void*)pointer);
+      } else if (kind == 1) {
         const char* text = NULL;
         memcpy(&text, element, sizeof text);
         boxed = blaze_rt_box_string(text);

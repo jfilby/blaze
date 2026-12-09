@@ -8328,3 +8328,38 @@ test("an array argument's length is bound in the call, not the statement", async
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "0\nslots\n1");
 });
+
+test("a typed list written through a dynamic field is the block its declaration names", async () => {
+  // The optimizer writes a rebuilt statement list through `setFieldOn`, whose
+  // parameters are untyped, and the field is declared `Item[]`. Boxing the list
+  // as a dynamic array used to box each record pointer as a number, so the
+  // field's compiled reader found no records there. The word a list of names is
+  // boxed from is the declared element's, and the write lays it back down as
+  // the block of those pointers.
+  const source = [
+    "class Item { n: number = 0; }",
+    "class Box { items: Item[] = []; }",
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "function setFieldOn(value: any, key: string, next: any): void { value[key] = next; }",
+    "export function rewrite(box: Box): number {",
+    "  const held = fieldOf(box, \"items\");",
+    "  const rebuilt: Item[] = [];",
+    "  for (const item of held) rebuilt.push(item);",
+    "  setFieldOn(box, \"items\", rebuilt);",
+    "  return box.items.length + box.items[1].n;",
+    "}",
+    "export function run(): number {",
+    "  const box = new Box();",
+    "  const first = new Item();",
+    "  first.n = 1;",
+    "  const second = new Item();",
+    "  second.n = 2;",
+    "  box.items = [first, second];",
+    "  return rewrite(box);",
+    "}",
+    "console.log(run());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "4");
+});

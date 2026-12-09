@@ -2317,11 +2317,22 @@ class FunctionEmitter {
         // word, which is what the machine backend writes too. A reference is a
         // handle whose bits are already the word the dynamic array holds.
         const element = elementTypeOf(carried);
+        const elementKind = element === null ? "" : String(fieldOf(element,"kind"));
+        // A named reference and a block are pointers the dynamic list holds as
+        // handles; an unshaped reference is already the word the list holds,
+        // and a number, a text and a truth are boxed as themselves. The kind is
+        // the element type the declaration names, not what the elements turn
+        // out to hold.
+        const unshapedElement = elementKind === "ref" && fieldOf(element as SemanticType,"of") === null && fieldOf(element as SemanticType,"name") === undefined;
         const kind = element !== null && isTextType(element)
           ? 1
           : element !== null && isBoolean(element)
             ? 2
-            : 0;
+            : unshapedElement
+              ? 4
+              : element !== null && ((isReference(element) && elementKind !== "ptr") || elementKind === "array")
+                ? 3
+                : 0;
         const size = element !== null && String(fieldOf(element,"kind")) === "primitive" ? `sizeof(${declaredType(element)})` : "8";
         return `${RUNTIME_NAME}_box_sequence((const void*)(${written}), ${size}, (int64_t)${kind})`;
       }
