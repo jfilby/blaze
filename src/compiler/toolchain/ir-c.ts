@@ -2987,10 +2987,10 @@ class FunctionEmitter {
     // dynamic word is carried in.
     const raw = type === undefined ? this.raw(value, depth) : this.expression(value, type, depth);
     const dynamic = type !== undefined && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
-    const promisedRecord = String(fieldOf(value,"k")) === "call" &&
-      String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value" &&
-      type !== undefined && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"name") !== undefined;
-    return dynamic || promisedRecord ? `blaze_pointer_of_handle(${raw})` : raw;
+    // A shaped reference is the pointer the expression answers, and the await
+    // service's record is already the view the use names. Only the unshaped
+    // word is a handle to ask for the pointer.
+    return dynamic ? `blaze_pointer_of_handle(${raw})` : raw;
   }
 
   /** A closure's block, read out of the handle a closure value is held in. */
