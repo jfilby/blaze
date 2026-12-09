@@ -631,6 +631,8 @@ function builtinTable(): Map<string, BuiltinSignature> {
 
   table.set("exec.input", { params: [F64, TEXT], returns: F64, arity: 2, effects: ["memory"] });
 
+  table.set("exec.maxOutput", { params: [F64, F64], returns: F64, arity: 2, effects: ["memory"] });
+
   table.set("exec.run", { params: [F64, F64], returns: F64, arity: 2, effects: ["syscall", "io", "memory"] });
 
   table.set("exec.signal", { params: [F64], returns: F64, arity: 1, effects: ["memory"] });

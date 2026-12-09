@@ -1195,6 +1195,7 @@ entry(
   entry("blaze_rt_command_cwd", "double", [["command", "double"], ["path", "const char*"]], "Sets the directory a command runs in.", "Returns the command.", { tags: ["host"] }),
   entry("blaze_rt_command_env", "double", [["command", "double"], ["name", "const char*"], ["value", "const char*"]], "Sets one variable of a command's environment.", "Returns the command.", { tags: ["host"] }),
   entry("blaze_rt_command_input", "double", [["command", "double"], ["text", "const char*"]], "Sets what a command reads on standard input.", "Returns the command.", { tags: ["host"] }),
+  entry("blaze_rt_command_max_output", "double", [["command", "double"], ["bytes", "double"]], "Sets how much output a command may write before it is stopped.", "Returns the command.", { tags: ["host"] }),
   entry("blaze_rt_command_run", "double", [["command", "double"], ["timeout_ms", "double"]], "Starts a command and waits for it, up to a deadline.", "Returns the exit status, -1 where it never started and -3 where a signal ended it.", { tags: ["host"] }),
   entry("blaze_rt_command_signal", "double", [["command", "double"]], "The signal that ended a command.", "Returns the number, or 0 where no signal ended it.", { tags: ["host"] }),
   entry("blaze_rt_command_errno", "double", [["command", "double"]], "Why a command never started.", "Returns the errno of the failed start, or 0.", { tags: ["host"] }),
@@ -8204,6 +8205,8 @@ typedef struct blaze_command {
   char* err;
   size_t err_len, err_cap;
   int status, signo, errnum, timed_out;
+  size_t max_output;
+  int output_overflow;
 } blaze_command;
 
 static blaze_command** blaze_commands = NULL;
@@ -8226,7 +8229,14 @@ static void blaze_command_push(char*** list, size_t* count, size_t* cap, const c
   (*list)[*count] = NULL;
 }
 
-static void blaze_command_append(char** buffer, size_t* len, size_t* cap, const char* bytes, size_t count) {
+static void blaze_command_append(blaze_command* command, char** buffer, size_t* len, size_t* cap, const char* bytes, size_t count) {
+  /* A child that writes without bound is a compiler that runs out of memory
+     where Node stops the child at its maxBuffer. The cap counts both streams
+     together, as the host's buffer does. */
+  if (command->max_output > 0 && command->out_len + command->err_len + count > command->max_output) {
+    command->output_overflow = 1;
+    return;
+  }
   if (*len + count + 1 > *cap) {
     size_t want = *len + count + 1;
     size_t grown = *cap == 0 ? 256 : *cap;
@@ -8343,6 +8353,12 @@ double blaze_rt_command_input(double handle, const char* text) {
     free(command->input);
     command->input = text == NULL ? NULL : strdup(text);
   }
+  return handle;
+}
+
+double blaze_rt_command_max_output(double handle, double bytes) {
+  blaze_command* command = blaze_command_of(handle);
+  if (command != NULL) command->max_output = bytes > 0.0 ? (size_t)bytes : 0;
   return handle;
 }
 
@@ -8477,8 +8493,13 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
       char buffer[8192];
       ssize_t got = read(fds[at].fd, buffer, sizeof buffer);
       if (got > 0) {
-        if (at == 0) blaze_command_append(&command->out, &command->out_len, &command->out_cap, buffer, (size_t)got);
-        else blaze_command_append(&command->err, &command->err_len, &command->err_cap, buffer, (size_t)got);
+        if (at == 0) blaze_command_append(command, &command->out, &command->out_len, &command->out_cap, buffer, (size_t)got);
+        else blaze_command_append(command, &command->err, &command->err_len, &command->err_cap, buffer, (size_t)got);
+        if (command->output_overflow) {
+          kill(child, SIGKILL);
+          open_count = 0;
+          break;
+        }
       } else if (got == 0) {
         close(fds[at].fd);
         fds[at].fd = -1;
@@ -8503,6 +8524,9 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   if (read_exec > 0) {
     command->status = -1;
     command->errnum = exec_errno;
+  } else if (command->output_overflow) {
+    command->status = -1;
+    command->errnum = ENOBUFS;
   } else if (WIFEXITED(state)) {
     command->status = WEXITSTATUS(state);
   } else if (WIFSIGNALED(state)) {

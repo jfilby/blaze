@@ -14,7 +14,7 @@
  * the module reads it at the offsets the contract gives.
  */
 
-import { readFile, stat, writeFile } from "../core/platform.ts";
+import { hostWasmFallback, readFile, stat, writeFile } from "../core/platform.ts";
 import { bufferElement, isSignedIntegerType, parseType, symbolOf, typeToString } from "../semantics/contract.ts";
 import { CompilerError } from "../core/errors.ts";
 import type { WebAssemblyEngine } from "../core/platform.ts";
@@ -177,8 +177,17 @@ export async function buildWasm(request: WasmBuildRequest): Promise<WasmBuildRes
   // no WebAssembly of its own.
   const problems = boundaryProblems(await readFile(String(fieldOf(request, "modulePath")), "utf8") as unknown as Uint8Array, functionName);
   let detail: string[];
-  if (problems === null) detail = await inspectInChild(String(fieldOf(request, "modulePath")), functionName);
-  else detail = problems;
+  if (problems === null) {
+    if (!hostWasmFallback()) {
+      throw wasmError(
+        "this host cannot validate a WebAssembly module",
+        "the compiler was built for a host with no WebAssembly engine and no child with one; build the target on a host with an engine",
+        functionName,
+        fieldOf(request, "candidate") as string | undefined,
+      );
+    }
+    detail = await inspectInChild(String(fieldOf(request, "modulePath")), functionName);
+  } else detail = problems;
   if (detail.length > 0) {
     throw wasmError(
       `the WebAssembly module for ${functionName} violates the contract`,

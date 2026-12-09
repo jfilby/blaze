@@ -309,6 +309,7 @@ function hostCall(name: string, args: string[]): string | null {
   if (name === "exec.cwd") return `blaze_rt_command_cwd(${args[0]}, ${args[1]})`;
   if (name === "exec.env") return `blaze_rt_command_env(${args[0]}, ${args[1]}, ${args[2]})`;
   if (name === "exec.input") return `blaze_rt_command_input(${args[0]}, ${args[1]})`;
+  if (name === "exec.maxOutput") return `blaze_rt_command_max_output(${args[0]}, ${args[1]})`;
   if (name === "exec.run") return `blaze_rt_command_run(${args[0]}, ${args[1]})`;
   if (name === "exec.signal") return `blaze_rt_command_signal(${args[0]})`;
   if (name === "exec.errno") return `blaze_rt_command_errno(${args[0]})`;

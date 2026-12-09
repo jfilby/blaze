@@ -272,6 +272,11 @@ export function hostEnvironment(): Readonly<Record<string, string | undefined>> 
 }
 
 /** The WebAssembly engine this process has, or null where it has none. */
+/** Whether a child process of this host can validate a WebAssembly module. */
+export function hostWasmFallback(): boolean {
+  return true;
+}
+
 export function webAssemblyEngine(): WebAssemblyEngine | null {
   const carrier = globalThis as { WebAssembly?: WebAssemblyEngine };
   return carrier.WebAssembly ?? null;

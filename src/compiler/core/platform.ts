@@ -175,6 +175,7 @@ export {
   stat,
   syncFile,
   tmpdir,
+  hostWasmFallback,
   webAssemblyEngine,
   writeFile,
   writeFileSync,

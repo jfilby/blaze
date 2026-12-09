@@ -422,6 +422,17 @@ export function availableParallelism(): number {
 
 /** The processors the host makes available, as the model a fingerprint reads. */
 export function cpus(): { model: string }[] {
+  // The object cache key includes the model, and the Node host answers the
+  // processor's own name. `/proc/cpuinfo` is where Linux keeps it; a host
+  // without one answers the architecture rather than a name it does not know.
+  if (fs.existsSync("/proc/cpuinfo")) {
+    const text = readTextFile("/proc/cpuinfo", "utf8");
+    for (const line of text.split("\n")) {
+      if (!line.startsWith("model name")) continue;
+      const cut = line.indexOf(":");
+      if (cut >= 0) return [{ model: line.slice(cut + 1).trim() }];
+    }
+  }
   return [{ model: hostArchitecture() }];
 }
 
@@ -469,6 +480,11 @@ export function randomUUID(): string {
  */
 export function webAssemblyEngine(): WebAssemblyEngine | null {
   return null;
+}
+
+/** A native compiler has no child with a WebAssembly engine to ask. */
+export function hostWasmFallback(): boolean {
+  return false;
 }
 
 /** The text a file URL names, percent escapes read. */
@@ -521,6 +537,45 @@ export interface CommandResult {
   error: { code?: string; message?: string } | null;
 }
 
+/** The name Node gives an errno the runtime answers as a number. */
+function errnoName(errnum: number): string {
+  if (errnum === 2) return "ENOENT";
+  if (errnum === 13) return "EACCES";
+  if (errnum === 1) return "EPERM";
+  if (errnum === 8) return "ENOEXEC";
+  if (errnum === 20) return "ENOTDIR";
+  if (errnum === 21) return "EISDIR";
+  if (errnum === 22) return "EINVAL";
+  if (errnum === 105) return "ENOBUFS";
+  if (errnum === 110) return "ETIMEDOUT";
+  return `E${errnum}`;
+}
+
+/** The name Node gives a signal the runtime answers as a number. */
+function signalName(number: number): string | null {
+  if (number === 0) return null;
+  if (number === 1) return "SIGHUP";
+  if (number === 2) return "SIGINT";
+  if (number === 3) return "SIGQUIT";
+  if (number === 4) return "SIGILL";
+  if (number === 5) return "SIGTRAP";
+  if (number === 6) return "SIGABRT";
+  if (number === 7) return "SIGBUS";
+  if (number === 8) return "SIGFPE";
+  if (number === 9) return "SIGKILL";
+  if (number === 10) return "SIGUSR1";
+  if (number === 11) return "SIGSEGV";
+  if (number === 12) return "SIGUSR2";
+  if (number === 13) return "SIGPIPE";
+  if (number === 14) return "SIGALRM";
+  if (number === 15) return "SIGTERM";
+  if (number === 17) return "SIGCHLD";
+  if (number === 18) return "SIGCONT";
+  if (number === 19) return "SIGSTOP";
+  if (number === 20) return "SIGTSTP";
+  return `SIG${number}`;
+}
+
 /** The environment a command is started with, as the pairs the runtime sets. */
 function applyEnvironment(handle: number, environment: Readonly<Record<string, string | undefined>> | undefined): void {
   if (environment === undefined) return;
@@ -568,6 +623,7 @@ export function spawnSync(
   if (cwd !== undefined && cwd !== "") exec.cwd(handle, cwd);
   applyEnvironment(handle, env);
   if (input !== undefined) exec.input(handle, input);
+  exec.maxOutput(handle, _maxBufferBytes);
   const timeout = timeoutMs === undefined ? 0 : timeoutMs;
   const code = exec.run(handle, timeout);
   const stdout = exec.stdout(handle);
@@ -576,22 +632,44 @@ export function spawnSync(
   const timedOut = exec.timedOut(handle) !== 0;
   const signalNumber = exec.signal(handle);
   exec.free(handle);
-  const signal = signalNumber === 0 ? null : `${signalNumber}`;
+  const signal = signalName(signalNumber);
   const status = code < 0 ? null : code;
   if (timedOut) {
     return commandResultOf(null, signal, stdout, stderr, "ETIMEDOUT", "the command was stopped at its deadline");
   }
+  if (errnum === 105) {
+    return commandResultOf(null, signal, stdout, stderr, "ENOBUFS", "the command wrote more than the buffer allows");
+  }
   if (errnum !== 0) {
-    return commandResultOf(null, signal, stdout, stderr, "ENOENT", "the command could not be started");
+    return commandResultOf(null, signal, stdout, stderr, errnoName(errnum), "the command could not be started");
   }
   return commandResultOf(status, signal, stdout, stderr, "", "");
 }
 
+/** The line a bounded run writes when the program itself is not there. */
+const MISSING_PROGRAM = "blaze: no such program: ";
+
 /** The command that runs a program with a bounded heap. */
-function boundedCommand(command: string, args: readonly string[], _bytes: number): BoundedCommand {
-  // The runtime owns the heap of the programs it runs, so there is no wrapper
-  // to put in front of one: the command is the command the caller asked for.
-  return { command, args: [...args] };
+function boundedCommand(command: string, args: readonly string[], bytes: number): BoundedCommand {
+  // A native child has no heap of its own to be measured by the runtime, so the
+  // program is started by a shell that bounds it before `exec`, exactly as the
+  // Node host starts one. A shell that cannot bound the heap is a refusal, and
+  // a program that is not there writes the prefix the caller reads.
+  const kilobytes = Math.max(1, Math.floor(bytes / 1024));
+  return {
+    command: "/bin/sh",
+    args: [
+      "-c",
+      [
+        `ulimit -d ${kilobytes} 2>/dev/null || { echo "blaze: this shell cannot bound the memory of a program" >&2; exit 125; }`,
+        `command -v "$0" >/dev/null 2>&1 || { echo "${MISSING_PROGRAM}$0" >&2; exit 127; }`,
+        `exec "$0" "$@"`,
+      ].join("\n"),
+      command,
+      ...args,
+    ],
+    missing: MISSING_PROGRAM,
+  };
 }
 
 /** The arguments the command was given, after the program and script names. */
@@ -626,6 +704,9 @@ export function hostSetExitCode(code: number): void {
 
 /** The answer to one question, or undefined when there is nobody to ask. */
 export function hostAsk(question: string): string {
+  // Node answers nothing when there is no terminal to ask, so a build under a
+  // pipe does not consume the next line of it and does not block on a prompt.
+  if (streamIsTTY(0) === 0) return "";
   stdoutWrite(question);
   const answer = readLine();
   return answer === undefined ? "" : answer;
