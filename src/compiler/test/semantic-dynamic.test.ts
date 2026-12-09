@@ -151,19 +151,26 @@ test("numeric-key array reads keep a dynamic handle and convert at text, number,
 
   const text = returned(semantics.text as SemanticFunction);
   assert.equal(text.k, "coalesce");
-  if (text.k === "coalesce") assert.equal(text.type.kind, "text");
-  const textBinding = semantics.text?.entry.statements.find((one) => one.k === "let" && one.value.k === "toText");
-  assert.ok(textBinding?.k === "let");
-  if (textBinding?.k === "let") assert.equal(textBinding.value.k, "toText");
+  if (text.k === "coalesce") {
+    assert.equal(text.type.kind, "text");
+    // The deciding arm is read where the operator is, not hoisted into the
+    // block, and the arm that answers is the text the value is written as.
+    let converted = false;
+    walkValues(text.left, (one) => {
+      if (one.k === "toText") converted = true;
+    });
+    assert.ok(converted, "the deciding arm crosses to the text it answers as");
+  }
   const number = returned(semantics.number as SemanticFunction);
   assert.ok(calls(number).some((one) => one.call.callee === "blaze_rt_to_number" && one.call.args[0]?.k === "call"));
   const bool = returned(semantics.bool as SemanticFunction);
   assert.equal(bool.k, "coalesce");
-  if (bool.k === "coalesce") assert.equal(bool.type.kind, "primitive");
-  const boolBinding = semantics.bool?.entry.statements.find((one) => one.k === "let" && one.value.k === "select");
-  assert.ok(boolBinding?.k === "let");
-  if (boolBinding?.k === "let") assert.equal(boolBinding.value.k, "select");
-  assert.ok(calls(boolBinding?.value as SemanticValue).some((one) => one.call.callee === "blaze_rt_to_number"));
+  if (bool.k === "coalesce") {
+    assert.equal(bool.type.kind, "primitive");
+    // The arm that answers is the dynamic element read as a truth, in the arm
+    // the operator hands back rather than in a binding above it.
+    assert.ok(calls(bool.left).some((one) => one.call.callee === "blaze_rt_to_number"));
+  }
   assert.ok(calls(returned(semantics.record as SemanticFunction)).some(crossesReference));
 });
 
