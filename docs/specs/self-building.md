@@ -113,28 +113,90 @@ What remains for rung 4:
 1. **Finish the first native build on the compiler tree.** The native compiler
    reaches the contract phase; each self-build names the next rejected
    candidate. Each one is a compiler bug, not a reason to rewrite the source.
+   *Expected fix:* keep the loop the last slices used — minimise the rejected
+   candidate to a Node-versus-C repro in `test/language-features.test.ts`
+   (`agreesWithNode`), fix the site that mis-reads it, and re-run. The open
+   class behind most of those candidates is the dynamic-to-typed crossing in
+   the critical-bugs section below; it is fixed at
+   the write or read site, keyed by the type the declaration names, never by a
+   runtime-wide conversion of dynamic lists (the reverted bridge, below).
 2. **Teach the machine backend closures.** `consoleReporter` builds or reads a
    closure, which the machine backend still refuses, so a self-build that
    targets machine code lowers the whole program with the C backend. Machine
    closures would shorten stage 1, but they are a performance slice rather than
-   a correctness gate.
+   a correctness gate. *Expected fix:* give a closure the value the C backend
+   already gives it — a code address beside its captures (`blaze_fn_capture_t`
+   in `toolchain/ir-c.ts`) — and lower the invoke through that address in
+   `toolchain/ir-machine.ts`, instead of refusing it (`:8267-8274`,
+   `:11459-11463`). The fallback stays whole-program until closures share one
+   calling convention across backends: a call shared between a machine-lowered
+   and a C-lowered function hands over what only one convention carries
+   (`compiler.ts:1426`, `:2242-2258`).
 3. **Verify the native fixed point.** Once stage 1 builds stage 2, stage 2 must
    build stage 3. `test/fixed-point.test.ts` compares the IR text of
-   representative compiler functions across the three stages.
+   representative compiler functions across the three stages. *Expected fix:*
+   run the opt-in test (`BLAZE_FIXED_POINT=1`, eight-hour timeout) to
+   completion on stage 2 to stage 3, not only stage 1 to stage 2; a stage that
+   builds but answers differently is still a failed fixed point.
 4. **Broaden the fixed-point comparison.** The test compares a build's exit
    status, stdout, stderr, the IR of representative functions and the delivered
    program's output on a source fixture, plus a deliberately refused source
    whose message and detail all three stages answer identically. The remaining
    comparison is the build records and selected candidates, and a wider fixture
-   corpus.
+   corpus. *Expected fix:* compare the `inspect` build records (status,
+   selected candidate, backend and any backend fallback, engine stamp) with
+   volatile fields — absolute paths, timestamps, durations — normalised away,
+   and add one fixture per open audit finding (a project whose `blaze.toml`
+   escapes a string, a spawn that fills both pipes, a file holding a zero
+   byte, a wasm output), so a stage that agrees on the happy path but diverges
+   on a finding is caught by the test rather than by the next audit.
 5. **Close the remaining value-model residual.** A bare function reference in a
    program body (a code address rather than a closure) is not yet a value a
    machine-backend field can hold. It has not blocked the C self-build, so it
-   follows fixed-point verification.
+   follows fixed-point verification. *Expected fix:* the same value as slice
+   2 with no captures — materialise a `functionRef` in the machine backend as
+   the symbol's address (`lea`) where it is stored, instead of the zero
+   `toolchain/ir-machine.ts:8098-8102` writes today, and invoke through the
+   stored address. A reference zeroed on store must be refused where a field
+   or slot can later read it, not silently held.
 
 Exit criterion for rung 4: a Node-built `blaze-1` builds the compiler from a
 clean checkout, `blaze-1` and `blaze-2` build the next stages, and the fixed-point
 test agrees on stage 2 and stage 3.
+
+## Critical bugs that prevent the fixed point
+
+"Critical" below means one of three things: it stops a stage building the next,
+it makes two stages agree on a wrong answer (which the fixed-point definition
+above counts as a failure, not a pass), or it hides behind a switch the
+self-build's own project turns off (`verifyProgram = false`,
+`verifyCandidates = false` in `src/compiler/blaze.toml:12,17`) so the first
+build that turns verification back on meets it. Findings are numbered as in the
+audit that follows; each carries its expected fix there. This section is the
+order to work them in.
+
+| bug | what it prevents | expected fix |
+|---|---|---|
+| The dynamic-to-typed crossing (the `setFieldOn` slice, *Where the self-build stands*) | Stage 1 building stage 2: a list rebuilt through an untyped field write loses the element type its declared field names, so the program IR the native compiler holds is a dynamic array where the reader expects a compiled block of pointers (`semantics/optimize-ir.ts:65`, writes at `:801`, `:1377` and peers) | Convert at the site, by the declared field type: a write into a field declared `slice<ref<Named>>` grows the compiled block of those pointers, a write into an `any[]` field keeps the dynamic list. The broad runtime bridge that converted on any field write was reverted (`d1101b3`) because it changed legitimate `any[]` fields; the scoped version must not guess from contents. The read-side twins of the same class (a dictionary miss, a short-circuit arm, a cast field read) are fixed one shape at a time in `toolchain/ir-c.ts` (`expression(value, type)` where the use declares the type); expect the next stage-2 candidate to be another site of this class, and fix it the same way with a paired repro |
+| 4 + 5: host roots are the cwd, and filesystem failures read as success | The exit criterion itself: a native compiler run from anywhere but `src/compiler` takes its fingerprint, object cache and vendored sources from the wrong tree, hashes an empty tree as a stable fingerprint, and reuses objects built before a runtime edit — or exits with status 2 where Node rejects into a catch | Stamp the install roots into the binary at build time (environment variables keep overriding), fail closed when no root is found instead of falling back to the cwd, and make the fingerprint's `unreadable:` guard reachable by giving the host adapter reads and writes that report failure as a catchable, Node-shaped error instead of raising in the runtime or dropping the runtime's 0/1 answer. Detail under findings 4 and 5 |
+| 12: a command's input is written before its output is read | Any native build that verifies: a child that fills its output pipe before reading its input deadlocks against the parent's write, a child that exits early kills the compiler with SIGPIPE, and the timeout starts only after the write. The verifier hands a run request to the delivered program on stdin (`toolchain/verifier.ts:642`), which passes a pipe's capacity for a large function | Put the stdin write in the poll loop beside the reads, non-blocking, on both the C runtime (`runtime/abi.ts:8383-8437`) and its Nim mirror (`runtime/nim.ts:2795-2809`); ignore SIGPIPE for the duration, as `blaze_rt_process_run` already does (`runtime/abi.ts:10383`); start the deadline at spawn so it covers the write |
+| 14: a text write stops at its first zero byte | Every WebAssembly module (`\0asm`…) and any file holding a zero byte, read back truncated or written truncated; a fixed point over a wider-than-TypeScript corpus cannot agree | Make the text services length-honest: write and append measure with `blaze_rt_text_length` (`runtime/abi.ts:4948`), not `strlen` (`:7887`, `:10316`), and the read side boxes with the length it already counted (`:7864-7873`) instead of re-measuring through `blaze_rt_box_string` (`:7446`). Mirror the Nim runtime; the wasm host's read decodes as UTF-8 (`toolchain/wasm-host-runtime.ts:2495`), which is lossy for the same bytes |
+| 8: the TOML parser silently changes strings | A native compiler reading a project the Node compiler reads differently: `\u00e9` compiles as `u00e9`, `\b`/`\f` are mangled, duplicate keys and redefined tables are accepted, dotted keys and radix integers are refused, and `[__proto__]` mutates a prototype. The self-build parses its own `blaze.toml` with this parser (`#host/toml` in `src/compiler/blaze.toml:54`) | Implement every escape TOML defines (`\b`, `\f`, `\uXXXX`, `\UXXXXXXXX`) and refuse the rest with the offset, instead of dropping the backslash (`core/toml.ts:155-164`); refuse duplicate keys and redefined tables; read dotted keys and `0x`/`0o`/`0b` integers and multiline strings, or refuse each with a reason; look keys up as own properties and write them as own properties, so `__proto__` is data or a refusal, never a prototype write. Acceptance is a differential test against smol-toml, the Node oracle (`core/toml-node.ts:5`) |
+| 9: child and command-line services answer differently | Parity rung by rung: the heap bound is unenforced and spawn output is unbounded (a runaway candidate OOMs the compiler that Node would have stopped), a signal is `"4"` where the verifier tests for `"SIGILL"` (`toolchain/verifier.ts:666`), every start failure is `ENOENT`, `hostAsk` reads a piped stdin Node would not touch, `parseArgs` silently drops an unknown option Node throws on, `mkdir` ignores its recursive flag, and `cpus()` puts the architecture in the object-cache key where Node puts the processor model (`runtime/standalone.ts:112-114`) | One parity pass over `core/platform-native.ts`, itemised under finding 9: reuse Node's `ulimit -d` wrapper for the bounded heap, enforce the spawn buffer cap in the runtime append, map signal numbers and errnos to their Node names, gate `hostAsk` on a TTY stdin, mirror `node:util`'s `parseArgs` (throw on unknown option or missing value, expand short clusters, match a short name only at length one), honour `mkdir`'s flag, and answer the CPU model from a host service |
+| 11: `mkdtemp` nests the prefix under the temporary directory | Program verification on the native compiler: its one caller passes an absolute prefix (`toolchain/verify-program.ts:315`), every make fails under `/tmp/tmp/…`, and the function eventually answers a directory nothing made — files then fail silently through finding 5 | Treat the prefix as a path, as Node does: absolute stays absolute, relative resolves against the cwd, the suffix appends to the prefix itself, and exhaustion throws instead of returning an unmade path (`core/platform-native.ts:262-270`) |
+| 13: a recursive remove follows a symbolic link | Clean builds: removing a build or state directory that is a link empties its target and leaves the link | `lstat`, and remove a link as a file. The correct walk already exists as `blaze_remove_tree` (`runtime/abi.ts:10198-10215`, used by `blaze_rt_path_remove`); make `blaze_rt_file_remove` (`:7944-7968`, still `stat`-based and reached through `fs.rmSync`) delegate to it, and mirror the link check in the Nim runtime (`runtime/nim.ts:2522-2535`) |
+| 10: a native compiler cannot validate WebAssembly | `--output wasm` on a native compiler: a valid module is refused, or the fallback runs the blaze binary itself as if it were Node and reports its usage text as contract violations | Refuse the target at resolution time with a `TargetError` that names the missing engine, before any child is spawned (`toolchain/wasm.ts:180`, `:192`, `:201`); distinguish "no engine" from "engine answered" at the platform boundary instead of spelling absence as `undefined`, which lowers to the null handle (`:303-304`). A runtime validator is the longer fix; the refusal is the rung-4 fix |
+| The fixed-point comparison is narrower than the bugs | Agreement on 4 functions' IR, one fixture and one refusal while build records, selected candidates and the findings above diverge unobserved | Slice 4's expected fix: compare build records and candidates across stages and add the per-finding fixtures named there |
+
+Not blockers, and not to be worked ahead of the table: machine closures and
+the bare-function-reference residual (slices 2 and 5 — the C backend carries
+both, and the whole-program C fallback at `compiler.ts:2242-2258` is the
+documented cost); the one-worker generation limit (a host-memory constraint —
+two full compiler graphs in one host were killed by the kernel — already
+expressed as `workerProcesses = 1` and `hostSpawnSupport() = false`, not a
+correctness bug); and `verifyProgram`/`verifyCandidates` being off in the
+self-build's project, which are masking switches to turn back on per fixture
+once findings 12 and 14 land, not bugs in themselves.
 
 ## What an audit of the native path found
 
@@ -204,20 +266,57 @@ source is seeded from the host, and a block refuses a duplicate declaration.
    installation and should be found from the binary's own path (or embedded at
    build time); the fixed-point test agrees today only because every stage runs
    with cwd `src/compiler`, which happens to equal the Node package root.
+   *Expected fix:* stamp both roots into the delivered binary at build time —
+   the build that writes the binary knows the package it built from — behind
+   the existing `BLAZE_SOURCE_ROOT` / `BLAZE_DATA_ROOT` overrides, and fall
+   back to searching upward from the executable's own path for the same trees
+   (the markers are `src/compiler/blaze.toml` and a `deps/` directory).
+   `configuredRoot` must refuse when neither answers, never substitute the
+   cwd: a wrong root that is loud fails one run, a wrong root that is quiet
+   poisons every fingerprint and cache entry it touches. The fingerprint then
+   fails closed as `core/version.ts:148-155` and `:196-211` already intend,
+   once finding 5 makes a missing tree reject instead of walking as empty.
+   *Acceptance:* a stage-1 binary run from an unrelated directory — a
+   fixed-point fixture under the temporary directory is the natural harness —
+   answers the same engine stamp as the Node compiler run beside it, and
+   editing `runtime/abi.ts` moves `compileFingerprint()` and misses the object
+   cache, from any cwd.
 5. **A filesystem failure reads as success.** `core/platform-native.ts:178` and
    `:198` drop what the runtime answers where Node rejects or throws: a read of
-   a directory is the runtime's empty text (`runtime/abi.ts:10271-10277`), and
+   a directory is the runtime's empty text (`runtime/abi.ts:7845-7873` — `fopen`
+   succeeds on a directory and the first `fread` answers nothing), and
    a missing or unreadable file is worse - `blaze_rt_file_read` raises
-   (`:7797`) and a raise prints and exits with status 2 (`:7148-7152`), so a
+   (`:7847`) and a raise prints and exits with status 2 (`:7179-7183`), so a
    missing project, source or replay file ends the native compiler where Node
    rejects into a caller's catch. `writeFile`, `appendFile`, `mkdir`, `copyFile`,
-   `rename`, `rm` and `syncFile` (`:183-285`) drop the runtime's 0/1 answer, so a
+   `rename`, `rm` and `syncFile` (`:183-285`) drop the runtime's 0/1 answer
+   (`runtime/abi.ts:7883-7891`, `:10312-10320`, `:10368-10377`), so a
    record write or an artifact copy can report success with nothing on disk and
    the next build reads stale state; `stat` (`:247`) answers a missing path with
-   `size: -1` and `readdir` (`:213`) with an empty list. It also disarms the
-   fingerprint's own guard: `fingerprintSources` catches a walk that throws
+   `size: -1` (`runtime/abi.ts:7899-7902`) and `readdir` (`:213`) with an empty list
+   — the adapter's loop over a count of `-1` (`runtime/abi.ts:8031-8034`) is
+   simply a loop that never runs. It also disarms the fingerprint's own guard:
+   `fingerprintSources` catches a walk that throws
    (`core/version.ts:148-155`), and a native walk of a missing directory does
-   not.
+   not throw, so it hashes the empty tree and reports that hash as the engine.
+   *Expected fix:* report failure at the boundary, in the shape the callers
+   already handle. Add a status-returning read to the runtime ABI (the file
+   services at `runtime/abi.ts:7876-7891` already state the rule — every entry
+   answers a value and raises nothing — so the read the host adapter uses
+   should carry its status beside its text instead of raising); in
+   `core/platform-native.ts` check every 0/1 answer the adapter currently
+   drops and throw or reject with the path and a Node-shaped `code`
+   (`ENOENT`, `EISDIR`, `EACCES`), reject `stat` where the kind is 0, and
+   reject `readdir`/`readdirEntries` where the count is `-1`. `mkdir` also
+   takes its `recursive` option here (finding 9): the runtime already answers
+   the parents flag (`blaze_rt_dir_make`, `runtime/abi.ts:7922`). Mirror the
+   entries in the Nim runtime and the wasm host, which raises the same
+   "file not found" today (`toolchain/wasm-host-runtime.ts:2490-2500`).
+   *Acceptance:* a program compiled through the C backend that reads, writes,
+   stats and lists missing paths gets catchable rejections with the same
+   codes Node gives, a write to an unwritable path rejects instead of
+   reporting success, and `fingerprintSources` on a missing root returns the
+   `unreadable:` fingerprint rather than the hash of nothing.
 6. **`randomUUID()` is deterministic.** *fixed*. `core/platform-native.ts:416` calls
    `crypto.randomUUID()`, lowered to `blaze_rt_random_uuid`
    (`toolchain/ir-c.ts:305`), which fills its bytes from `rand()`
@@ -247,36 +346,106 @@ source is seeded from the host, and a block refuses a duplicate declaration.
    properties (`:93`, `:105`), so `[__proto__]` mutates a prototype. The escapes
    TOML defines should be implemented and the rest refused, with `Object.hasOwn`
    for the lookup.
+   *Expected fix:* complete `core/toml.ts` against the oracle it must match —
+   smol-toml, which the Node adapter re-exports (`core/toml-node.ts:5`) and
+   which a native build cannot carry. In `readString` (`:145-171`) implement
+   `\b`, `\f` and `\uXXXX` / `\UXXXXXXXX` (validating the code point: no
+   surrogates, nothing above `0x10FFFF`) and `fail()` on any other escape
+   instead of keeping the letter; in `parse` (`:42`) and `readInlineTable`
+   (`:221`) refuse a key the table already holds as an own property; in
+   `readTable` refuse a final component that redefines an existing non-array
+   table (`:105-111`); read dotted keys in assignments by building the nested
+   tables the dotted path names, instead of failing at the `.`; read
+   `0x` / `0o` / `0b` integers in `readNumber` (`:173-186`) under their radix;
+   and read multiline basic and literal strings, or refuse a triple quote with
+   a reason rather than misreading it as an empty string followed by text.
+   For safety, `fieldOf` / `setFieldOn` (`:10-16`, used at `:42`, `:93`,
+   `:107`, `:221`) look up with `Object.hasOwn` and write with
+   `Object.defineProperty` semantics, so `[__proto__]` is an own data key or
+   a refusal — never a prototype mutation, and never an inherited value read
+   as a table the document wrote. *Acceptance:* a new `test/toml.test.ts`
+   that differentially parses a corpus — every escape, an invalid escape, a
+   duplicate key, a redefined table, dotted keys, radix integers, multiline
+   strings, `[__proto__]` — through both this parser and smol-toml, and
+   asserts the same value or the same refusal on both sides.
 9. **The child and command-line services answer differently.** `hostBoundHeap`
-   (`core/platform-native.ts:545-550`, `:624-627`) ignores the byte count, where
+   (`core/platform-native.ts:546-551`, `:625-628`) ignores the byte count, where
    Node wraps the program in `ulimit -d` (`core/platform-node.ts:365-382`), so
    `GENERATED_HEAP_BYTES = 2 GiB` (`core/process.ts:77`) is not enforced and a
    runaway candidate can exhaust the machine. `spawnSync` ignores
    `_maxBufferBytes` (`:517`) and the runtime's output buffer grows without a
-   limit (`runtime/abi.ts:9904-9917`), so unbounded output OOMs the compiler
-   where Node stops it. A signal is reported as its number (`"4"`, `:534`) where
+   limit (`runtime/abi.ts:8198-8210`, doubling on every append and raising
+   out-of-memory only when `realloc` fails), so unbounded output OOMs the compiler
+   where Node stops it. A signal is reported as its number (`"4"`, `:535`) where
    Node answers `"SIGILL"`, so the verifier's target hint
    (`toolchain/verifier.ts:666`) never fires, and every start failure is
-   `ENOENT` (`:539`), so `EACCES` reads as a missing program. `hostAsk`
-   (`:582-587`) reads stdin unconditionally, where Node answers `""` without
+   `ENOENT` (`:540-542`), so `EACCES` reads as a missing program. `hostAsk`
+   (`:583-588`) reads stdin unconditionally, where Node answers `""` without
    reading off a TTY (`core/platform-node.ts:313-327`), so a piped rebuild
-   consumes the next line or blocks. `parseArgs` (`:652-707`) drops an unknown
-   option, ignores a missing value, takes a following option as a value and does
+   consumes the next line or blocks. `parseArgs` (`:653-708`) drops an unknown
+   option (`:693`), ignores a missing value, takes a following option as a value and does
    not expand short clusters; `-undefined` matches the first option without a
-   short name. `mkdir` always passes the recursive flag (`:258`), and `cpus()`
+   short name, because `String(undefined)` is compared at `:686`. `mkdir` always passes the recursive flag (`:257-259`), and `cpus()`
    answers the architecture as the CPU model (`:379-382`), which is part of the
-   runtime object cache key.
+   runtime object cache key (`runtime/standalone.ts:112-114`).
+   *Expected fix:* one parity pass over `core/platform-native.ts`, each item
+   against its Node adapter line. `boundedCommand` returns the same
+   `/bin/sh` + `ulimit -d` wrapper `platform-node.ts:366-382` returns — the
+   wrapper is data the boundary carries, so no host service is missing.
+   `spawnSync` passes `_maxBufferBytes` into the runtime command and the
+   append in `runtime/abi.ts:8198-8210` stops at the cap, records the
+   overflow the process-run answer already spells (`:10379`), and kills the
+   child, so the adapter answers the error Node answers at the cap instead of
+   a buffer that grows until `realloc` fails. Signal numbers map to names
+   (`SIGILL` for 4, and the rest of the table) and errnos to Node codes
+   (`EACCES`, `ENOTDIR`, …) in the adapter, from the real errno the runtime
+   already returns (`blaze_rt_command_errno`, `runtime/abi.ts:8465-8468`).
+   `hostAsk` answers `""` without reading when stdin is not a TTY, using the
+   stream service it already uses for stdout (`:558-561`). `parseArgs` mirrors
+   `node:util`'s `parseArgs` (`core/platform-node.ts:142`): an unknown option
+   and a missing string value are thrown (the CLI's top-level catch reports
+   them, `cli.ts:458-462`, where the native parser today silently continues),
+   a short cluster expands per character, a value-taking short consumes the
+   rest of its token or the next argument, and a short name matches only a
+   declared one-character short. `mkdir` passes `options?.recursive === false
+   ? 0 : 1` and checks the answer (finding 5). `cpus()` answers the processor
+   model from a host service (the runtime reads `/proc/cpuinfo` on Linux) in
+   the form `os.cpus()` gives it, so a Node-built and a native-built stage
+   key the object cache alike. *Acceptance:* a platform-boundary probe
+   compiled through the C backend exercising each service — bounded heap
+   kill, spawn output past the cap, a signalled child, a non-executable
+   command, `hostAsk` over a pipe, and a differential `parseArgs` corpus
+   against `node:util` — answers what the Node adapter answers.
 10. **A native compiler cannot validate WebAssembly.** `webAssemblyEngine()`
-    answers null (`core/platform-native.ts:420-428`), but the fallback spells
+    answers null (`core/platform-native.ts:426-428`), but the fallback spells
     "no engine" as `undefined` and an undefined literal lowers to the null
     handle (`toolchain/wasm.ts:299-305`), so the child path runs
-    `process.execPath` with Node-only flags (`toolchain/wasm.ts:200-207`,
-    `toolchain/ir-wasm.ts:5305`). In a self-built binary `process.execPath` is
-    the blaze binary, whose "unknown command" and usage text are then reported
-    as the module's contract violations. `--output wasm` refuses valid modules,
-    and a program reading `globalThis.WebAssembly` receives null. The engine
-    check belongs in the runtime, or the target should be refused with a clear
-    message.
+    `process.execPath` with Node-only flags (`toolchain/wasm.ts:199-207`,
+    `:192`, and the runner `toolchain/ir-wasm.ts:5305` uses). In a self-built
+    binary `process.execPath` is the blaze binary, whose "unknown command" and
+    usage text are then reported as the module's contract violations.
+    `--output wasm` refuses valid modules, and a program reading
+    `globalThis.WebAssembly` receives null. The engine check belongs in the
+    runtime, or the target should be refused with a clear message.
+    *Expected fix:* refuse early and distinctly, in the order that fails fast.
+    Ask the platform boundary whether an engine exists (`webAssemblyEngine()`
+    returning null is the answer; the `globalThis` read at
+    `toolchain/wasm.ts:303` must not be the native path to it), and where none
+    exists raise a `TargetError` naming the remedy — validate the module with
+    a host that has an engine — at target resolution, before
+    `inspectInChild` (`:180`, `:199-207`) or the runner (`:192`) can spawn
+    `process.execPath` as if it were Node. A child is spawned only where
+    `hostExecPath()` names a JavaScript engine, which the native adapter
+    answers as empty today (`core/platform-native.ts:610-613`). The longer
+    fix is a validator the runtime carries — `moduleServices` already
+    hand-parses a module's imports (`toolchain/wasm.ts:243-287`); what an
+    engine adds in `boundaryProblems` (`:299-336`) is full validation and the
+    typed import/export lists — but rung 4 needs the refusal, and a refusal the three
+    stages answer identically is itself a fixed-point fixture. *Acceptance:*
+    a native-compiled probe asking for a wasm build answers the refusal with
+    the same kind and stage Node gives a module it cannot validate, and no
+    path in `toolchain/wasm.ts` spawns the compiler binary as its own
+    validator.
 
 11. **A temporary directory is made under the temporary directory, whatever
     the prefix says.** `core/platform-native.ts:262-270` joins `tmpdir()` with
@@ -290,41 +459,105 @@ source is seeded from the host, and a block refuses a duplicate declaration.
     nothing made. Every file written under it then fails through finding 5's
     dropped answers, and a relative prefix is put in the temporary directory
     where Node puts it beside the caller. The prefix is a path, not a name.
+    *Expected fix:* treat the prefix as the path Node's `fs.mkdtemp` treats
+    it as (`core/platform-native.ts:261-270`): an absolute prefix is used
+    as-is, a relative one resolves against the process's directory through
+    the adapter's own `resolve` (`:88-90`) — never `join(tmpdir(), …)` — the
+    suffix appends to the prefix itself, and after the retries the function
+    throws (finding 5's shape) instead of returning a path nothing made.
+    *Acceptance:* a C-compiled program calling `mkdtemp` with an absolute
+    prefix creates the directory under that prefix, with a relative prefix
+    beside the caller, and the SQLite verification path
+    (`toolchain/verify-program.ts:315`) creates its directory on a native
+    build.
 12. **A command's input is written before its output is read.**
-    `runtime/abi.ts:8334-8343` writes the whole of `command->input` into the
+    `runtime/abi.ts:8383-8393` writes the whole of `command->input` into the
     child's stdin and only then starts the poll loop that drains its output
-    (`:8349`). The Node child does not have that shape, and it costs three
+    (`:8397-8437`). The Node child does not have that shape, and it costs three
     things. A child that exits before it reads all of its input closes the pipe,
     and SIGPIPE is not ignored on this path - `blaze_rt_process_run` does it
-    (`:10333`) and this does not - so the write kills the compiler. A child that
+    (`:10383`) and this does not - so the write kills the compiler. A child that
     fills its output pipe before it reads its input blocks in `write` while the
     parent blocks in `write` too: neither side runs. And the deadline is taken
-    after the write (`:8353`), so the timeout covers neither of those. The
+    after the write (`:8402-8404`), so the timeout covers neither of those. The
     verifier hands a run request to the delivered program on stdin
     (`toolchain/verifier.ts:642`), and a request for a large function can pass
     the pipe's capacity. The write belongs in the poll loop beside the reads,
     with SIGPIPE ignored for the duration.
+    *Expected fix:* restructure the one runner both runtimes carry. In C
+    (`runtime/abi.ts:8382-8437`) and in its Nim mirror (`runtime/nim.ts:2794-2809`,
+    same write-then-poll shape, deadline taken after the write at `:2809`):
+    ignore SIGPIPE for the run, as `blaze_rt_process_run` already does
+    (`runtime/abi.ts:10383`); set the stdin pipe non-blocking and add it to
+    the poll set with `POLLOUT` while input remains, writing a bounded chunk
+    per turn beside the stdout/stderr reads; treat `POLLERR`/`POLLHUP` on
+    stdin and an `EPIPE` write as "the child is gone", stop writing, and let
+    the exit status say so; and take the deadline's start before the fork, so
+    it covers the write, the exec handshake and the drain alike — the kill on
+    expiry at `:8440-8443` then bounds the whole run. *Acceptance:* a runtime
+    probe whose child writes more than a pipe's capacity before reading
+    anything, fed more than a pipe's capacity of input, completes; a child
+    that exits at once against a large input leaves the compiler alive to
+    report its status; and a child that neither reads nor exits is killed at
+    the deadline the caller set.
 13. **A recursive remove follows a symbolic link into its target.**
-    `runtime/abi.ts:7894-7918` asks `stat` (`:7898`), which follows a link, and
-    recurses into the directory it names before removing the path. The
-    compiler's `rm` (`core/platform-native.ts:284`) is lowered to `fs.rmSync`
-    and so to this entry (`toolchain/ir-c.ts:293`,
+    `runtime/abi.ts:7944-7968` (`blaze_rt_file_remove`) asks `stat` (`:7948`),
+    which follows a link, and recurses into the directory it names before
+    removing the path. The compiler's `rm` (`core/platform-native.ts:283-285`)
+    is lowered to `fs.rmSync` and so to this entry (`toolchain/ir-c.ts:293`,
     `toolchain/ir-machine.ts:233`). Node's `rm` on a symbolic link removes the
     link and not what it names: a build directory or a state directory that is a
     link has its target emptied and the link left. The walk should ask `lstat`
     and remove a link as a file, which is what `blaze_rt_path_remove` already
-    does through `blaze_remove_tree` (`:10150`).
+    does through `blaze_remove_tree` (`:10198-10215`, used at `:10368-10372`).
+    *Expected fix:* delete the duplicate walk, do not patch it in place —
+    make the recursive arm of `blaze_rt_file_remove` delegate to
+    `blaze_remove_tree`, which already `lstat`s (`:10200`) and removes a
+    non-directory, link included, as a file, so the two remove services
+    cannot drift apart again. Mirror the link check in the Nim runtime,
+    whose `dirExists` follows the link into `removeDir`
+    (`runtime/nim.ts:2522-2535`): test for the link first and remove the
+    link, as its non-directory arm already does for a file. The answer still
+    has to be checked by the adapter (finding 5), so a failed remove reports
+    instead of reading as success. *Acceptance:* a runtime probe that makes
+    a directory with a file in it, links to it, and removes the link
+    recursively through `fs.rmSync` in a C-compiled program: the link is
+    gone, the target and its file are intact, and removing a real directory
+    recursively still empties and removes it.
 14. **A text write stops at its first zero byte.** The runtime carries a text
-    with its length (`blaze_rt_text_length`, `runtime/abi.ts:4947-4956`), but
-    the file services measure it with `strlen`: the write (`:7833-7841`), the
-    append (`:10262-10269`) and the box a read answers with (`:7409-7416`, from
-    `:7823`). A file holding a zero byte is read as the text before it and
-    written as the text before it. A WebAssembly module begins with `\0asm`, so
-    this is every module: `toolchain/ir-wasm.ts:5235` and `:5274` write the
-    module bytes through `writeFile`, and `toolchain/wasm.ts:178` reads one back
-    as a text. Either the file services take the length the text carries, or
-    binary bytes are written and read through a byte service rather than a text
-    one.
+    with its length (`blaze_rt_text_length`, `runtime/abi.ts:4948-4955`), but
+    the file services measure it with `strlen`: the write (`:7887`), the
+    append (`:10316`) and the box a read answers with (`blaze_rt_box_string`,
+    `:7446`, reached from `blaze_rt_file_read` at `:7873` — the read loop
+    itself counts the bytes correctly at `:7864-7872` and then hands them to
+    a box that re-measures them). A file holding a zero byte is read as the
+    text before it and written as the text before it. A WebAssembly module
+    begins with `\0asm`, so this is every module:
+    `toolchain/ir-wasm.ts:5235` and `:5274` write the module bytes through
+    `writeFile`, and `toolchain/wasm.ts:178` reads one back as a text.
+    *Expected fix:* take the length the text carries, which is the smaller
+    change and keeps one ABI answering both hosts as the runtime section
+    above requires. The write and append measure with
+    `blaze_rt_text_length(text)` (registry length for a managed text,
+    `strlen` only for a compile-time literal, which is the fallback at
+    `:4954`). The read side boxes by count: a length-carrying box built on
+    `blaze_dyn_text(value, length)` with `count` set to the same length (the
+    shape `blaze_rt_box_string` already has at `:7447-7448`, with the length
+    given instead of measured), used by `blaze_rt_file_read` with the `len`
+    it counted; and `blaze_rt_file_read_text` (`:10321-10328`) answers a
+    registry-length text over the counted bytes rather than the bare
+    `char*`. Mirror both entries in the Nim runtime, where a `cstring`
+    boundary loses the same bytes, and in the wasm host, whose read decodes
+    the file as UTF-8 text (`toolchain/wasm-host-runtime.ts:2495`) — lossy
+    for any byte that is not valid UTF-8, which a module's header is not.
+    The alternative — a byte service for binary callers — stays the fallback
+    if a text's bytes ever stop being the file's bytes, but the two callers
+    above need no new service once the text services are length-honest.
+    *Acceptance:* a C-compiled program writes a text holding a zero byte
+    through `writeFileSync` and reads it back at full length, byte for byte;
+    a WebAssembly module written at `toolchain/ir-wasm.ts:5235` and read back
+    at `toolchain/wasm.ts:178` validates; and the same probe on the Nim
+    runtime answers the same length.
 
 What the audit found sound: number-to-text formatting matches V8 on `0.1 + 0.2`,
 `1e21`, `1e-7`, `1e20`, `5e-324`, `1.7976931348623157e308`, `1/3`, `-0`,
@@ -473,3 +706,32 @@ function's C changed.
 `consoleReporter` still forces the C backend, so every function is compiled by
 `gcc` one at a time. The fixed-point test (`test/fixed-point.test.ts`) is opt-in
 with an eight-hour build timeout; the three-stage build is not yet green.
+
+Since the `setFieldOn` paragraph above, the same crossing has been fixed one
+shape at a time, each with a paired Node-versus-C repro in
+`test/language-features.test.ts`: a dictionary key a record does not hold
+answers the null handle instead of a NaN a source can hold
+(`runtime/abi.ts`, `blaze_rt_dict_get`), a short circuit reads its deciding
+arm at the type the operator declares, and a field read of a cast written
+where it is used reads the pointer the record is rather than the double the
+dynamic word is carried in (`toolchain/ir-c.ts`, `objectPointer` through
+`expression`). The helper the optimizer rewrites through is still the plain
+dynamic write (`semantics/optimize-ir.ts:65`), so the typed
+`setFieldOn(record, field, list)` slice above remains the standing stage-2
+blocker, and the next stage-2 run is expected to name the next site of the
+same class rather than a new one. One host fix named above has landed since:
+a command is no longer asked to `chdir` to an empty directory
+(`core/platform-native.ts:522-524`).
+
+The audit findings were re-read against the sources at `bab26be` for this
+revision, line references updated, and each open finding given the expected
+fix recorded under it. The standing is: findings 1, 2, 3, 6 and 7 fixed (the
+duplicate `const timedOut` is gone — one declaration remains at
+`core/platform-native.ts:532` — the random source is seeded from
+`/dev/urandom` in `blaze_rt_initialize`, `runtime/abi.ts:4661-4674`, and a
+double accumulator is no longer marked a reduction at
+`semantics/parallel.ts:324-327`); findings 4, 5, 8, 9, 10, 11, 12, 13 and 14
+open, in the order the critical-bugs table above works them. No stage build
+was run to re-derive that order: it is the audit's, re-checked against the
+sources, and the first stage-2 build after this revision either confirms it
+candidate by candidate or adds the next crossing site to it.
