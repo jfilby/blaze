@@ -1215,7 +1215,13 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         const numberArgs = fieldOf(call,"args") as { type: SemanticType }[];
         const numberFirst = numberArgs[0];
         const numberText = numberFirst !== undefined && isTextType(fieldOf(numberFirst,"type") as SemanticType);
-        const value = numberText ? `${RUNTIME_NAME}_box_string(${raw})` : raw;
+        // A text crosses the call as its box, and the number reader reads the
+        // number out of boxed text: boxing the box again hands it a double
+        // where it takes the bytes.
+        const textRaw = numberText && numberFirst !== undefined
+          ? expression(numberFirst as SemanticValue, { kind: "text" } as SemanticType)
+          : raw;
+        const value = numberText ? `${RUNTIME_NAME}_box_string(${textRaw})` : raw;
         return `${RUNTIME_NAME}_to_number(${value})`;
       }
       // A text value crosses the dynamic wall as the pointer it is, written
@@ -1226,8 +1232,11 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         const jsonArgument = callArgs[0] as { type: SemanticType; k?: string } | undefined;
         const jsonText = jsonArgument !== undefined &&
           (isTextType(fieldOf(jsonArgument,"type") as SemanticType) || String(fieldOf(jsonArgument,"k")) === "text");
-        return jsonText
-          ? `blaze_dynamic_from_value(${RUNTIME_NAME}_json_parse(blaze_value_c_text(${argument(0)})))`
+        // The argument is the bytes the parser reads, not the dynamic word a
+        // text crosses a parameter of no type as: reading the boxed word as a
+        // C string handed the parser the box's payload.
+        return jsonText && jsonArgument !== undefined
+          ? `blaze_dynamic_from_value(${RUNTIME_NAME}_json_parse(blaze_value_c_text(${expression(jsonArgument as SemanticValue, { kind: "text" } as SemanticType)})))`
           : `blaze_dynamic_from_value(${RUNTIME_NAME}_json_parse(blaze_value_from_dynamic(${argument(0)})))`;
       }
       // One field of a dynamic object, by its name. The object is the handle
@@ -1274,8 +1283,11 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
         // Text crosses as its raw pointer. Box those bytes as a dynamic text
         // value, not as a pointer handle: blaze_value_from_text would receive a
         // boxed double (or an unregistered C literal) instead of text storage.
+        const textPointer = stringifyArgument !== undefined
+          ? expression(stringifyArgument, { kind: "text" } as SemanticType)
+          : value;
         const tagged = stringifyType !== null && isTextType(stringifyType)
-          ? `blaze_value_from_dynamic(${RUNTIME_NAME}_box_string(${value}))`
+          ? `blaze_value_from_dynamic(${RUNTIME_NAME}_box_string(${textPointer}))`
           : kind === "nothing"
             ? `blaze_value_from_dynamic(${RUNTIME_NAME}_box_null())`
             : stringifyType !== null && isBoolean(stringifyType)
@@ -1651,7 +1663,9 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
            background thread, so server.listen returns and the callback —
            and anything after it, such as server.close — can run without
            deadlocking against a server that never started. */
-        return `({ void *blaze_http_srv = blaze_http_server_new(${argument(2)}, (uint16_t)${argument(1)}); blaze_http_route_register(blaze_http_srv, "*", "*", ${handler} == 0 ? blaze_http_default_handler : ${handler}); blaze_http_server_start_background(blaze_http_srv); ${invoke}; blaze_http_server_join(); 0.0; })`;
+        const hostValue = callArgs[2] as SemanticValue | undefined;
+        const host = hostValue === undefined ? "NULL" : expression(hostValue, { kind: "text" } as SemanticType);
+        return `({ void *blaze_http_srv = blaze_http_server_new(${host}, (uint16_t)${argument(1)}); blaze_http_route_register(blaze_http_srv, "*", "*", ${handler} == 0 ? blaze_http_default_handler : ${handler}); blaze_http_server_start_background(blaze_http_srv); ${invoke}; blaze_http_server_join(); 0.0; })`;
       }
       case "Promise": {
         const cb = callArgs[0];

@@ -10941,14 +10941,17 @@ double blaze_rt_object_get_from_handle(double handle, const char* field) {
   if (strcmp(kind, "f64") == 0) {
     double number = 0;
     memcpy(&number, at, sizeof number);
-    return blaze_dynamic_from_value(blaze_value_number(number));
+    // The crossing is a dynamic value, so the number is the boxed handle it
+    // is carried as: its raw bits read back as the number and then as a text
+    // pointer, which is the address the number names.
+    return blaze_rt_box_number(number);
   }
   if (strcmp(kind, "f32") == 0) {
     float small = 0;
     memcpy(&small, at, sizeof small);
-    return blaze_dynamic_from_value(blaze_value_number((double)small));
+    return blaze_rt_box_number((double)small);
   }
-  if (strcmp(kind, "bool") == 0) return blaze_dynamic_from_value(blaze_value_boolean(at[0] != 0));
+  if (strcmp(kind, "bool") == 0) return blaze_rt_box_bool(at[0] != 0);
   /* An unshaped field holds a dynamic handle, which is already the double a
      value of it is. Reading its word as a pointer named nothing. */
   if (strcmp(kind, "ref<any>") == 0) {

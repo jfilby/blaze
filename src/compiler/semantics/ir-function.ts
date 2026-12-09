@@ -2622,6 +2622,39 @@ class FunctionBody {
       }
       const leftRaw = fieldOfValue(left, "value") as SemanticValue;
       const rightRaw = fieldOfValue(right, "value") as SemanticValue;
+      // A dynamic value beside a number is not the number zero when the value
+      // is absent: `undefined === 0` is false, and `undefined !== 0` is true,
+      // while the boxed number zero is the number. The absence is asked before
+      // the number is read, and the number comparison is the arm that runs
+      // where the value is there.
+      const dynamicValue = (one: SemanticValue): boolean =>
+        String(fieldOfValue(one.type, "kind")) === "ref" && fieldOfValue(one.type, "of") === null && fieldOfValue(one.type, "name") === undefined;
+      const leftDynamic = dynamicValue(leftRaw);
+      const rightDynamic = dynamicValue(rightRaw);
+      const leftPlain = isNumber(leftRaw.type) || isBoolean(leftRaw.type);
+      const rightPlain = isNumber(rightRaw.type) || isBoolean(rightRaw.type);
+      if (EQUALITY.includes(op) && leftDynamic !== rightDynamic && (leftDynamic ? rightPlain : leftPlain)) {
+        const dynamic = leftDynamic ? leftRaw : rightRaw;
+        const equal = op === "==" || op === "===";
+        const absent: SemanticValue = { k: "isNull", type: BOOLEAN, operand: dynamic, negate: false };
+        return {
+          value: {
+            k: "logical",
+            type: BOOLEAN,
+            op: equal ? "and" : "or",
+            left: equal ? { ...absent, negate: true } as SemanticValue : absent,
+            right: {
+              k: "compare",
+              type: BOOLEAN,
+              op: equal ? "eq" : "ne",
+              operand: this.operand(leftRaw, rightRaw),
+              left: leftRaw,
+              right: rightRaw,
+            },
+          },
+          inferred: asType(BOOL),
+        };
+      }
       // Two lists are compared by what they hold. A module constant is laid
       // out afresh wherever the source reads it, so the blocks are different
       // pointers even where the source names one list on both sides; the

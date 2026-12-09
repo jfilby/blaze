@@ -8849,11 +8849,12 @@ class TypeScriptParser {
       if (present.length === 1) {
         const only = present[0] as { start: number; end: number };
         const held = this.typeFromTokens((fieldOf(only, "start") as number), (fieldOf(only, "end") as number), false);
-        // A text has no absence in the value model: the empty text is a
-        // value, and the null pointer an absent one is is no string at all.
-        // The union is the dynamic value, so a `typeof` guard over it is asked
-        // at run time instead of folded to the one member written.
-        if (held.kind === "text") return ANY_TYPE;
+        // A text and a number have a value of their own at the zero of the
+        // word an absence would be: the empty text is a value, and a number's
+        // zero is a number the source can hold. The union is the dynamic value,
+        // so a `typeof` guard over it is asked at run time instead of folded to
+        // the one member written. A record and a block have no such zero.
+        if (held.kind === "text" || held.kind === "primitive") return ANY_TYPE;
         return held;
       }
       if (present.length === 0) return ANY_TYPE;

@@ -808,15 +808,20 @@ export function parseArgs(
     if (spec === undefined && !long) {
       for (const candidate of Object.keys(options)) {
         const declared = options[candidate] as unknown as Record<string, unknown> | undefined;
-        if (declared !== undefined && String(declared["short"]) === name) {
+        const short = declared === undefined ? undefined : declared["short"];
+        if (short !== undefined && String(short) === name) {
           key = candidate;
           spec = declared as unknown as OptionSpec;
           break;
         }
       }
     }
-    if (spec === undefined) continue;
+    // A name the command line does not state is a refusal, as Node's parser
+    // refuses it: a mistyped flag read as no flag is a build run with an option
+    // the source did not ask for.
+    if (spec === undefined) throw new Error(`unknown option ${argument}`);
     if (String((spec as unknown as Record<string, unknown>)["type"]) === "boolean") {
+      if (inline !== undefined) throw new Error(`option ${argument} does not take a value`);
       values[key] = true;
       continue;
     }
@@ -824,10 +829,9 @@ export function parseArgs(
       values[key] = inline;
       continue;
     }
-    if (at < args.length) {
-      values[key] = args[at] as string;
-      at += 1;
-    }
+    if (at >= args.length) throw new Error(`option ${argument} needs a value`);
+    values[key] = args[at] as string;
+    at += 1;
   }
   return { values: values as unknown as Record<string, string | boolean>, positionals };
 }

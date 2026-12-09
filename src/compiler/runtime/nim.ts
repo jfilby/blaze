@@ -2729,6 +2729,11 @@ proc blaze_rt_command_input*(handle: float64, text: cstring): float64 {.exportc,
     command.hasInput = text != nil
   handle
 
+proc blaze_rt_command_max_output*(handle: float64, bytes: float64): float64 {.exportc, cdecl.} =
+  ## The cap on what a command may write is enforced by the C runtime; the Nim
+  ## host keeps the handle the command names and answers it.
+  handle
+
 proc blaze_rt_command_run*(handle: float64, timeoutMs: float64): float64 {.exportc, cdecl.} =
   let command = blazeCommandOf(handle)
   if command == nil: return -1.0

@@ -1196,9 +1196,24 @@ class ProgramEmitter {
         const argumentType = fieldOf(argument, "type") as SemanticType;
         const recordAsDictionary = typeKind === "primitive" && fieldOf(type, "name") === "f64" &&
           String(fieldOf(argumentType, "kind")) === "ref" && fieldOf(argumentType, "name") !== undefined;
+        // A parameter the source wrote no type for takes the dynamic value,
+        // and a number, a text or a truth handed there is the boxed kind: a raw
+        // zero is the absence, not the number zero the source wrote.
+        const simple = dynamic ? valueKind(argument) : "";
+        const boxed = simple === "number"
+          ? `${RUNTIME_NAME}_box_number(${text})`
+          : simple === "text"
+            ? `${RUNTIME_NAME}_box_string(${text})`
+            : simple === "boolean"
+              ? `${RUNTIME_NAME}_box_bool((${text}) ? 1 : 0)`
+              : simple === "null"
+                ? `${RUNTIME_NAME}_box_null()`
+                : null;
         const written = boxRecord || recordAsDictionary
           ? `blaze_value_ref((void*)(${text}))`
-          : String((fieldOf(this.target, "argument") as (...args: any[]) => any).call(this.target, type, text));
+          : boxed !== null
+            ? boxed
+            : String((fieldOf(this.target, "argument") as (...args: any[]) => any).call(this.target, type, text));
         argumentsText.push(written);
       }
       // A callee's array parameter carries its length beside it, so pass the

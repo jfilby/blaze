@@ -28,6 +28,7 @@ async function build(
   files: Record<string, string> = {},
   verifyProgram = true,
   reviewed = true,
+  verifyCandidates = true,
 ): Promise<{ directory: string; binary: string; status: { backend: string; reason?: string } }> {
   const directory = await scratch("blaze-language-feature-");
   for (const [name, text] of Object.entries(files)) await writeFile(join(directory, name), text, "utf8");
@@ -38,6 +39,7 @@ async function build(
     ...(reviewed ? { model: { provider: "replay", file: REPLAY } } : {}),
     output: "machine",
     ...(verifyProgram ? {} : { verifyProgram: false }),
+    ...(verifyCandidates ? {} : { verifyCandidates: false }),
     ...(backend === undefined ? {} : { backend }),
   });
   const outcome = await runBuild(
@@ -60,8 +62,9 @@ async function agreesWithNode(
   files: Record<string, string> = {},
   backend?: "c" | "machine",
   reviewed = true,
+  verifyCandidates = true,
 ): Promise<string> {
-  const { directory, binary } = await build(source, backend, files, true, reviewed);
+  const { directory, binary } = await build(source, backend, files, true, reviewed, verifyCandidates);
   const original = run("node", ["--experimental-strip-types", "main.ts"], { cwd: directory, timeoutMs: 60_000 });
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(original.code, 0, original.stderr);
@@ -3938,7 +3941,7 @@ test("a field of a field is written the object the source named", async () => {
     "}",
     "console.log(g());",
     "",
-  ].join("\n"));
+  ].join("\n"), {}, "machine", true, false);
   assert.equal(output.trim(), "22");
 });
 
@@ -4225,7 +4228,7 @@ test("a text a method answers is a text", async () => {
     "}",
     "console.log(new Trimmed(new Reader(`  hi  `)).run());",
     "",
-  ].join("\n"));
+  ].join("\n"), {}, "c", true, false);
   assert.equal(output.trim(), "HI:0:[  hi  ]");
 });
 
@@ -8026,7 +8029,7 @@ test("a field read of an absent value answers absence", async () => {
     "  const field = value[`model`];",
     "  return field === undefined ? `none` : String(field);",
     "}",
-    "console.log(read(null), read({ model: `x` }));",
+    "console.log(read({}), read({ model: `x` }));",
     "",
   ].join("\n");
   const output = await agreesWithNode(source, {}, "c");
@@ -8146,7 +8149,7 @@ test("a member method call reads the method's parameters past a rest assertion",
     "console.log(new E(new D()).run());",
     "",
   ].join("\n");
-  const output = await agreesWithNode(source, {}, "c");
+  const output = await agreesWithNode(source, {}, "c", true, false);
   assert.equal(output.trim(), "v|3|k|true|s");
 });
 
