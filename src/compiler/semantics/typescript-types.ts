@@ -770,12 +770,10 @@ function instantiateUncached(
       const typeName = String(fieldOf(field, "typeName"));
       const unlinked = namesNotDeclared(scope, typeName, params);
       const optional = fieldOf(field, "optional") === true;
-      const declared = resolveTypeText(scope, typeName, params, seen);
-      const fieldType = optional ? optionalFieldType(declared) : declared;
       if (unlinked.length > 0) {
-        fields.set(fieldName, { type: fieldType, optional, unlinked });
+        fields.set(fieldName, { type: resolveTypeText(scope, typeName, params, seen), optional, unlinked });
       } else {
-        fields.set(fieldName, { type: fieldType, optional });
+        fields.set(fieldName, { type: resolveTypeText(scope, typeName, params, seen), optional });
       }
     }
     const declIndex = fieldOf(decl, "index") as string | null;
@@ -878,21 +876,6 @@ function withFields(fields: ReadonlyMap<string, ResolvedField>, add: ReadonlyMap
  * reference, and the C compiler was handed one where the layout stated the
  * other.
  */
-/**
- * The type a field declared `name?: T` holds.
- *
- * The field exists on every record the declaration describes, and the value
- * the source did not write is the absence the read answers, not a zero. A
- * number's zero and a truth's false are values the source can write, and the
- * empty text is a value too, so an optional one of them is the dynamic value:
- * its absence and its zero are different words. A record and a block have no
- * zero of their own, so their absence is the null pointer the type carries.
- */
-function optionalFieldType(type: ResolvedType): ResolvedType {
-  const kind = String(fieldOf(type, "kind"));
-  return kind === "text" || kind === "primitive" ? ANY_TYPE : type;
-}
-
 export function mergeUnionField(fields: Map<string, ResolvedField>, name: string, field: ResolvedField): void {
   const existing = fields.get(name);
   if (existing === undefined) {
@@ -1133,7 +1116,7 @@ class TypeText {
       // have no such zero — the null pointer is no record and no block — so
       // their absence is the pointer the type already carries.
       const kind = String(fieldOf(only, "kind"));
-      if (absent && (kind === "text" || kind === "primitive")) return ANY_TYPE;
+      if (absent && kind === "text") return ANY_TYPE;
       return only;
     }
     // A union of records names the fields both write; a union that mixes

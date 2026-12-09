@@ -8854,7 +8854,7 @@ class TypeScriptParser {
         // zero is a number the source can hold. The union is the dynamic value,
         // so a `typeof` guard over it is asked at run time instead of folded to
         // the one member written. A record and a block have no such zero.
-        if (held.kind === "text" || held.kind === "primitive") return ANY_TYPE;
+        if (held.kind === "text") return ANY_TYPE;
         return held;
       }
       if (present.length === 0) return ANY_TYPE;
