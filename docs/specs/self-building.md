@@ -210,7 +210,7 @@ order to work them in.
 | bug | what it prevents | expected fix |
 |---|---|---|
 | The dynamic-to-typed crossing (the `setFieldOn` slice, *Where the self-build stands*) — the named slice landed, the class is still the standing stage-2 risk | Stage 1 building stage 2: a list rebuilt through an untyped field write loses the element type its declared field names, so the program IR the native compiler holds is a dynamic array where the reader expects a compiled block of pointers (`semantics/optimize-ir.ts:65` is still the plain dynamic write, writes at `:801`, `:1377` and peers) | *Landed (`a795ec5`):* the declared element type decides the box at the crossing — a named reference or block boxes as handles (`blaze_rt_box_sequence` kind 3, `runtime/abi.ts:7652-7657`, chosen in `toolchain/ir-c.ts:2321-2338`), an unshaped reference as the word it already is (kind 4), and the field write lays a dynamic list back down as the block of pointers a `slice<ref<Named>>` field names (`blaze_rt_field_lays_pointers`, `runtime/abi.ts:5927-5936`), while an `any[]` field keeps the dynamic list; never guess from contents (the reverted broad bridge, `d1101b3`). Read-side twins keep landing one shape at a time (dictionary miss, short-circuit arm, cast and awaited-record field reads, a live record's handle, a number field boxed at the crossing). Expect the next stage-2 candidate to be another site of this class, and fix it the same way with a paired repro. Do not revive the reverted optional-number dynamic union for it (see Decisions) |
-| 4 + 5: host roots are the cwd, and filesystem failures read as success — mostly landed (`a3dfe72`), residuals below | A native compiler run from anywhere but `src/compiler` took its fingerprint, object cache and vendored sources from the wrong tree and reused stale objects; a missing file still exits with status 2 where Node rejects into a catch | *Landed:* roots are found by walking up from the running program for the `blaze.toml` / `deps` markers, the environment still overrides, and a directory without a marker answers the empty text rather than being taken as a root (`core/platform-native.ts:366-410`); every dropped 0/1 answer is now checked and a `0` is a loud refusal (`refused`, `:178-181`), which also makes the fingerprint's `unreadable:` guard reachable on a missing tree. *Remaining:* the roots are not stamped into the binary, and the markers are weak — any `blaze.toml` or `deps` ancestor of the cwd qualifies when the binary was copied away from its tree, so a blaze project directory can still be taken for the compiler's tree; a read of a missing file still raises in the runtime (`blaze_rt_file_read`, `runtime/abi.ts:7877`) and ends the process instead of a catchable rejection, the refusal error carries no Node-shaped `code`, and `open().sync()` still drops its answer (`core/platform-native.ts:312-321`). Detail under findings 4 and 5 |
+| 4 + 5: host roots are the cwd, and filesystem failures read as success — mostly landed (`a3dfe72`, `fd6b188`), residuals below | A native compiler run from anywhere but `src/compiler` took its fingerprint, object cache and vendored sources from the wrong tree and reused stale objects; a missing file still exits with status 2 where Node rejects into a catch | *Landed:* roots are found by walking up from the running program for their markers (`core/version.ts` for the source tree, `deps` for vendored data), the environment still overrides, and a directory without a marker answers the empty text rather than being taken as a root (`core/platform-native.ts:372-416`); every dropped 0/1 answer is now checked and a `0` is a loud refusal (`refused`, `:178-181`), which also makes the fingerprint's `unreadable:` guard reachable on a missing tree. *Remaining:* the roots are not stamped into the binary, and the data marker is still any `deps` ancestor of the cwd when the binary was copied away from its tree; a read of a missing file still raises in the runtime (`blaze_rt_file_read`, `runtime/abi.ts:7877`) and ends the process instead of a catchable rejection, the refusal error carries no Node-shaped `code`, and `open().sync()` still drops its answer (`core/platform-native.ts:318-327`). Detail under findings 4 and 5 |
 | 12: a command's input is written before its output is read — C landed (`d2758e7`), residuals below | Any native build that verifies: a child that fills its output pipe before reading its input deadlocks against the parent's write, a child that exits early kills the compiler with SIGPIPE, and the timeout starts only after the write. The verifier hands a run request to the delivered program on stdin (`toolchain/verifier.ts:642`), which passes a pipe's capacity for a large function | *Landed in C:* the write is a third poll fd beside the reads, SIGPIPE is ignored for the run, and a closed pipe ends the write (`runtime/abi.ts:8430-8517`). *Remaining:* the stdin fd is blocking and each turn writes the whole remainder in one `write` (`:8479`), so a large input still blocks the turn while the child blocks writing output — set the fd non-blocking and write a bounded chunk per turn; the deadline starts after the blocking exec-pipe read (`:8440`, `:8451-8452`), not at spawn; and the Nim mirror is untouched, still write-whole-then-poll with no SIGPIPE ignore (`runtime/nim.ts:2800-2814`) |
 | 14: a text write stops at its first zero byte — C landed (`d2758e7`), mirrors remain | Every WebAssembly module (`\0asm`…) and any file holding a zero byte, read back truncated or written truncated; a fixed point over a wider-than-TypeScript corpus cannot agree | *Landed in C:* write, append and the read box measure with the length the text carries (`blaze_rt_text_length`, `runtime/abi.ts:7917`, `:10393`ff; the read boxes by count at `:7900-7903`), and a fixture in the fixed-point test holds every stage to it. *Remaining:* the Nim runtime's file services cross `cstring` and lose the same bytes (`runtime/nim.ts:2303-2309`, `:2477`), the wasm host's read still decodes the file as UTF-8 (`toolchain/wasm-host-runtime.ts:2495`), and a command's stdin is still measured with `strlen` (`runtime/abi.ts:8432`), so input holding a zero byte is truncated on the C path too |
 | 8: the TOML parser silently changes strings — mostly landed (`32e04e6`), residuals below | A native compiler reading a project the Node compiler reads differently: `\u00e9` compiled as `u00e9`, `\b`/`\f` mangled, duplicate keys and redefined tables accepted, dotted keys and radix integers refused. The self-build parses its own `blaze.toml` with this parser (`#host/toml` in `src/compiler/blaze.toml:54`) | *Landed:* every escape TOML defines is read and the rest refused with the offset (`core/toml.ts:195-230`), duplicate keys and redefined tables are refused (`:59`, `:96-100`, `:329`), dotted keys, radix integers and multiline strings are read (`:45-60`, `:248-265`), and lookups are own-property (`:47`, `:317`). *Remaining:* an intermediate dotted `__proto__` is neither data nor refusal — `__proto__.x = 1` replaces the target's prototype (`:45-56`, `:315-326` refuse only the final component, `:142-144`), where smol-toml answers an own data key; a `[table]` header after a dotted key defined its parent is accepted where smol-toml refuses a redefinition; underscores are stripped anywhere in a number (`:260`, `:274`). Acceptance still owed: the corpus in `test/toml.test.ts` asserts hand-stated values, not a differential run against smol-toml, the Node oracle (`core/toml-node.ts:5`) — add the oracle side so a residual like these is a failing test, not an audit note |
@@ -247,7 +247,8 @@ reduction is marked only when its combined value is a whole number, the random
 source is seeded from the host, and a block refuses a duplicate declaration.
 Since the audit was re-read at `bab26be`, findings 4, 5, 8, 9, 10, 11, 12, 13
 and 14 have landed on the C and native-adapter path (`a3dfe72`, `d2758e7`,
-`32e04e6`, with `64dffc9` for `parseArgs`); each carries a *Status at
+`32e04e6`, with `64dffc9` for `parseArgs` and `fd6b188` refining findings 4
+and 5); each carries a *Status at
 `5bf2a48`* note below naming what its landing left behind — mostly the Nim
 and wasm-host mirrors the C self-build does not exercise, and a few C
 residuals worth a paired repro each. A status note is a source re-read plus
@@ -325,16 +326,17 @@ the unit tests named there, not a stage build.
    *Status at `5bf2a48`:* the second half of the expected fix landed
    (`a3dfe72`) and the first did not. `compilerSourceRoot` /
    `compilerDataRoot` look from the running program upward, then from the cwd
-   upward, for a `blaze.toml` / `deps` marker, and answer the empty text where
-   neither is found (`core/platform-native.ts:366-410`); `PACKAGE_ROOT` is
+   upward, for their markers — `core/version.ts` for the source tree, `deps`
+   for vendored data — and answer the empty text where neither is found
+   (`core/platform-native.ts:372-416`); `PACKAGE_ROOT` is
    that answer (`core/version.ts:35`), so a missing tree reaches
    `fingerprintSources` as the empty root and fails closed through finding
-   5's refusals. Still owed: stamping the roots into the binary, and a
-   stronger marker than any `blaze.toml` in an ancestor — a copied-away
-   binary run inside a user's blaze project takes that project for the
-   compiler's tree, which is the quiet wrong root this finding exists to
-   prevent. The acceptance exercise (an unrelated cwd, an edited
-   `runtime/abi.ts`) has no fixture yet.
+   5's refusals. The source marker was strengthened after the first landing
+   (`fd6b188`): a project directory holding a `blaze.toml` is no longer taken
+   for the installed package. Still owed: stamping the roots into the binary,
+   and the same strengthening for the data root, where any `deps` ancestor
+   of the cwd still qualifies for a copied-away binary. The acceptance
+   exercise (an unrelated cwd, an edited `runtime/abi.ts`) has no fixture yet.
 5. **A filesystem failure reads as success.** `core/platform-native.ts:178` and
    `:198` drop what the runtime answers where Node rejects or throws: a read of
    a directory is the runtime's empty text (`runtime/abi.ts:7845-7873` — `fopen`
@@ -385,8 +387,12 @@ the unit tests named there, not a stage build.
    catch (`core/version.ts:201-207`) can never run against a raise. The
    refusal thrown today is a plain `Error(operation)` with the path only on
    stderr (`:178-181`), not the Node-shaped `code`; `open().sync()` still
-   drops its answer (`:312-321`); and the Nim and wasm-host mirrors of the
-   checked answers are unexamined.
+   drops its answer (`:318-327`); and the Nim and wasm-host mirrors of the
+   checked answers are unexamined. Two answers the checked regime initially
+   got wrong were fixed after the landing (`fd6b188`): a forced `rm` of a
+   missing path succeeds, as Node's does (`:300-304`), and an empty append
+   answers through whether the file is there after, not through its zero
+   byte count (`:200-205`).
 6. **`randomUUID()` is deterministic.** *fixed*. `core/platform-native.ts:416` calls
    `crypto.randomUUID()`, lowered to `blaze_rt_random_uuid`
    (`toolchain/ir-c.ts:305`), which fills its bytes from `rand()`
