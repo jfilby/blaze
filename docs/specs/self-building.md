@@ -1,5 +1,16 @@
 # Blaze compiling Blaze
 
+## Approach
+
+1. Put in fixes for all known issues listed in this file, but do it
+sequentially, so that tests can run for each fix independently.
+
+2. When tests pass for all fixes run the self-build.
+
+The reason for this approach is that self-builds take a long time to run, and
+needs to be worth it.
+
+
 ## What it is
 
 Today `blaze` is a TypeScript program run by Node: `src/compiler/cli.ts` and the
