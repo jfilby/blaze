@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runBuild } from "../compiler.ts";
 import { run } from "../core/process.ts";
@@ -8362,4 +8362,30 @@ test("a typed list written through a dynamic field is the block its declaration 
   ].join("\n");
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "4");
+});
+
+test("a recursive remove unlinks a symbolic link and keeps its target", async () => {
+  // `rm` on a link removes the link. Following the link emptied the directory
+  // it named and left the link itself, which is the opposite of what the
+  // source says a remove is.
+  const directory = await scratch("blaze-symlink-");
+  const target = join(directory, "target");
+  await mkdir(target, { recursive: true });
+  await writeFile(join(target, "keep.txt"), "keep", "utf8");
+  const link = join(directory, "link");
+  await symlink(target, link);
+  const source = [
+    "export function run(): string {",
+    `  fs.rmSync(\`${link}\`, 1);`,
+    `  return \`\${fs.existsSync(\`${link}\`)} \${fs.existsSync(\`${target}/keep.txt\`)}\`;`,
+    "}",
+    "console.log(run());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const { binary } = await build(source, backend, {}, false);
+    const output = run(binary, [], { timeoutMs: 60_000 });
+    assert.equal(output.code, 0, `the ${backend} backend exits cleanly: ${output.stderr}`);
+    assert.equal(output.stdout.trim(), "0 1", `the ${backend} backend removes the link and keeps the target`);
+  }
 });

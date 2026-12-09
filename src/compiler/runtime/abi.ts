@@ -7961,8 +7961,10 @@ double blaze_rt_dir_make(const char* path, double parents) {
 double blaze_rt_file_remove(const char* path, double recursive) {
   if (path == NULL) return 0.0;
   if (recursive == 0.0) return remove(path) == 0 ? 1.0 : 0.0;
+  /* A link is removed as the link it is; stat followed it into the target and
+     a recursive remove emptied the directory the link named. */
   struct stat info;
-  if (stat(path, &info) != 0) return 0.0;
+  if (lstat(path, &info) != 0) return 0.0;
   if (S_ISDIR(info.st_mode)) {
     DIR* dir = opendir(path);
     if (dir == NULL) return 0.0;

@@ -174,14 +174,21 @@ export const posix = { sep };
 /* Files                                                                       */
 /* -------------------------------------------------------------------------- */
 
+/** A host operation the filesystem refused, written loudly and stopped. */
+function refused(operation: string, path: string): void {
+  hostWriteError(`${operation} failed: ${path}\n`);
+  throw new Error(operation);
+}
+
 /** The text of a file, as the mode asks. */
 export async function readFile(path: string, _mode?: string): Promise<string> {
+  if (isDirectoryPath(path)) refused("read", path);
   return readTextFile(path, "utf8");
 }
 
 /** Puts a file on the disk rather than in the page cache. */
 export async function syncFile(path: string): Promise<void> {
-  fs.fsyncPath(path);
+  if (fs.fsyncPath(path) === 0) refused("sync", path);
 }
 
 /** A file written with the text, replacing what it held. */
@@ -191,17 +198,18 @@ export async function writeFile(path: string, text: string, _mode?: string): Pro
 
 /** A file appended to, making it where it is not there yet. */
 export async function appendFile(path: string, text: string, _mode?: string): Promise<void> {
-  appendPath(path, text);
+  if (appendPath(path, text) === 0) refused("append", path);
 }
 
 /** The text of a file, read without a child process. */
 export function readFileSync(path: string, _mode?: string): string {
+  if (isDirectoryPath(path)) refused("read", path);
   return readTextFile(path, "utf8");
 }
 
 /** Writes a file without a child process. */
 export function writeFileSync(path: string, text: string, _mode?: string): void {
-  fs.writeFileSync(path, text);
+  if (fs.writeFileSync(path, text) === 0) refused("write", path);
 }
 
 /** Whether the path names anything. */
@@ -213,6 +221,7 @@ export function existsSync(path: string): boolean {
 export function readdir(path: string): string[] {
   const names: string[] = [];
   const count = fs.dirCountSync(path);
+  if (count < 0) refused("read directory", path);
   for (let at = 0; at < count; at += 1) names[names.length] = fs.dirNameSync(path, at);
   return names;
 }
@@ -221,6 +230,7 @@ export function readdir(path: string): string[] {
 export async function readdirEntries(path: string): Promise<DirectoryEntry[]> {
   const found: DirectoryEntry[] = [];
   const count = fs.dirCountSync(path);
+  if (count < 0) refused("read directory", path);
   for (let at = 0; at < count; at += 1) {
     const name = fs.dirNameSync(path, at);
     const directory = fs.dirIsDirSync(path, at) !== 0;
@@ -246,6 +256,7 @@ export function isFilePath(path: string): boolean {
 /** What a file is: its size in bytes, and whether it is a file or a directory. */
 export async function stat(path: string): Promise<FileInfo> {
   const kind = fs.fileKindSync(path);
+  if (kind === 0) refused("stat", path);
   return {
     size: fs.fileSizeSync(path),
     isFile: (): boolean => kind === 1,
@@ -254,34 +265,37 @@ export async function stat(path: string): Promise<FileInfo> {
 }
 
 /** A directory and the directories above it. */
-export async function mkdir(path: string, _options?: { recursive?: boolean }): Promise<void> {
-  fs.mkdirSync(path, 1);
+export async function mkdir(path: string, options?: { recursive?: boolean }): Promise<void> {
+  if (fs.mkdirSync(path, options !== undefined && options.recursive === true ? 1 : 0) === 0) refused("make directory", path);
 }
 
 /** A directory made for one writer, named by the prefix and a unique suffix. */
 export async function mkdtemp(prefix: string): Promise<string> {
-  const root = tmpdir();
+  // The prefix is a path, as Node's mkdtemp reads it: an absolute prefix names
+  // an absolute path, and a relative one is made relative to the process's own
+  // directory. A directory that cannot be made is a refusal, not a path that
+  // nothing made.
   for (let attempt = 0; attempt < 256; attempt += 1) {
-    const name = `${prefix}${processIdText()}-${attempt}`;
-    const path = join(root, name);
+    const path = `${prefix}${processIdText()}-${attempt}`;
     if (fs.mkdirSync(path, 0) !== 0) return path;
   }
-  return join(root, prefix);
+  refused("make temporary directory", prefix);
+  return prefix;
 }
 
 /** A file copied to another path. */
 export async function copyFile(from: string, to: string): Promise<void> {
-  fs.copyFileSync(from, to);
+  if (fs.copyFileSync(from, to) === 0) refused("copy", to);
 }
 
 /** A file or directory moved to another path. */
 export async function rename(from: string, to: string): Promise<void> {
-  fs.renameSync(from, to);
+  if (fs.renameSync(from, to) === 0) refused("rename", to);
 }
 
 /** A file or directory removed. */
 export async function rm(path: string, recursive: boolean, _force: boolean): Promise<void> {
-  fs.rmSync(path, recursive ? 1 : 0);
+  if (fs.rmSync(path, recursive ? 1 : 0) === 0) refused("remove", path);
 }
 
 /**
@@ -348,21 +362,51 @@ export function hostEnvironment(): Readonly<Record<string, string | undefined>> 
   return found;
 }
 
-/** The directory a build reads its vendored sources from. */
+/** The directory above `start` that holds `marker`, or the empty text. */
+function findUp(start: string, marker: string): string {
+  let directory = normalizePath(start);
+  for (;;) {
+    if (existsSync(join(directory, marker))) return directory;
+    const parent = dirname(directory);
+    if (parent === directory) return "";
+    directory = parent;
+  }
+}
+
+/**
+ * The directory a build reads its vendored sources from.
+ *
+ * The environment names it, or it is the directory above the running program
+ * that holds `deps`. A program installed away from its sources answers the
+ * empty text and the build refuses: a root found from the process's directory
+ * is a fingerprint and an object cache of whatever program happened to be run
+ * beside it, and a wrong root that is loud fails one run where a quiet one
+ * poisons every cache entry it touches.
+ */
 export function compilerDataRoot(): string {
-  return configuredRoot("BLAZE_DATA_ROOT");
+  const named = envGet("BLAZE_DATA_ROOT");
+  if (named !== undefined && named !== "") return resolve(named);
+  const executable = hostExecPath();
+  if (executable !== "") {
+    const beside = findUp(dirname(executable), "deps");
+    if (beside !== "") return beside;
+  }
+  // A binary copied away from its tree still has the process's directory when
+  // that directory is the package: the marker is what makes it the right root,
+  // and a directory without it answers nothing rather than being taken as one.
+  return findUp(process.cwd(), "deps");
 }
 
 /** The compiler's own source package, which its fingerprint walks. */
 export function compilerSourceRoot(): string {
-  return configuredRoot("BLAZE_SOURCE_ROOT");
-}
-
-/** The directory the environment names, or the one the process runs in. */
-function configuredRoot(name: string): string {
-  const value = envGet(name);
-  if (value === undefined || value === "") return process.cwd();
-  return resolve(value);
+  const named = envGet("BLAZE_SOURCE_ROOT");
+  if (named !== undefined && named !== "") return resolve(named);
+  const executable = hostExecPath();
+  if (executable !== "") {
+    const beside = findUp(dirname(executable), "blaze.toml");
+    if (beside !== "") return beside;
+  }
+  return findUp(process.cwd(), "blaze.toml");
 }
 
 /** The temporary directory the host provides. */
@@ -607,9 +651,9 @@ export function hostRaiseSignal(_signal: HostSignal): void {
   return;
 }
 
-/** The native host has no asynchronous worker processes. */
+/** The path the operating system started this program by. */
 export function hostExecPath(): string {
-  return "";
+  return process.execPath;
 }
 
 /** Whether the host can start a child without blocking the process. */
