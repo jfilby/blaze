@@ -198,7 +198,10 @@ export async function writeFile(path: string, text: string, _mode?: string): Pro
 
 /** A file appended to, making it where it is not there yet. */
 export async function appendFile(path: string, text: string, _mode?: string): Promise<void> {
-  if (appendPath(path, text) === 0) refused("append", path);
+  const written = appendPath(path, text);
+  // An empty append writes no bytes and still makes the file where it is not
+  // there; a zero answer is a failure only where the file is not there after.
+  if (written === 0 && !existsSync(path)) refused("append", path);
 }
 
 /** The text of a file, read without a child process. */
@@ -294,7 +297,10 @@ export async function rename(from: string, to: string): Promise<void> {
 }
 
 /** A file or directory removed. */
-export async function rm(path: string, recursive: boolean, _force: boolean): Promise<void> {
+export async function rm(path: string, recursive: boolean, force: boolean): Promise<void> {
+  // `force` removes a path that is not there as the success it is: a build
+  // cleans a work directory that a previous step may already have emptied.
+  if (force && !existsSync(path)) return;
   if (fs.rmSync(path, recursive ? 1 : 0) === 0) refused("remove", path);
 }
 
@@ -403,10 +409,10 @@ export function compilerSourceRoot(): string {
   if (named !== undefined && named !== "") return resolve(named);
   const executable = hostExecPath();
   if (executable !== "") {
-    const beside = findUp(dirname(executable), "blaze.toml");
+    const beside = findUp(dirname(executable), join("core", "version.ts"));
     if (beside !== "") return beside;
   }
-  return findUp(process.cwd(), "blaze.toml");
+  return findUp(process.cwd(), join("core", "version.ts"));
 }
 
 /** The temporary directory the host provides. */
