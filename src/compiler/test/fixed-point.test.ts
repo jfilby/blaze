@@ -78,9 +78,10 @@ function ir(compiler: string[], fn: string): string {
 }
 
 /** A source fixture and the project file that turns it into a build. */
-function fixture(directory: string, source: string): { cwd: string; name: string } {
+function fixture(directory: string, source: string, files: Readonly<Record<string, string | Uint8Array>> = {}): { cwd: string; name: string } {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "main.ts"), source, "utf8");
+  for (const [name, bytes] of Object.entries(files)) writeFileSync(join(directory, name), bytes);
   writeFileSync(join(directory, "blaze.toml"), [
     'language = "typescript"',
     'sourceFile = "main.ts"',
@@ -114,6 +115,25 @@ function fixtureAnswer(compiler: string[], at: { cwd: string; name: string }, fn
   return { ...built, ir: printed.stdout, program };
 }
 
+/** The record fields a stage may answer differently without the answers being different. */
+const VOLATILE: Record<string, true> = {
+  startedAt: true, finishedAt: true, durationMs: true, duration: true,
+  createdAt: true, updatedAt: true, elapsedMs: true,
+};
+
+/** A build record with the clock, the durations and the absolute paths taken out. */
+function normalised(record: unknown, root: string): unknown {
+  if (Array.isArray(record)) return record.map((one) => normalised(one, root));
+  if (typeof record === "string") return record.split(root).join("<root>").replace(/\/[^ "]*\/\.blaze\//g, "<state>/");
+  if (typeof record !== "object" || record === null) return record;
+  const out: Record<string, unknown> = {};
+  for (const [key, held] of Object.entries(record as Record<string, unknown>)) {
+    if (VOLATILE[key] === true) continue;
+    out[key] = normalised(held, root);
+  }
+  return out;
+}
+
 test("the native compiler reaches a fixed point over the compiler tree", { skip: !enabled }, () => {
   // Stage 1 is built by Node from the installed tree.
   const node = ["node", join(root, "cli.ts")];
@@ -128,6 +148,13 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
   const two = [stage2];
   build(two);
   const stage3 = delivered(two);
+
+  // The record the stage wrote is the answer the build reports: the status, the
+  // selected candidate, the backend and the engine stamp agree. The clock, the
+  // durations and the absolute paths are the run's, not the answer's.
+  const records = [one, two, [stage3]].map((compiler) => normalised(inspect(compiler as string[]), state));
+  assert.deepEqual(records[0], records[1], "the stage 1 and stage 2 build records agree");
+  assert.deepEqual(records[1], records[2], "the stage 2 and stage 3 build records agree");
 
   // The IR a stage answers for the same function is the fixed point: a
   // difference means a stage changed what it resolves from the same source.
@@ -153,6 +180,20 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
     const expected = fixtureAnswer(compilers[0] as string[], program, "double");
     for (const compiler of compilers.slice(1)) {
       assert.deepEqual(fixtureAnswer(compiler as string[], program, "double"), expected, "a fixture answer changed between stages");
+    }
+
+    const zeroByte = fixture(join(scratch, "zero-byte"), [
+      "export function run(): string {",
+      "  const text = fs.readFileSync(`data.bin`, `utf8`) as string;",
+      "  return `${text.length}`;",
+      "}",
+      "console.log(run());",
+      "",
+    ].join("\n"), { "data.bin": Uint8Array.from([0x61, 0x00, 0x62]) });
+    const zeroExpected = fixtureAnswer(compilers[0] as string[], zeroByte, "run");
+    assert.deepEqual(zeroExpected.program.stdout.trim(), "3", "the fixture text holds its zero byte");
+    for (const compiler of compilers.slice(1)) {
+      assert.deepEqual(fixtureAnswer(compiler as string[], zeroByte, "run"), zeroExpected, "the zero-byte answer changed between stages");
     }
 
     const refusal = fixture(join(scratch, "refusal"), [
