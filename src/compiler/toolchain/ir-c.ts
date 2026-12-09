@@ -2885,19 +2885,34 @@ class FunctionEmitter {
         const tested = (one: SemanticValue): boolean =>
           isNumber(fieldOf(one,"type")) || isBoolean(fieldOf(one,"type"));
         if (isTextType(fieldOf(value,"type")) && (tested(fieldOf(value,"left")) || tested(fieldOf(value,"right")))) {
-          const text = (one: SemanticValue): string => {
+          // A conversion is bound inside the arm that reads it, so an arm the
+          // short circuit skips is neither run nor converted. The deciding arm
+          // is bound beside the test, and its text is made from that binding
+          // rather than from the expression again: a call there runs once.
+          const converted = (one: SemanticValue, read: string): string => {
+            const mark = this.pending.length;
             const name = this.temporary("blaze_text");
             if (isBoolean(fieldOf(one,"type"))) {
-              const truth = this.temporary("blaze_truth");
-              this.pending.push(`const bool ${truth} = ${this.raw(one, depth)};`);
-              this.pending.push(`const char* ${name} = ${truth} ? "true" : "";`);
-              return name;
+              this.pending.push(`const char* ${name} = (${read}) ? "true" : "";`);
+            } else {
+              const number = this.number(read, fieldOf(one,"type") as SemanticType);
+              this.pending.push(`const char* ${name} = ${fieldOf(number,"text")};`);
             }
-            this.asText(one, depth, name);
-            return name;
+            const lines = this.takePendingFrom(mark);
+            return `({ ${lines.join(" ")} ${name}; })`;
           };
-          const first = tested(fieldOf(value,"left")) ? text(fieldOf(value,"left")) : left;
-          const second = tested(fieldOf(value,"right")) ? text(fieldOf(value,"right")) : this.raw(fieldOf(value,"right"), depth);
+          const lazy = (build: () => string): string => {
+            const mark = this.pending.length;
+            const expression = build();
+            const lines = this.takePendingFrom(mark);
+            return lines.length === 0 ? expression : `({ ${lines.join(" ")} ${expression}; })`;
+          };
+          const leftValue = fieldOf(value,"left") as SemanticValue;
+          const rightValue = fieldOf(value,"right") as SemanticValue;
+          const first = tested(leftValue) ? converted(leftValue, arm) : arm;
+          const second = tested(rightValue)
+            ? lazy(() => converted(rightValue, this.raw(rightValue, depth)))
+            : lazy(() => this.raw(rightValue, depth));
           return (
             `({ ${declaredType(fieldOf(fieldOf(value,"left"),"type"))} ${arm} = ${left}; ` +
             `${this.truth(arm, valueKind(fieldOf(value,"left")), fieldOf(fieldOf(value,"left"),"type"))} ? ` +

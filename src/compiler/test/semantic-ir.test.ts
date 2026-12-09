@@ -315,8 +315,8 @@ test("the index an argument is read at is a value the walk reaches", () => {
   assert.equal(hasCall(byName), true);
   assert.equal(hasCall(byCall), true);
 
-  // The rule the walk exists for: an arm written under a test and again as the
-  // value that answers runs a call in it twice.
+  // The walk reaches the arm a short circuit decides on, and that arm is read
+  // once where the operator is: a call in it is a call the program may write.
   const fn: SemanticFunction = {
     name: "first",
     symbol: "first",
@@ -340,9 +340,7 @@ test("the index an argument is read at is a value the walk reaches", () => {
       },
     },
   };
-  assert.deepEqual(semanticFunctionProblems(fn), [
-    "first: entry: logical decides on an arm that calls a function, which is written twice",
-  ]);
+  assert.deepEqual(semanticFunctionProblems(fn), []);
 });
 
 test("a name read narrower than the slot it names is refused", () => {
@@ -1149,12 +1147,11 @@ test("what a block owns is freed last in first out", () => {
   assert.deepEqual(semanticIrProblems(program, contract), []);
 });
 
-test("an arm a backend writes twice may not carry a call", () => {
-  // `&&` and `??` decide on their left arm, and a backend writes that arm as
-  // the test and again as the value that answers, so a call in it is a call
-  // written twice. The resolver hoists such an arm into a name; IR written by
-  // hand or by a model has to be held to the same rule, or the backend runs it
-  // twice and the program is not the one that was written.
+test("an arm a short circuit decides on may carry a call, and is read once", () => {
+  // `&&`, `||` and `??` decide on their left arm once: every backend keeps the
+  // arm it read and hands that back. The IR does not need the arm hoisted into
+  // a name, and hoisting it into the enclosing block would read it on a turn
+  // the short circuit never reaches.
   const { contract } = resolved({
     "main.ts": 'import { next } from "./sum.ts";\nconsole.log(next(1));\n',
     "sum.ts": "export function next(n: number): number {\n  return n + 1;\n}\n",
@@ -1173,13 +1170,11 @@ test("an arm a backend writes twice may not carry a call", () => {
     ].join("\n"),
     contract,
   );
-  assert.match(semanticIrProblems(twice, contract).join("\n"), /logical decides on an arm that calls next/);
+  assert.deepEqual(semanticIrProblems(twice, contract), []);
 
   // The same arm in what a block hands back. A block's terminator is not one
-  // of its statements, so this was the one place the rule did not reach, and
-  // for a function whose body is one expression it is the only place the value
-  // lives: the C backend binds the arm to a temporary and runs the call once,
-  // the WebAssembly one writes the arm twice and ran it twice.
+  // of its statements, and for a function whose body is one expression it is
+  // the only place the value lives, so the rule has to read it there too.
   const returned = parseSemanticProgram(
     [
       "ir 1",
@@ -1192,9 +1187,8 @@ test("an arm a backend writes twice may not carry a call", () => {
     ].join("\n"),
     contract,
   );
-  assert.match(semanticIrProblems(returned, contract).join("\n"), /logical decides on an arm that calls next/);
-  // `??` is the one the WebAssembly backend really does write twice, and it
-  // writes the left arm down whatever the value is a statement or a terminator.
+  assert.deepEqual(semanticIrProblems(returned, contract), []);
+  // `??` decides the same way: the arm it read is the arm it hands back.
   const coalesced = parseSemanticProgram(
     [
       "ir 1",
@@ -1207,8 +1201,8 @@ test("an arm a backend writes twice may not carry a call", () => {
     ].join("\n"),
     contract,
   );
-  assert.match(semanticIrProblems(coalesced, contract).join("\n"), /coalesce decides on an arm that calls next/);
-  // The arm with no call in it is written twice and is still one program.
+  assert.deepEqual(semanticIrProblems(coalesced, contract), []);
+  // An arm with no call in it is still one program.
   const pure = parseSemanticProgram(
     [
       "ir 1",

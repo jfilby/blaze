@@ -34,7 +34,6 @@ import {
   convertibleTo,
   elementTypeOf,
   commonNumber,
-  hasCall,
   isBoolean,
   isFloat,
   isInteger,
@@ -2211,54 +2210,6 @@ function effectAndOwnershipProblems(context: Context, tree: Tree): string[] {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Rule 7: evaluated once                                                     */
-/* -------------------------------------------------------------------------- */
-
-/**
- * A value a backend writes twice is a call it runs twice. The arm a `&&`, a
- * `||` or a `??` decides on is written down as the test and again as the value
- * that answers when the test says so, so a call in that arm is a call written
- * twice — the source form of these operators writes their left arm twice, which
- * is why the resolver hoists a call in it into a name first. Every other arm is
- * written once, and a name is read as often as the program reads it.
- */
-function evaluatedOnceProblems(tree: Tree): string[] {
-  const problems: string[] = [];
-  const decide = (prefix: string, root: SemanticValue): void => {
-    walked(root, (inner) => {
-      const kind = String(fieldOf(inner, "k"));
-      if (kind !== "logical" && kind !== "coalesce") return;
-      const left = fieldOf(inner, "left") as SemanticValue;
-      if (!hasCall(left)) return;
-      // A call in the IR is a value holding the call, not a value whose
-      // callee is a field of itself: the name sits one level in.
-      const callee = left.k === "call" ? String(fieldOf(fieldOf(left, "call"), "callee") ?? fieldOf(left, "callee")) : "a function";
-      problems.push(`${prefix}${inner.k} decides on an arm that calls ${callee}, which is written twice`);
-    });
-  };
-
-  for (const placed of fieldOf(tree, "statements") as readonly { statement: SemanticStatement; block: PlacedBlock }[]) {
-    const statement = fieldOf(placed, "statement") as SemanticStatement;
-    const block = fieldOf(placed, "block") as PlacedBlock;
-    const prefix = label(String(fieldOf(fieldOf(block, "block"), "id")), Number(fieldOf(statement, "line")));
-    for (const value of statementValues(statement)) decide(prefix, value);
-  }
-  // What a block hands back is a value the backends lower like any other, and
-  // for a function whose body is one expression it is the only place the value
-  // lives. A block's terminator is not one of its statements, so an arm written
-  // in a return was decided on by this rule never, and the call the C backend
-  // binds to a temporary ran once where the WebAssembly one ran it twice.
-  for (const placed of fieldOf(tree, "blocks") as readonly PlacedBlock[]) {
-    const block = fieldOf(placed, "block") as SemanticBlock;
-    const terminator = fieldOf(block, "terminator") as SemanticBlock["terminator"];
-    if (String(fieldOf(terminator, "k")) !== "return" || fieldOf(terminator, "value") === null) continue;
-    decide(label(String(fieldOf(block, "id")), 0), fieldOf(terminator, "value") as SemanticValue);
-  }
-
-  return problems;
-}
-
-/* -------------------------------------------------------------------------- */
 /* Rule 8: the backend boundary                                               */
 /* -------------------------------------------------------------------------- */
 
@@ -2511,7 +2462,6 @@ function bodyProblems(context: Context, body: Body, tree: Tree): string[] {
     ...typeProblems(context, tree),
     ...callProblems(context, tree),
     ...effectAndOwnershipProblems(context, tree),
-    ...evaluatedOnceProblems(tree),
     ...nameProblems(context, tree),
   ];
 }

@@ -87,7 +87,6 @@ import {
   compoundAsBinary,
   commonNumber,
   convertibleTo,
-  hasCall,
   isReference,
   isSequence,
   roundedBound,
@@ -2479,8 +2478,8 @@ class FunctionBody {
   private binary(expression: Expression & { k: "binary" }, line: number): Typed {
     const op = String(fieldOfValue(expression, "op")) as BinaryOp;
     if (op === "&&" || op === "||") {
-      // The left arm decides first, and the source form of these operators
-      // writes that arm out twice, so a call in it is written under a name.
+      // The left arm decides first, and every backend reads it once and keeps
+      // it for the value that answers, so a call in it runs once.
       const left = this.decide(fieldOfValue(expression, "left") as Expression, line);
       const right = this.typed(fieldOfValue(expression, "right") as Expression, null, line);
       // They hand back one of their arms, so the IR states the type both arms
@@ -2516,9 +2515,8 @@ class FunctionBody {
       // The fallback fixes how the left handle is read. Convert the typed value
       // rather than relabeling it: text, number, truth, record and sequence all
       // have different runtime representations.
-      let leftValue = this.readAs(fieldOfValue(left, "value") as SemanticValue, type);
+      const leftValue = this.readAs(fieldOfValue(left, "value") as SemanticValue, type);
       const rightValue = this.readAs(fieldOfValue(right, "value") as SemanticValue, type);
-      if (hasCall(leftValue)) leftValue = this.hoist(leftValue, line);
       return {
         value: { k: "coalesce", type, left: leftValue, right: rightValue },
         inferred: held,
@@ -3606,23 +3604,16 @@ class FunctionBody {
   /* ---------------------------------------------------------------------- */
 
   /**
-   * A value written under a name before the statement that uses it: the left
-   * arm of a short-circuit operator decides first, and the source form of it
-   * writes that arm out twice, so a call in it is run once.
+   * The left arm of `&&`, `||` and `??`.
+   *
+   * It is read once where the operator is: every backend evaluates the decid-
+   * ing arm once and keeps it for the value the operator hands back. Writing
+   * it into the enclosing block instead would evaluate it on a turn the
+   * short circuit never reaches, and a read of a field an object does not have
+   * would fault there rather than be skipped.
    */
-  private hoist(value: SemanticValue, line: number): SemanticValue {
-    const name = this.generated("t");
-    const type = fieldOfValue(value, "type") as SemanticType;
-    this.pending.push({ k: "let", slot: this.slotOf(name, type, false), value, line });
-    return { k: "local", type, name };
-  }
-
-  /** The left arm of `&&`, `||` and `??`, which is never written out twice. */
   private decide(expression: Expression, line: number): Typed {
-    const value = this.typed(expression, null, line);
-    const mapped = fieldOfValue(value, "value") as SemanticValue;
-    if (!hasCall(mapped)) return value;
-    return { value: this.hoist(mapped, line), inferred: fieldOfValue(value, "inferred") as Inferred };
+    return this.typed(expression, null, line);
   }
 
   /** A typed value read at the representation its use requires. */

@@ -8173,3 +8173,40 @@ test("an absent union field read by name is the nothing it was written as", asyn
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "none\nb");
 });
+
+test("a short circuit does not read a field of the value it skipped", async () => {
+  // The deciding arm of `&&` and `||` is read once where the operator is. It
+  // used to be hoisted into the enclosing block, so the left arm of the `||`
+  // inside this `&&` ran on a turn the `&&` had already skipped, and reading
+  // `base.k` of an object without a base faulted where the source reads
+  // nothing.
+  const source = [
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "function check(value: any): boolean {",
+    "  return fieldOf(value, \"k\") === \"member\" && fieldOf(value, \"base\").k === \"ident\" && (fieldOf(value, \"base\").name === \"this\" || fieldOf(value, \"base\").name === \"self\") && fieldOf(value, \"more\") !== null;",
+    "}",
+    "console.log(check({ k: \"member\", base: { k: \"ident\", name: \"this\" }, more: 1 }));",
+    "console.log(check({ k: \"call\" }));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "true\nfalse");
+});
+
+test("a text short circuit runs its arms once, and only the arm it takes", async () => {
+  // A number beside a text is the test and the text is the value, so the arm
+  // is converted to text as it answers. The deciding arm used to be converted
+  // before the test, which ran a call in it a second time, and the arm the
+  // short circuit skipped was converted too.
+  const source = [
+    "function next(): number { console.log(\"next\"); return 0; }",
+    "function later(): number { console.log(\"later\"); return 1; }",
+    "function fallback(): string { return (next() || \"fallback\") as string; }",
+    "console.log(fallback());",
+    "function skipped(): string { return (\"fallback\" || later()) as string; }",
+    "console.log(skipped());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "next\nfallback\nfallback");
+});

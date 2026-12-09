@@ -5451,79 +5451,6 @@ interface BlockFrame {
   body: boolean;
 }
 
-/**
- * True when writing a value twice would run it twice.
- *
- * The rule is the one the validator holds a value to (see `hasCall` in
- * `core/semantic-ir.ts`), and the two have to agree: the resolver hoists what
- * the validator will not accept written twice, and a value the resolver says
- * nothing runs in and the validator says runs in is written twice.
- */
-function draftHasCall(value: DraftValue): boolean {
-  switch (value.k) {
-    case "global":
-    case "call":
-    case "fixed":
-    case "fill":
-    case "sized":
-    case "view":
-    // A buffer is laid out at run time, a length is asked of the runtime and
-    // an object is built at run time: all three are calls.
-    case "buffer":
-    case "length":
-    case "stringLength":
-    case "object":
-      return true;
-    case "literal":
-    case "boolean":
-    case "function":
-    case "null":
-    case "reference":
-      return false;
-    case "element":
-      return draftHasCall(fieldOf(value, "index") as DraftValue);
-    case "lengthOf":
-      // The value the length is of is written once, so a call inside it is a
-      // call the length's statement makes.
-      return draftHasCall(fieldOf(value, "of") as DraftValue);
-    case "text":
-      // A string written out in the source is laid down in the object beside
-      // the code; one with anything computed in it is built at run time.
-      return (fieldOf(value, "parts") as readonly { k: string }[]).some((part) => part.k === "value");
-    case "compare":
-      // A comparison of two texts is the runtime's own.
-      if (String(fieldOf(value, "how")) === "string") return true;
-      return draftHasCall(fieldOf(value, "left") as DraftValue) || draftHasCall(fieldOf(value, "right") as DraftValue);
-    case "isNull":
-      return draftHasCall(fieldOf(value, "operand") as DraftValue);
-    case "unary":
-      return draftHasCall(fieldOf(value, "operand") as DraftValue);
-    case "binary": {
-      // A power is `pow`, and two texts put together are a string built at run
-      // time: the runtime measures the two, allocates the answer and copies
-      // the parts into it.
-      if (String(fieldOf(value, "op")) === "**") return true;
-      if (String(fieldOf(value, "op")) === "+" && fieldOf(value, "type") !== null && (fieldOf(value, "type") as TypeExpr).kind === "text") return true;
-      // A product and a quotient of a whole number wider than a machine word
-      // are the runtime kernel, for the same reason a power is.
-      const wideType = fieldOf(value, "type") as TypeExpr | null;
-      if (
-        (String(fieldOf(value, "op")) === "*" || String(fieldOf(value, "op")) === "/" || String(fieldOf(value, "op")) === "%") &&
-        wideType !== null &&
-        wideType.kind === "primitive" &&
-        (wideType.name === "u256" || wideType.name === "i256")
-      ) {
-        return true;
-      }
-      return draftHasCall(fieldOf(value, "left") as DraftValue) || draftHasCall(fieldOf(value, "right") as DraftValue);
-    }
-    case "conditional":
-      return draftHasCall(fieldOf(value, "condition") as DraftValue) || draftHasCall(fieldOf(value, "then") as DraftValue) || draftHasCall(fieldOf(value, "otherwise") as DraftValue);
-    case "field":
-      return draftHasCall(fieldOf(value, "object") as DraftValue);
-  }
-}
-
 /** Who owns what a call of a type hands back. */
 function ownership(returns: SemanticType): "none" | "borrowed" | "owned" {
   if (returns.kind === "ref") return "owned";
@@ -6707,22 +6634,16 @@ class ProgramLowering {
   }
 
   /**
-   * A value written under a name before the statement that uses it: the left
-   * arm of a short-circuit operator decides first, and the source form of it
-   * writes that arm out twice, so a call in it is run once.
+   * The left arm of `&&`, `||` and `??`.
+   *
+   * It is read once where the operator is: every backend evaluates the
+   * deciding arm once and keeps it for the value the operator hands back.
+   * Writing it into the enclosing block instead would evaluate it on a turn
+   * the short circuit never reaches, and a read of a field an object does not
+   * have would fault there rather than be skipped.
    */
-  private temporary(value: SemanticValue, line: number): SemanticValue {
-    const name = this.generated("t");
-    const type = fieldOf(value, "type") as SemanticType;
-    this.pending.push({ k: "let", slot: this.slot(name, type, false), value, line });
-    return { k: "local", type, name };
-  }
-
-  /** The left arm of `&&`, `||` and `??`, which is never written out twice. */
   private decide(value: DraftValue, line: number): SemanticValue {
-    const mapped = this.value(value, null, line);
-    if (!draftHasCall(value)) return mapped;
-    return this.temporary(mapped, line);
+    return this.value(value, null, line);
   }
 
   private binary(value: DraftValue & { k: "binary" }, line: number): SemanticValue {
@@ -6730,8 +6651,8 @@ class ProgramLowering {
     const statedType = fieldOf(value, "type") as TypeExpr | null;
     const leftDraft = fieldOf(value, "left") as DraftValue;
     const rightDraft = fieldOf(value, "right") as DraftValue;
-    // The left arm decides first, and the source form of these operators
-    // writes it out twice, so a call in it is written under a name first.
+    // The left arm decides first, and every backend reads it once and keeps
+    // it for the value that answers, so a call in it runs once.
     if (op === "&&" || op === "||") {
       return {
         k: "logical",
