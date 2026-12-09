@@ -5651,6 +5651,14 @@ static double blaze_rt_record_value(const unsigned char* at, const char* type) {
     memcpy(&pointer, at, sizeof pointer);
     return pointer;
   }
+  // An unshaped reference is the dynamic word itself: the field holds a handle
+  // or the bits of a pointer, and reading it as a pointer made the handle's
+  // payload an address the registry never named, which answered the zero word.
+  if (strcmp(type, "ref<any>") == 0) {
+    double held = 0;
+    memcpy(&held, at, sizeof held);
+    return held;
+  }
   if (strncmp(type, "ref<", 4) == 0) {
     const void* pointer = NULL;
     memcpy(&pointer, at, sizeof pointer);
@@ -10814,6 +10822,14 @@ double blaze_rt_handle_of_pointer(void* pointer) {
     memcpy(&number, &payload, sizeof number);
     return number;
   }
+  /* A record the runtime allocated for a literal is described and live but not
+     indexed until a dynamic value names it. The header's magic says the pointer
+     is a live block, and value_ref registers it as the record its descriptor
+     states; without that a field read of the value found no layout and answered
+     the zero word. */
+  uint64_t magic = 0;
+  memcpy(&magic, (char*)pointer - BLAZE_RT_HEADER_SIZE, sizeof magic);
+  if (magic == BLAZE_RT_MAGIC) return blaze_value_ref(pointer);
   blaze_dyn* d = (blaze_dyn*)pointer;
   if (d->kind < BLAZE_DYN_NULL || d->kind > BLAZE_DYN_BIGINT) return 0.0;
   /* The kinds that do not use the number word keep the handle registered for
