@@ -139,22 +139,27 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
   const node = ["node", join(root, "cli.ts")];
   build(node);
   const stage1 = delivered(node);
+  // The record is read where the stage finished: the stored record is the
+  // project's one current record, and reading it after the next build reads
+  // that build's answer for every stage.
+  const record1 = normalised(inspect(node), state);
 
   // Stage 2 and stage 3 are built by the previous stage's binary.
   const one = [stage1];
   build(one);
   const stage2 = delivered(one);
+  const record2 = normalised(inspect(one), state);
 
   const two = [stage2];
   build(two);
   const stage3 = delivered(two);
+  const record3 = normalised(inspect(two), state);
 
   // The record the stage wrote is the answer the build reports: the status, the
   // selected candidate, the backend and the engine stamp agree. The clock, the
   // durations and the absolute paths are the run's, not the answer's.
-  const records = [one, two, [stage3]].map((compiler) => normalised(inspect(compiler as string[]), state));
-  assert.deepEqual(records[0], records[1], "the stage 1 and stage 2 build records agree");
-  assert.deepEqual(records[1], records[2], "the stage 2 and stage 3 build records agree");
+  assert.deepEqual(record2, record1, "the stage 1 and stage 2 build records agree");
+  assert.deepEqual(record3, record2, "the stage 2 and stage 3 build records agree");
 
   // The IR a stage answers for the same function is the fixed point: a
   // difference means a stage changed what it resolves from the same source.
