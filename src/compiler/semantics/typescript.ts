@@ -14898,22 +14898,32 @@ class TypeScriptParser {
             // A member a cast names is a function value, and a function value
             // is called at the arity the source wrote. The list belongs to the
             // method the object itself declares.
-            const variadic = fieldOf(heldFunction, "rest") === true && !this.assertedValues.has(target);
+            const asserted = this.assertedValues.has(target);
+            const restSignature = fieldOf(heldFunction, "rest") === true;
+            const variadic = restSignature && !asserted;
             const fixed = variadic ? Math.max(0, heldParams.length - 1) : heldParams.length;
             const restElement = variadic ? (heldParams[heldParams.length - 1] ?? ANY_TYPE) : null;
-            const calledArgs = variadic
-              ? [
-                  ...args.slice(0, fixed),
-                  { k: "buffer", element: typeToString(restElement as TypeExpr), values: args.slice(fixed) } as Expression,
-                ]
-              // JavaScript ignores arguments past a function's declared arity.
-              // A call written with a trailing `undefined` is the same call.
-              : args.slice(0, heldParams.length);
+            // A function value a cast names is called at the arity the source
+            // wrote: a rest signature keeps every argument, and a fixed one
+            // keeps the arguments its declaration states. A declared method's
+            // rest parameter takes the trailing arguments as its one list.
+            const calledArgs = asserted
+              ? restSignature ? args : args.slice(0, heldParams.length)
+              : variadic
+                ? [
+                    ...args.slice(0, fixed),
+                    { k: "buffer", element: typeToString(restElement as TypeExpr), values: args.slice(fixed) } as Expression,
+                  ]
+                // JavaScript ignores arguments past a function's declared arity.
+                // A call written with a trailing `undefined` is the same call.
+                : args.slice(0, heldParams.length);
             const calledParams = variadic
               ? [...heldParams.slice(0, fixed), { kind: "slice", of: restElement as TypeExpr } as TypeExpr]
-              : fieldOf(heldFunction, "rest") === true
+              : asserted && restSignature
                 ? args.map(() => ANY_TYPE)
-                : heldParams;
+                : asserted
+                  ? heldParams.slice(0, calledArgs.length)
+                  : heldParams;
             const invoke: Expression = { k: "invoke", callee: target, args: calledArgs, params: calledParams, returns: fieldOf(heldFunction, "returns") as TypeExpr };
             const heldShape = fieldOfOptional(heldFunction, "shape") as ResolvedType | undefined;
             if (heldShape !== undefined) {

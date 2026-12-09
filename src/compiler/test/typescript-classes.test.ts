@@ -46,9 +46,13 @@ test("the constructor builds one layout, and a method reads it at its offsets", 
   // answers an instance names the layout a caller reads its fields at.
   const ir = irOf("typescript", { "main.ts": VECTOR }, "main.ts", "Vector_add");
   assert.match(ir, /function Vector_add\(self: ref<Vector>, p: ref<Vector>\) -> ref<Vector>/);
-  assert.match(ir, /object Object1 size 16 align 8/);
+  assert.match(ir, /object Object1 size 32 align 8/);
   assert.match(ir, /field x: f64 at 0/);
   assert.match(ir, /field y: f64 at 8/);
+  // A method is a field of the class object the constructor builds, so the
+  // layout names the closures beside the data fields.
+  assert.match(ir, /field add: ref<any> at 16/);
+  assert.match(ir, /field scale: ref<any> at 24/);
   // The field is read at the layout the parameter names — the class's own name is
   // an alias of the constructor's layout, and the two are the same bytes.
   assert.match(ir, /load_field\[f64\].* (?:Object1|Vector) x/);

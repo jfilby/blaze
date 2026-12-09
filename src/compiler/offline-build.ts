@@ -38,6 +38,8 @@ import { semanticFunctionOutcome, validateSemanticProgram } from "./semantics/ir
 import { semanticContext } from "./semantics/semantic-context.ts";
 import { inlineCalls, type RepairContext } from "./semantics/repair.ts";
 import { buildObject as buildMachineObject, machineRefusal } from "./toolchain/ir-machine.ts";
+import { compileFunctionC } from "./toolchain/ir-c.ts";
+import { runtimeHeaderSource } from "./runtime/abi.ts";
 import { buildProgramDriver } from "./toolchain/driver.ts";
 import { programLoweringOf } from "./compiler.ts";
 import { buildStandaloneRuntime } from "./runtime/standalone.ts";
@@ -143,6 +145,10 @@ async function main(): Promise<void> {
     for (const contract of Object.values(file.functions)) callable.add(symbolOf(contract));
   }
 
+  // The runtime header a C function includes is written before the functions
+  // are compiled: a function the machine backend refuses is built as C here,
+  // and its unit needs the header the runtime object is built with.
+  await writeFile(join(work, "blaze_rt.h"), runtimeHeaderSource(), "utf8");
   const objectPaths: string[] = [];
   let textBytes = 0;
   for (const file of phase.program.files) {
@@ -166,7 +172,24 @@ async function main(): Promise<void> {
       // machine objects, so skip such a function: the bodies that called it
       // were inlined earlier, and nothing the program runs reaches it.
       const refusal = machineRefusal({ fn: lowered, contract, callable, target });
-      if (refusal !== null) continue;
+      if (refusal !== null) {
+        // A function the machine backend refuses is kept as C by an ordinary
+        // build, so the benchmark links it the same way: the functions that
+        // call it were not all inlined, and a skipped object leaves the call
+        // to a symbol nothing defines.
+        const compiled = await compileFunctionC({
+          fn: lowered,
+          contract,
+          target,
+          mode: "danger",
+          sourcePath: join(work, `${name}.c`),
+          objectPath: join(work, `${name}.o`),
+          includeDirectories: [work],
+        });
+        objectPaths.push(join(work, `${name}.o`));
+        textBytes += compiled.textSizeBytes;
+        continue;
+      }
       const result = await buildMachineObject({
         fn: lowered,
         contract,

@@ -2391,8 +2391,11 @@ test("a method whose result is written as an object type does not hide the metho
     ].join("\n"),
     "main.ts",
   );
+  // The methods are lifted to closures the class object holds as fields, so
+  // the analysis names them beside the class. The methods that follow the
+  // object-typed result are still read.
   assert.deepEqual(
-    analysis.functions.map((declared) => declared.name),
+    analysis.functions.map((declared) => declared.name).filter((name) => !name.startsWith("__closure_")),
     ["Box", "Box_pair", "Box_next", "Box_size"],
   );
 });
