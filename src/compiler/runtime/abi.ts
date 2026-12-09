@@ -5837,7 +5837,10 @@ double blaze_rt_dict_get(BlazeValue dictValue, const char* key) {
   blaze_dyn* object = NULL;
   if (blaze_rt_dict_dynamic(dict, &object)) {
     const int at = blaze_rt_dynamic_field(object, key);
-    return at < 0 ? 0.0 / 0.0 : ((double*)object->items)[at * 2 + 1];
+    // A key the document does not have is the absence the source reads, not a
+    // number: a field tested against undefined asks the null handle, and a NaN
+    // answered as a value that was there.
+    return at < 0 ? blaze_rt_box_null() : ((double*)object->items)[at * 2 + 1];
   }
   if (dict != 0.0 && key != NULL) {
     const char* layout = NULL;
@@ -5851,13 +5854,13 @@ double blaze_rt_dict_get(BlazeValue dictValue, const char* key) {
         if (name == NULL || kind == NULL || strcmp(name, key) != 0) continue;
         return blaze_rt_record_value(object + where, kind);
       }
-      return 0.0 / 0.0; /* NaN: the record has no such field */
+      return blaze_rt_box_null(); /* the record has no such field */
     }
   }
   blaze_rt_dict* d = blaze_rt_dict_of(dict);
   if (d == NULL || key == NULL) return 0.0 / 0.0; /* NaN */
   blaze_rt_dict_entry* e = blaze_rt_dict_find(d, key);
-  if (e == NULL) return 0.0 / 0.0; /* NaN */
+  if (e == NULL) return blaze_rt_box_null();
   return e->value;
 }
 
@@ -7474,6 +7477,7 @@ double blaze_rt_to_number(double value) {
   blaze_dyn* d = blaze_dyn_lookup(value);
   if (!d) return value;
   if (d->kind == BLAZE_DYN_NUMBER || d->kind == BLAZE_DYN_BOOL) return d->number;
+  if (d->kind == BLAZE_DYN_NULL) return 0.0 / 0.0; /* the language's Number(undefined) */
   if (d->kind == BLAZE_DYN_TEXT && d->text) return atof(d->text);
   if (d->kind == BLAZE_DYN_BIGINT && d->text) return atof(d->text);
   return value;

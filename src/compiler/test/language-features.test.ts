@@ -8210,3 +8210,22 @@ test("a text short circuit runs its arms once, and only the arm it takes", async
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "next\nfallback\nfallback");
 });
+
+test("a field a dictionary does not hold is the absence the source tests", async () => {
+  // A missing key answers the null handle the language calls undefined, not a
+  // NaN: a NaN is a number the source can hold, and `field !== undefined` was
+  // true for it, so a read of a field a record does not lay out took the arm
+  // that used it. The number conversion of the absence is still NaN, as the
+  // source's Number(undefined) is.
+  const source = [
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "const missing = fieldOf({}, \"n\");",
+    "const held = fieldOf({ n: 2 }, \"n\");",
+    "console.log(Number(missing));",
+    "console.log(missing !== undefined ? \"present\" : \"absent\");",
+    "console.log(held !== undefined ? \"present\" : \"absent\");",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "NaN\nabsent\npresent");
+});
