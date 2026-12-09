@@ -8250,3 +8250,24 @@ test("a coalesce arm read at a record is the pointer the use declares", async ()
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "a#1,b#2\n-");
 });
+
+test("a field read of a record cast written where it is used is the pointer", async () => {
+  // `(fieldOf(holder, "box") as Box).value` reads the field of the cast without
+  // a name in between. The cast's value is the pointer the record is, not the
+  // double a dynamic field is carried in, and the read is what says so.
+  const source = [
+    "function fieldOf(value: unknown, key: string): unknown {",
+    "  return (value as Record<string, unknown>)[key];",
+    "}",
+    "class Box { value: number = 7; }",
+    "class Holder { box: Box = new Box(); }",
+    "function read(): number {",
+    "  const holder = new Holder();",
+    "  return (fieldOf(holder, `box`) as Box).value;",
+    "}",
+    "console.log(read());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "7");
+});

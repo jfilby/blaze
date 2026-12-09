@@ -2981,8 +2981,11 @@ class FunctionEmitter {
    * handle names; a shaped reference is already that pointer.
    */
   private objectPointer(value: SemanticValue, depth: number): string {
-    const raw = this.raw(value, depth);
     const type = fieldOf(value,"type") as SemanticType | undefined;
+    // The value is read at the type it names: a dynamic field answered at a
+    // record is the pointer the record is, and raw hands back the double the
+    // dynamic word is carried in.
+    const raw = type === undefined ? this.raw(value, depth) : this.expression(value, type, depth);
     const dynamic = type !== undefined && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
     const promisedRecord = String(fieldOf(value,"k")) === "call" &&
       String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value" &&
@@ -3035,7 +3038,7 @@ class FunctionEmitter {
       return `(blaze_fn_capture_t){ .pointer = NULL, .number = ({ ${wide} ${held} = ${this.raw(capture, depth)}; ${box}(&${held}); }) }`;
     }
     if (!isCarriedAsCaptureAddress(type)) {
-      return `(blaze_fn_capture_t){ .pointer = NULL, .number = (double)(${this.raw(capture, depth)}) }`;
+      return `(blaze_fn_capture_t){ .pointer = NULL, .number = (double)(${this.expression(capture, type, depth)}) }`;
     }
     // A dynamic value is a handle whose bits are the double's bits, not the
     // number those bits name. Casting the double to an integer address lost
@@ -3044,9 +3047,9 @@ class FunctionEmitter {
     if (dynamic) {
       const word = this.temporary("blaze_capture_word");
       const bits = this.temporary("blaze_capture_bits");
-      return `(blaze_fn_capture_t){ .pointer = ({ double ${word} = ${this.raw(capture, depth)}; void* ${bits}; memcpy(&${bits}, &${word}, sizeof ${bits}); ${bits}; }), .number = 0.0 }`;
+      return `(blaze_fn_capture_t){ .pointer = ({ double ${word} = ${this.expression(capture, type, depth)}; void* ${bits}; memcpy(&${bits}, &${word}, sizeof ${bits}); ${bits}; }), .number = 0.0 }`;
     }
-    const bits = `(void*)(uintptr_t)(${this.raw(capture, depth)})`;
+    const bits = `(void*)(uintptr_t)(${this.expression(capture, type, depth)})`;
     // A buffer is one value and its length is another: the block carries the
     // length beside the pointer, so the function that enters the closure is
     // handed both.
