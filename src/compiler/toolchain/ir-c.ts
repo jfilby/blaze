@@ -1669,6 +1669,7 @@ class FunctionEmitter {
       return `${RUNTIME_NAME}_object_set_from_handle(${owner}, ${field}, ${value})`;
     }
     const args: string[] = [];
+    const bindings: string[] = [];
     (fieldOf(call,"args") as SemanticValue[]).forEach((argument, index) => {
       const builtin = fieldOf(call,"builtin") ? builtinFor(fieldOf(call,"callee")) : null;
       // The type the call states is the one the value is handed over as. It is
@@ -1702,13 +1703,14 @@ class FunctionEmitter {
         ? null
         : ((fieldOf(fieldOf(call,"signature"),"params") as FunctionParam[])[index] !== undefined ? parseType(fieldOf((fieldOf(fieldOf(call,"signature"),"params") as FunctionParam[])[index],"type")) : null);
       if (paramType !== null && (String(fieldOf(paramType,"kind")) === "slice" || String(fieldOf(paramType,"kind")) === "array" || String(fieldOf(paramType,"kind")) === "ptr") && !fieldOf(call,"builtin")) {
-        this.placeLength(argument, targetType, paramType, args, depth);
+        this.placeLength(argument, targetType, paramType, args, depth, bindings);
       }
     });
     if (!fieldOf(call,"builtin")) {
       this.declareCallee(call);
       const symbol = String(fieldOf(fieldOf(call,"signature"),"symbol"));
-      return `${cSymbolName(symbol)}(${args.join(", ")})`;
+      const emitted = `${cSymbolName(symbol)}(${args.join(", ")})`;
+      return bindings.length === 0 ? emitted : `({ ${bindings.join(" ")} ${emitted}; })`;
     }
     if (String(fieldOf(call,"callee")) === "blaze_rt_state_get") {
       // A named cell holds the bits of the value the module keeps: a pointer,
@@ -1902,14 +1904,16 @@ class FunctionEmitter {
         // function's, with the values it captured as its parameters.
         this.declareClosureCode(signature);
         const invokeArgs: string[] = [];
+        const invokeBindings: string[] = [];
         for (const [at, capture] of captures.entries()) {
           const parameter = (fieldOf(signature,"params") as FunctionParam[])[at];
           const target = parameter === undefined ? capture.type : parseType(fieldOf(parameter,"type"));
           const value: SemanticValue = { k: "local", type: capture.type, name: capture.name };
           invokeArgs.push(this.expression(value, target, depth));
-          if (isSequence(target)) this.placeLength(value, target, target, invokeArgs, depth);
+          if (isSequence(target)) this.placeLength(value, target, target, invokeArgs, depth, invokeBindings);
         }
-        invoke = `${cSymbolName(symbol)}(${invokeArgs.join(", ")})`;
+        const invoked = `${cSymbolName(symbol)}(${invokeArgs.join(", ")})`;
+        invoke = invokeBindings.length === 0 ? invoked : `({ ${invokeBindings.join(" ")} ${invoked}; })`;
       }
       return `({ BlazeValue blaze_promise = blaze_promise_new(); blaze_current_promise = blaze_promise; ${invoke}; blaze_current_promise = blaze_value_null(); blaze_dynamic_from_value(blaze_promise); })`;
     }
@@ -2987,10 +2991,10 @@ class FunctionEmitter {
     // dynamic word is carried in.
     const raw = type === undefined ? this.raw(value, depth) : this.expression(value, type, depth);
     const dynamic = type !== undefined && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
-    const promisedRecord = String(fieldOf(value,"k")) === "call" &&
-      String(fieldOf(fieldOf(value,"call"),"callee")) === "Promise.await.value" &&
-      type !== undefined && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"name") !== undefined;
-    return dynamic || promisedRecord ? `blaze_pointer_of_handle(${raw})` : raw;
+    // A shaped reference is the pointer the expression answers, and the await
+    // service's record is already the view the use names. Only the unshaped
+    // word is a handle to ask for the pointer.
+    return dynamic ? `blaze_pointer_of_handle(${raw})` : raw;
   }
 
   /** A closure's block, read out of the handle a closure value is held in. */
@@ -3107,6 +3111,7 @@ class FunctionEmitter {
     this.usesClosures = true;
     const through = fieldOf(call,"through") as SemanticValue;
     const args: string[] = [];
+    const bindings: string[] = [];
     const types: string[] = ["double"];
     (fieldOf(call,"args") as SemanticValue[]).forEach((argument, index) => {
       const targetType = (fieldOf(call,"argTypes") as SemanticType[])[index] ?? fieldOf(argument,"type");
@@ -3124,7 +3129,7 @@ class FunctionEmitter {
         fieldOf(this.fn,"objects")[String(fieldOf(targetType,"name"))] === undefined;
       types.push(bareReference ? "void*" : declaredType(targetType));
       if (String(fieldOf(targetType,"kind")) === "slice" || String(fieldOf(targetType,"kind")) === "array" || String(fieldOf(targetType,"kind")) === "ptr") {
-        this.placeLength(argument, targetType, targetType, args, depth);
+        this.placeLength(argument, targetType, targetType, args, depth, bindings);
         types.push(declaredType(USIZE));
       }
     });
@@ -3139,10 +3144,9 @@ class FunctionEmitter {
       callable = `({ const char* ${bits} = ${callable}; double ${handle}; memcpy(&${handle}, &${bits}, sizeof ${handle}); ${handle}; })`;
     }
     const forwarded = args.length === 0 ? "" : `, ${args.join(", ")}`;
-    return (
-      `({ blaze_fn_closure_t *${slot} = ${this.closurePointer(callable)}; ` +
-      `((${declaredType(fieldOf(call,"returns"))} (*)(${types.join(", ")}))${slot}->code)(blaze_value_ref((void*)(${slot}))${forwarded}); })`
-    );
+    const declaration = `blaze_fn_closure_t *${slot} = ${this.closurePointer(callable)}; `;
+    const called = `((${declaredType(fieldOf(call,"returns"))} (*)(${types.join(", ")}))${slot}->code)(blaze_value_ref((void*)(${slot}))${forwarded});`;
+    return `({ ${bindings.join(" ")} ${declaration}${called} })`;
   }
 
   /**
@@ -3412,6 +3416,7 @@ class FunctionEmitter {
     paramType: SemanticType,
     args: string[],
     depth: number,
+    bindings: string[],
   ): void {
     // The argument is written already, and it is the last one placed: a value
     // whose length is not written down is bound to a name so that the call it
@@ -3420,7 +3425,10 @@ class FunctionEmitter {
     if (!this.settledLength(value)) {
       const element = elementTypeOf(paramType);
       const bound = this.temporary("blaze_arg");
-      this.pending.push(`${declaredType(targetType)} ${bound} = ${args[args.length - 1]};`);
+      // The binding belongs to the call it is an argument of, not to the
+      // statement: a call in an arm the source may not take would run the
+      // argument on a turn the program never reaches.
+      bindings.push(`${declaredType(targetType)} ${bound} = ${args[args.length - 1]};`);
       args[args.length - 1] = bound;
       args.push(element === null ? "0" : `(${RUNTIME_NAME}_object_size(${bound}) / sizeof(${declaredType(element)}))`);
       return;

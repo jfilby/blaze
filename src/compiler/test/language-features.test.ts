@@ -8271,3 +8271,60 @@ test("a field read of a record cast written where it is used is the pointer", as
   const output = await agreesWithNode(source, {}, "c");
   assert.equal(output.trim(), "7");
 });
+
+test("a field read of an awaited record is the record the await answers", async () => {
+  // `fieldOf(await info(), "size")` reads a field of the record an await
+  // answers. The value is the record view the use names, and reading it asks
+  // for no handle: asking a second time handed the pointer where the runtime
+  // takes the double a dynamic value is carried in.
+  const source = [
+    "class Info { size: number = 3 }",
+    "async function info(): Promise<Info> { return new Info(); }",
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "async function size(): Promise<number> { return Number(fieldOf(await info(), \"size\")); }",
+    "console.log(await size());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "3");
+});
+
+test("a field held at an unshaped reference is the dynamic word it holds", async () => {
+  // The field a union-typed property writes is laid out as `ref<any>`: the
+  // record holds the dynamic word itself, not the address of a pointer. Reading
+  // it as a pointer followed the handle's payload as an address and answered
+  // nothing.
+  const source = [
+    "type U = { k: \"a\" } | { k: \"b\"; n: number };",
+    "interface Box { v: U | null }",
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "export function read(): string {",
+    "  const box: Box = { v: { k: \"b\", n: 2 } };",
+    "  const v = fieldOf(box, \"v\");",
+    "  return v === null ? \"none\" : String(fieldOf(v, \"n\"));",
+    "}",
+    "console.log(read());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "2");
+});
+
+test("an array argument's length is bound in the call, not the statement", async () => {
+  // `flag ? slots(1).map(double) : []` passes the array `slots(1)` answers to
+  // `map` with its length. The length is read from a binding of that value, and
+  // the binding belongs to the call: in the statement it ran on the arm the
+  // conditional does not take.
+  const source = [
+    "function slots(n: number): number[] { console.log(\"slots\"); return [n]; }",
+    "function double(x: number): number { return x * 2; }",
+    "function pick(flag: boolean): number[] {",
+    "  return flag ? slots(1).map(double) : [];",
+    "}",
+    "console.log(pick(false).length);",
+    "console.log(pick(true).length);",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "0\nslots\n1");
+});
