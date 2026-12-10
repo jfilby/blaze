@@ -1156,7 +1156,7 @@ function callsInBlock(block: SemanticBlock, callee: string): FoundCall[] {
   const terminator = fieldOf(block, "terminator") as SemanticTerminator;
   const returned =
     String(fieldOf(terminator, "k")) === "return"
-      ? callValueIn(fieldOf(terminator, "value") as SemanticValue | null, callee)
+      ? callValueIn(fieldOf(terminator, "value") as SemanticValue | null, callee, false)
       : null;
   if (returned !== null) found.push({ statement: null, call: returned.call, conditional: returned.conditional });
   return found;
