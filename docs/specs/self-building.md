@@ -990,3 +990,47 @@ build was run for this revision: the evidence is a source re-read at
 typed list, the symlink remove, the zero byte and the conditional spread —
 all passing). The first stage-2 build after this revision either confirms
 the order candidate by candidate or adds the next crossing site to it.
+
+## Status at `7dd47d2`
+
+The full suite is green at 2528 passing tests. Three native-only findings
+landed on the way to the stage-2 attempt:
+
+- The inliner wrote a pure callee's body in front of its call, even when the
+  call sat in the right arm of `&&`, a select arm or a while condition. The
+  body ran on the turn the source skipped, and the compiler's own
+  `unknownReference(type)` read a field of the null the guard had already
+  refused (`4d260ad`). Such a call is left where the source wrote it, and the
+  regression is the guarded field read.
+- A native build asks for a runtime cache entry before making it. The native
+  `stat` raised on the missing path, and the compiler's own `try/catch` does
+  not catch a host raise, so the first cache miss ended the build. The
+  boundary now carries `statOrNull` (`a46510c`), and the platform test holds
+  the absence answer.
+- A module value read after its cell was initialized was boxed and unboxed
+  through the dictionary reader. A table of rows answered the handles the
+  box held rather than the row pointers, so the second read of the
+  compiler's own `BINARY_LEVELS` indexed an empty row (`73011da`, `f07d19c`).
+  The cell keeps the block's handle, the read asks for the pointer behind
+  it, and a wide value stays boxed exactly once. The regression reads a
+  module table of rows twice on the C backend.
+
+The native stage 1 builds from this tree (`96a0fee8…`) and prints a text
+literal (`console.log("a")`) with the project's own name; `console.log("")`
+prints the empty line. It still faults on a program body that declares a local
+text (`const s = "a"`), a template literal, or a boolean. A debug link of the
+stage's own objects puts the fault in `ProgramResolver_declaration`'s text
+branch: the text `parts` are read through the dynamic list reader, but the
+program parser lays them down as a compiled block of part records. The reader
+takes the first record's `k` text for a pointer to the record and the join
+reads `0x18a0` as the part's value. The same shape is reached for a local
+text, a template and a boolean because each declaration carries a text part.
+
+The next fix is to keep the parts as a dynamic array of boxed parts (so the
+reader answers pointers), or to read the compiled block at its record stride.
+The first is the smaller change to the parser's layout; either needs a
+native repro before the next stage build. The native `ir` command's no-flag
+path also still prints the raw `${...}` refusal text instead of the values,
+which is a separate presentation bug on the same declaration path. The fixed
+point has not reached stage 2.
+
