@@ -623,7 +623,14 @@ export type ValueKind = "text" | "number" | "boolean" | "null" | "reference";
  * for a truth gets one answer for the whole IR.
  */
 export function valueKind(value: SemanticValue): ValueKind {
-  if (String(vf(value,"k")) === "nothing") return "null";
+  const kind = String(vf(value,"k"));
+  if (kind === "nothing") return "null";
+  // A text node is text and a conversion to text is text whatever the type
+  // object says. A native read of a type a module constant holds had to cross
+  // the value's dynamic word to a record, and a read that did not cross left a
+  // text literal classified as a number: the program printed its address.
+  if (kind === "text" || kind === "toText") return "text";
+  if (kind === "bool") return "boolean";
   if (isTextType(vf(value,"type"))) return "text";
   if (isBoolean(vf(value,"type"))) return "boolean";
   if (isReference(vf(value,"type"))) return "reference";

@@ -277,6 +277,21 @@ test("an imported module value is read through its getter", async () => {
   assert.equal(output.trim(), "7");
 });
 
+test("a template interpolation reads an imported value through its getter", async () => {
+  // A template string is read by a nested parser, and that parser has to know
+  // the module values the file imports. Without them it read the getter as the
+  // function it is and interpolated the closure's address: `${suffix}` became
+  // the pointer's digits rather than the value.
+  const output = await agreesWithNode(
+    ['import { name } from "./use.ts";', "console.log(name());", ""].join("\n"),
+    {
+      "lib.ts": "export const suffix = String(1);\n",
+      "use.ts": 'import { suffix } from "./lib.ts";\nexport function name(): string { return `x${suffix}`; }\n',
+    },
+  );
+  assert.equal(output.trim(), "x1");
+});
+
 test("a module value another file initializes is read by its getter", async () => {
   // A compiled function has no environment: a top-level value the module holds
   // is computed where the module wrote it, and a function that reads it calls

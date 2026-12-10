@@ -242,6 +242,11 @@ test("a value is what it is, read off the type it states", () => {
   assert.equal(valueKind({ k: "local", type: { kind: "ref", of: null }, name: "tree" }), "reference");
   // Nothing is nothing, whatever a use typed it as: there is no value to read.
   assert.equal(valueKind({ k: "nothing", type: NUMBER }), "null");
+  // A text node is text whatever a read of the type it states answers. A
+  // native read of a module constant's type crosses a dynamic field, and a
+  // read that did not follow it classified `console.log("a")` as a number and
+  // printed the address of the literal.
+  assert.equal(valueKind({ k: "text", type: NUMBER, parts: [{ k: "text", value: "a" }] } as unknown as SemanticValue), "text");
 });
 
 test("the fields of an object being built are values the walk reaches", () => {

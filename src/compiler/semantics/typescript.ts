@@ -25534,6 +25534,14 @@ const items: TypeExpr = { kind: "slice", of: (sequence as { of: TypeExpr }).of }
     child.valueClasses = this.valueClasses;
     child.valueArrows = this.valueArrows;
     child.arrowBindings = this.arrowBindings;
+    // A template string interpolates a name the file reads, and a module value
+    // is read through its getter there as it is anywhere else. A nested parser
+    // without the maps read the getter as the function it is and passed the
+    // closure where the value belongs: `${suffix}` became the address of a
+    // thunk, and the text built from it was "null".
+    for (const [name, getter] of this.valueGetters) child.valueGetters.set(name, getter);
+    for (const name of this.valueGetterNames) child.valueGetterNames.add(name);
+    child.parameterNames = this.parameterNames;
     child.valueFunctions = this.valueFunctions;
     child.declaredReturns = this.declaredReturns;
     child.declaredReturnShapes = this.declaredReturnShapes;
