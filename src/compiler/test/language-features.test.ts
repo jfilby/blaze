@@ -8202,6 +8202,24 @@ test("a short circuit does not read a field of the value it skipped", async () =
   assert.equal(output.trim(), "true\nfalse");
 });
 
+test("a short circuit does not run an inlined callee it skipped", async () => {
+  // A pure callee is written in front of its call so the rounds after it see
+  // what the body computed. A call in the right arm of `&&` is not read on a
+  // turn the left arm skipped, so moving its body in front of the statement
+  // read `value.kind` of the null the guard had already refused. The call is
+  // left where the source wrote it.
+  const source = [
+    "type Shape = { kind: string };",
+    "function isRef(value: Shape): boolean { return value.kind === \"ref\"; }",
+    "function check(value: Shape | null): boolean { return value !== null && isRef(value); }",
+    "console.log(check(null));",
+    "console.log(check({ kind: \"ref\" }));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "false\ntrue");
+});
+
 test("a text short circuit runs its arms once, and only the arm it takes", async () => {
   // A number beside a text is the test and the text is the value, so the arm
   // is converted to text as it answers. The deciding arm used to be converted

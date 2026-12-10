@@ -1084,18 +1084,41 @@ function reciprocalMultiply(fn: SemanticFunction, site: string): RepairOutcome {
 interface FoundCall {
   readonly statement: SemanticStatement | null;
   readonly call: SemanticCall;
+  /**
+   * Whether the call runs every time the statement does, or only where a
+   * short circuit or a select arm decides it does. A call the statement may
+   * skip cannot be inlined by putting its body in front of the statement:
+   * that runs the body where the source does not, and a body that reads a
+   * field of a name the guard proved absent faults on the null it never
+   * expected.
+   */
+  readonly conditional: boolean;
 }
 
-/** The call a value makes to a callee in its own right, or null. */
-function callValueIn(value: SemanticValue | null, callee: string): SemanticCall | null {
+/** Where the call a value makes to a callee sits, or null when it makes none. */
+function callValueIn(value: SemanticValue | null, callee: string, conditional = false): { call: SemanticCall; conditional: boolean } | null {
   if (value === null) return null;
-  let found: SemanticCall | null = null;
-  walkValues(value, (inner) => {
-    if (String(fieldOf(inner, "k")) === "call" && String(fieldOf(fieldOf(inner, "call"), "callee")) === callee) {
-      found ??= fieldOf(inner, "call") as SemanticCall;
-    }
-  });
-  return found;
+  const kind = String(fieldOf(value, "k"));
+  if (kind === "call" && String(fieldOf(fieldOf(value, "call"), "callee")) === callee) {
+    return { call: fieldOf(value, "call") as SemanticCall, conditional };
+  }
+  const at = (one: SemanticValue | null, skipped: boolean): { call: SemanticCall; conditional: boolean } | null =>
+    callValueIn(one, callee, conditional || skipped);
+  if (kind === "logical" || kind === "coalesce") {
+    // The left arm decides and is read first; the right one runs only where
+    // the left did not answer.
+    return at(fieldOf(value, "left") as SemanticValue, false) ?? at(fieldOf(value, "right") as SemanticValue, true);
+  }
+  if (kind === "select") {
+    return at(fieldOf(value, "condition") as SemanticValue, false) ??
+      at(fieldOf(value, "then") as SemanticValue, true) ??
+      at(fieldOf(value, "otherwise") as SemanticValue, true);
+  }
+  for (const child of valueChildren(value)) {
+    const found = at(child, false);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 /**
@@ -1106,9 +1129,14 @@ function callValueIn(value: SemanticValue | null, callee: string): SemanticCall 
  * its arguments is a call the statement makes too.
  */
 function callIn(statement: SemanticStatement, callee: string): FoundCall | null {
+  // A while loop's condition is read again on every turn, so it is not the
+  // once-only value a statement before the loop would be. A counted loop's
+  // bounds and an each loop's length are read once, before the first turn.
+  const loop = String(fieldOf(statement, "k")) === "loop" ? fieldOf(statement, "loop") as SemanticLoop : null;
+  const repeated = loop !== null && (String(fieldOf(loop, "kind")) === "while" || String(fieldOf(loop, "kind")) === "do");
   for (const value of statementValues(statement)) {
-    const call = callValueIn(value, callee);
-    if (call !== null) return { statement, call };
+    const found = callValueIn(value, callee, repeated);
+    if (found !== null) return { statement, call: found.call, conditional: found.conditional };
   }
   return null;
 }
@@ -1130,7 +1158,7 @@ function callsInBlock(block: SemanticBlock, callee: string): FoundCall[] {
     String(fieldOf(terminator, "k")) === "return"
       ? callValueIn(fieldOf(terminator, "value") as SemanticValue | null, callee)
       : null;
-  if (returned !== null) found.push({ statement: null, call: returned });
+  if (returned !== null) found.push({ statement: null, call: returned.call, conditional: returned.conditional });
   return found;
 }
 
@@ -1236,6 +1264,16 @@ function inlineOne(
   const statement = fieldOf(target, "statement") as SemanticStatement | null;
   const line = statement === null ? 0 : (fieldOf(statement, "line") as number);
   const returns = fieldOf(callee, "returns") as SemanticType;
+  // A short circuit's right arm and a select's arms are read only where the
+  // condition decides they are, and a while loop's condition is read again on
+  // every turn. The body of a call there cannot be put in front of the call:
+  // that would run it where the source does not, and one body that reads a
+  // field of a name the guard proved absent faults on the null it never
+  // expected. The call is left where it is written and the program is the one
+  // the source states.
+  if (target.conditional) {
+    return { refused: `${calleeName} is called where a short circuit or a loop condition decides whether it runs, so its body cannot be written in front of the call` };
+  }
   if (statement !== null && String(fieldOf(statement, "k")) === "call" && String(fieldOf(returns, "kind")) !== "void") {
     return { refused: `${calleeName} returns ${typeLabel(returns)} and is called here only for what it does, so inlining it would bind a result to a name nothing reads` };
   }
