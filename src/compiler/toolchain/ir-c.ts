@@ -1756,7 +1756,13 @@ class FunctionEmitter {
       // as that word and the pointer it names was lost.
       const stateArgs = fieldOf(call,"args") as SemanticValue[];
       const actual = stateArgs[1] !== undefined ? fieldOf(stateArgs[1],"type") as SemanticType : null;
-      const held = actual ?? (fieldOf(call,"argTypes") as SemanticType[])[1] ?? null;
+      const stated = (fieldOf(call,"argTypes") as SemanticType[])[1] ?? null;
+      // The wide decision is the stated type: a wide argument reaches the
+      // builtin already boxed, and boxing it a second time is not a value.
+      // The pointer decision is the value's own type: the builtin states the
+      // dynamic word, and a list handed over as that word lost its rows.
+      const held = stated ?? actual;
+      const carried = actual ?? stated;
       // The wide value is a struct expression, so it is bound to a name before
       // its address is taken and its decimal text is boxed into the cell.
       if (held !== null && isWideType(held)) {
@@ -1765,8 +1771,8 @@ class FunctionEmitter {
         const box = String(fieldOf(held,"name")) === "i256" ? `${RUNTIME_NAME}_box_i256_text` : `${RUNTIME_NAME}_box_u256_text`;
         return `({ ${wide} ${tmp} = ${args[1]}; blaze_dynamic_from_value(${RUNTIME_NAME}_state_set(${args[0]}, blaze_value_from_dynamic(${box}(&${tmp})))); })`;
       }
-      const pointer = held !== null && (String(fieldOf(held,"kind")) === "text" || String(fieldOf(held,"kind")) === "slice" || String(fieldOf(held,"kind")) === "array" || String(fieldOf(held,"kind")) === "ptr"
-        || (String(fieldOf(held,"kind")) === "ref" && !(fieldOf(held,"of") === null && fieldOf(held,"name") === undefined)));
+      const pointer = carried !== null && (String(fieldOf(carried,"kind")) === "text" || String(fieldOf(carried,"kind")) === "slice" || String(fieldOf(carried,"kind")) === "array" || String(fieldOf(carried,"kind")) === "ptr"
+        || (String(fieldOf(carried,"kind")) === "ref" && !(fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined)));
       // A pointer is kept as the handle that names the block. The raw address
       // is not a value the cell can answer later: a table of rows read back
       // through it indexed the box rather than the rows.

@@ -189,26 +189,34 @@ test("state getters read dynamic cells at record, text, bool and sequence types"
     "",
   ].join("\n"));
 
-  const item = stateRead(semantics.__value_item as SemanticFunction, "main.ts:item");
-  assert.equal(item.type.kind, "ref");
-  assert.equal(item.call.returns.kind, "ref");
-  assert.ok(calls(stateAnswer(semantics.__value_item as SemanticFunction)).some((one) => crossesReference(one) && one.call.args[0] === item));
-
-  const text = stateRead(semantics.__value_text as SemanticFunction, "main.ts:text");
-  const textAnswer = stateAnswer(semantics.__value_text as SemanticFunction);
-  assert.equal(textAnswer.k, "toText");
-  if (textAnswer.k === "toText") assert.equal(textAnswer.of, text);
-
+  // A state cell is read at the type the getter states. A record, a text, a
+  // truth and a sequence are each the cell's own value, and the backend asks
+  // for the pointer behind the handle where the type is one. The old getter
+  // read the cell as an opaque dynamic word and converted it at every use; a
+  // module table of rows read on its second use answered the handles the box
+  // held rather than the rows.
+  const expected: readonly [string, string][] = [
+    ["__value_item", "ref"],
+    ["__value_text", "text"],
+    ["__value_list", "slice"],
+  ];
+  for (const [name, kind] of expected) {
+    const answer = stateAnswer(semantics[name] as SemanticFunction);
+    assert.equal(answer.k, "call", `${name} answers the cell read`);
+    if (answer.k === "call") {
+      assert.equal(answer.call.callee, "blaze_rt_state_get", `${name} reads its cell`);
+      assert.equal(answer.type.kind, kind, `${name} reads the cell at the type it states`);
+    }
+  }
+  // A truth is not a pointer: the cell is the dynamic word and the read is
+  // the truth of it, which is the conversion the source's condition states.
   const flag = stateRead(semantics.__value_flag as SemanticFunction, "main.ts:flag");
   const flagAnswer = stateAnswer(semantics.__value_flag as SemanticFunction);
   assert.equal(flagAnswer.k, "select");
   assert.ok(calls(flagAnswer).some((one) => one.call.callee === "blaze_rt_to_number" && one.call.args[0] === flag));
-
-  const list = stateRead(semantics.__value_list as SemanticFunction, "main.ts:list");
-  const listAnswer = stateAnswer(semantics.__value_list as SemanticFunction);
-  assert.equal(listAnswer.k, "call");
-  if (listAnswer.k === "call") assert.equal(listAnswer.call.callee, "blaze_rt_dict_values_from_handle");
-  assert.ok(calls(listAnswer).some((one) => one.call.callee === "blaze_rt_number_of_ref" && one.call.args[0] === list));
+  const item = stateRead(semantics.__value_item as SemanticFunction, "main.ts:item");
+  assert.equal(item.type.kind, "ref");
+  assert.equal(item.call.returns.kind, "ref");
 });
 
 test("promise executors use source-impossible settle names without shadowing user functions", () => {

@@ -2348,7 +2348,12 @@ class FunctionBody {
       // A wide number is the one exception: the cell keeps its decimal text and
       // the read has to state the wide type so a backend can parse it back into
       // limbs instead of handing a handle's bits to a `u256` return.
-      const pointerState = declaredReturns !== undefined && (
+      // The text codecs are compile-time markers, not layouts: their getter
+      // states the number zero, and a typed state read would print the
+      // unnameable marker the contract cannot state.
+      const marker = declaredReturns !== undefined && declaredReturns.kind === "ref" &&
+        (declaredReturns.name === "__TextEncoder" || declaredReturns.name === "__TextDecoder");
+      const pointerState = declaredReturns !== undefined && !marker && (
         isText(declaredReturns) || declaredReturns.kind === "slice" || declaredReturns.kind === "array" ||
         declaredReturns.kind === "ptr" || (declaredReturns.kind === "ref" && declaredReturns.name !== undefined)
       );
