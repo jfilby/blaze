@@ -5776,7 +5776,12 @@ double* blaze_rt_dict_values(BlazeValue dictValue) {
         const double item = ((double*)array->items)[at];
         const BlazeValue one = blaze_value_from_dynamic(item);
         if (one.tag == BLAZE_VALUE_HANDLE &&
-            (one.kind == BLAZE_HANDLE_RECORD || one.kind == BLAZE_HANDLE_ARRAY || one.kind == BLAZE_HANDLE_OBJECT)) {
+            (one.kind == BLAZE_HANDLE_RECORD || one.kind == BLAZE_HANDLE_ARRAY || one.kind == BLAZE_HANDLE_OBJECT ||
+             one.kind == BLAZE_HANDLE_BUFFER)) {
+          // A block a dynamic list holds is a record when it was laid out with
+          // a descriptor and a buffer when it is a table of other blocks: a
+          // module value such as a table of operator rows holds its rows as
+          // buffers. Both are the pointer the compiled list reads.
           values[at] = (double)(uintptr_t)blaze_pointer_of_value(&one, one.kind, "blaze_rt_dict_values");
           continue;
         }

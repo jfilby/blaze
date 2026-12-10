@@ -277,6 +277,22 @@ test("an imported module value is read through its getter", async () => {
   assert.equal(output.trim(), "7");
 });
 
+test("a module table read twice is the rows it holds", async () => {
+  // The first read of a module value computes it; every read after answers
+  // the cell. A table of rows was boxed into a dynamic array and read back
+  // through the dictionary reader, which answered the handles the box held
+  // rather than the row pointers: the second row indexed a box and faulted.
+  const output = await agreesWithNode(
+    ['import { name } from "./use.ts";', "console.log(name());", ""].join("\n"),
+    {
+      "lib.ts": 'export const levels: string[][] = [["a"], ["b"]];\n',
+      "use.ts": 'import { levels } from "./lib.ts";\nexport function name(): string { return levels[0][0] + levels[1][0]; }\n',
+    },
+    "c",
+  );
+  assert.equal(output.trim(), "ab");
+});
+
 test("a template interpolation reads an imported value through its getter", async () => {
   // A template string is read by a nested parser, and that parser has to know
   // the module values the file imports. Without them it read the getter as the

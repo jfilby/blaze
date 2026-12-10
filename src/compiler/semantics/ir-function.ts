@@ -815,7 +815,14 @@ class FunctionBody {
         // A dynamic value written into a list slot is read as the block the
         // runtime lays down for its entries.
         if ((slot.kind === "slice" || slot.kind === "array") && (written.type.kind === "ref" || written.type.kind === "primitive")) {
-          const handle = written.type.kind === "ref"
+          // A dynamic word is already the handle the list reader takes: the
+          // boxed array a module cell holds names its elements through that
+          // handle. Reading it as a number first replaced the handle with the
+          // address of its box, and the reader answered an empty list: a
+          // module table of operator rows read on its second use indexed
+          // nothing and the compiler faulted.
+          const dynamic = written.type.kind === "ref" && written.type.of === null && written.type.name === undefined;
+          const handle = written.type.kind === "ref" && !dynamic
             ? fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [written], F64), "value") as SemanticValue
             : written;
           const listed = fieldOfValue(this.runtimeCall(this.valuesReader(slot), [handle], ANY_REF), "value") as SemanticValue;
@@ -2341,8 +2348,12 @@ class FunctionBody {
       // A wide number is the one exception: the cell keeps its decimal text and
       // the read has to state the wide type so a backend can parse it back into
       // limbs instead of handing a handle's bits to a `u256` return.
+      const pointerState = declaredReturns !== undefined && (
+        isText(declaredReturns) || declaredReturns.kind === "slice" || declaredReturns.kind === "array" ||
+        declaredReturns.kind === "ptr" || (declaredReturns.kind === "ref" && declaredReturns.name !== undefined)
+      );
       const returns = callName === "blaze_rt_state_get"
-        ? declaredReturns !== undefined && isWideType(declaredReturns)
+        ? declaredReturns !== undefined && (isWideType(declaredReturns) || pointerState)
           ? declaredReturns
           : fieldOfValue(builtin, "returns") as SemanticType
         : declaredReturns === undefined ? fieldOfValue(builtin, "returns") as SemanticType : declaredReturns;
@@ -3658,10 +3669,10 @@ class FunctionBody {
     }
     if (type.kind === "slice" || type.kind === "array") {
       if (!dynamic && !(from.kind === "primitive" && from.name === "f64")) return value;
-      const handle = dynamic
-        ? fieldOfValue(this.runtimeCall("blaze_rt_number_of_ref", [value], F64), "value") as SemanticValue
-        : value;
-      const listed = fieldOfValue(this.runtimeCall(this.valuesReader(type), [handle], ANY_REF), "value") as SemanticValue;
+      // The dynamic word is the handle the list reader takes; converting it
+      // to a number first named the box rather than the array, and a module
+      // table read on its second use answered an empty list.
+      const listed = fieldOfValue(this.runtimeCall(this.valuesReader(type), [value], ANY_REF), "value") as SemanticValue;
       return { ...listed, type } as SemanticValue;
     }
     if (isNumber(type) && !isWideType(type) && !isNumber(from)) return this.asNumber(value);

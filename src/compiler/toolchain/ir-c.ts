@@ -1683,6 +1683,10 @@ class FunctionEmitter {
       // carries an unrelated handle. A text still goes through the boxer, whose
       // handle is the value the cell keeps.
       const argumentType = fieldOf(argument,"type") as SemanticType;
+      const statePointer = String(fieldOf(call,"callee")) === "blaze_rt_state_set" && index === 1 &&
+        (String(fieldOf(argumentType,"kind")) === "text" || String(fieldOf(argumentType,"kind")) === "slice" ||
+         String(fieldOf(argumentType,"kind")) === "array" || String(fieldOf(argumentType,"kind")) === "ptr" ||
+         (String(fieldOf(argumentType,"kind")) === "ref" && fieldOf(argumentType,"name") !== undefined));
       const targetType = String(fieldOf(call,"callee")) === "blaze_rt_state_set" && index === 1 &&
         isNumber(argumentType) && !isWideType(argumentType)
         ? argumentType
@@ -1695,6 +1699,20 @@ class FunctionEmitter {
       const parameter = builtin !== null ? null : fieldOf((fieldOf(fieldOf(call,"signature"),"params") as FunctionParam[])[index] ?? {}, "type");
       if (String(fieldOf(argument,"k")) === "local" && isTextType(fieldOf(argument,"type")) && this.boxedText(this.names.read(String(fieldOf(argument,"name")))) && String(parameter) === "boxedtext") {
         args.push(this.nameOf(fieldOf(argument,"name")));
+      } else if (statePointer) {
+        // The cell keeps the handle that names the block, and the handler
+        // takes the block's pointer; boxing it first lost the rows.
+        args.push(this.raw(argument, depth));
+      } else if (String(fieldOf(call,"callee")) === "blaze_rt_dict_values_from_handle" || String(fieldOf(call,"callee")) === "blaze_rt_dict_values_pointers" || String(fieldOf(call,"callee")) === "blaze_rt_number_of_ref") {
+        // The argument is the dynamic word or the pointer itself, not the
+        // dynamic box of it: converting it with `to_number` or `box_sequence`
+        // named the box instead of the array, and a module table read a
+        // second time indexed an empty list. A pointer is handed over as the
+        // double whose bits it is; the cell and the list reader cast it back.
+        const held = fieldOf(argument,"type") as SemanticType;
+        const dynamicWord = String(fieldOf(held,"kind")) === "ref" && fieldOf(held,"of") === null && fieldOf(held,"name") === undefined;
+        const raw = this.raw(argument, depth);
+        args.push(dynamicWord ? raw : `(double)(uintptr_t)(${raw})`);
       } else {
         args.push(this.expression(argument, targetType, depth));
       }
@@ -1730,10 +1748,15 @@ class FunctionEmitter {
       }
       const pointer = String(fieldOf(held,"kind")) === "text" || String(fieldOf(held,"kind")) === "slice" || String(fieldOf(held,"kind")) === "array" || String(fieldOf(held,"kind")) === "ptr"
         || (String(fieldOf(held,"kind")) === "ref" && !(fieldOf(held,"of") === null && fieldOf(held,"name") === undefined));
-      return pointer ? `((${declaredType(held)})(uintptr_t)(${stored}))` : stored;
+      return pointer ? `((${declaredType(held)})(uintptr_t)blaze_pointer_of_handle(${stored}))` : stored;
     }
     if (String(fieldOf(call,"callee")) === "blaze_rt_state_set") {
-      const held = (fieldOf(call,"argTypes") as SemanticType[])[1] ?? fieldOf((fieldOf(call,"args") as SemanticValue[])[1] ?? {}, "type") ?? null;
+      // What the cell keeps is what the caller hands it. The builtin's own
+      // parameter is the dynamic word, so a list handed to the cell was read
+      // as that word and the pointer it names was lost.
+      const stateArgs = fieldOf(call,"args") as SemanticValue[];
+      const actual = stateArgs[1] !== undefined ? fieldOf(stateArgs[1],"type") as SemanticType : null;
+      const held = actual ?? (fieldOf(call,"argTypes") as SemanticType[])[1] ?? null;
       // The wide value is a struct expression, so it is bound to a name before
       // its address is taken and its decimal text is boxed into the cell.
       if (held !== null && isWideType(held)) {
@@ -1744,7 +1767,11 @@ class FunctionEmitter {
       }
       const pointer = held !== null && (String(fieldOf(held,"kind")) === "text" || String(fieldOf(held,"kind")) === "slice" || String(fieldOf(held,"kind")) === "array" || String(fieldOf(held,"kind")) === "ptr"
         || (String(fieldOf(held,"kind")) === "ref" && !(fieldOf(held,"of") === null && fieldOf(held,"name") === undefined)));
-      return `blaze_dynamic_from_value(${RUNTIME_NAME}_state_set(${args[0]}, blaze_value_from_dynamic(${pointer ? args[1] : args[1] ?? "0.0"})))`;
+      // A pointer is kept as the handle that names the block. The raw address
+      // is not a value the cell can answer later: a table of rows read back
+      // through it indexed the box rather than the rows.
+      const kept = pointer ? `${RUNTIME_NAME}_handle_of_pointer((void*)(${args[1]}))` : args[1] ?? "0.0";
+      return `blaze_dynamic_from_value(${RUNTIME_NAME}_state_set(${args[0]}, blaze_value_from_dynamic(${kept})))`;
     }
     if (String(fieldOf(call,"callee")) === "structuredClone") {
       const argument = (fieldOf(call,"args") as SemanticValue[])[0];

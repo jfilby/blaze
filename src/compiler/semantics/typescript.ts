@@ -13552,6 +13552,11 @@ class TypeScriptParser {
       ];
       for (const statement of (fieldOf(held, "prelude") as Statement[])) body.push(statement);
       body.push(declared);
+      // The cell keeps the value the initializer built. A list, record, text
+      // or buffer is a pointer, and the backend stores the handle that names
+      // it rather than boxing the block: boxing a table of rows lost the
+      // pointers the rows are, and a table read on its second use indexed an
+      // empty row.
       body.push(write(valueKey(name), { k: "ident", name: "made" }));
       body.push(write(valueKey(`${name}#init`), writeOne));
       body.push({ kind: "result", value: { k: "ident", name: "made" }, line: start });
