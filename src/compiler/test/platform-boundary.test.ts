@@ -18,7 +18,7 @@ import { join, relative, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { readdirEntries, stat } from "../core/platform.ts";
+import { readdirEntries, stat, statOrNull } from "../core/platform.ts";
 
 const COMPILER_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -92,4 +92,15 @@ test("a directory entry answers the two questions the compiler asks of it", asyn
   assert.ok(info.size > 0, "the size of a file the compiler reads is its bytes");
   assert.equal(info.isFile(), true);
   assert.equal(info.isDirectory(), false);
+});
+
+test("a stat of a path that is not there answers the absence", async () => {
+  // A build asks whether a cache entry exists before it makes one. The answer
+  // is the absence, not a failure a caller has to catch: a native adapter that
+  // raised here ended a build on the first cache miss.
+  assert.equal(await statOrNull(join(COMPILER_ROOT, "a-file-no-build-made")), null);
+  const info = await statOrNull(join(COMPILER_ROOT, "cli.ts"));
+  assert.ok(info !== null, "a file that is there is answered");
+  assert.ok(info.size > 0, "with the size the caller asks for");
+  assert.equal(info.isFile(), true);
 });

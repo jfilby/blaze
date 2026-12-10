@@ -125,6 +125,20 @@ export async function readdirEntries(path: string): Promise<DirectoryEntry[]> {
 export async function stat(path: string): Promise<FileInfo> {
   return nodeStat(path);
 }
+
+/**
+ * What a path is, or null where it is not there. A question a caller asks to
+ * decide whether it has to make something is answered rather than thrown: the
+ * answer is the absence, and a caller that cannot catch a host failure on one
+ * runtime would otherwise end the build on a cache miss.
+ */
+export async function statOrNull(path: string): Promise<FileInfo | null> {
+  try {
+    return await nodeStat(path);
+  } catch {
+    return null;
+  }
+}
 /** Whether a path names a directory. */
 export function isDirectoryPath(path: string): boolean {
   try {

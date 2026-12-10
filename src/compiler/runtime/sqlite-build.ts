@@ -16,7 +16,7 @@ function fieldOf(value: unknown, key: string): any {
  * library as one translation unit, which is what makes it one file to compile.
  */
 
-import { createHash, readFileSync, rename, rm, stat, writeFile, compilerDataRoot, processId, resolveFrom } from "../core/platform.ts";
+import { createHash, readFileSync, rename, rm, statOrNull, writeFile, compilerDataRoot, processId, resolveFrom } from "../core/platform.ts";
 import { CompilerError } from "../core/errors.ts";
 import { run } from "../core/process.ts";
 import { cTargetOptions, targetSummary } from "../core/target.ts";
@@ -470,14 +470,8 @@ export function sqliteObjectKey(
  * two apart; a missing file is not an object either.
  */
 export async function sqliteObjectUsable(path: string): Promise<boolean> {
-  let usable = false;
-  try {
-    const info = await stat(path);
-    usable = Number(fieldOf(info, "size")) > 0;
-  } catch {
-    usable = false;
-  }
-  return usable;
+  const info = await statOrNull(path);
+  return info !== null && Number(fieldOf(info, "size")) > 0;
 }
 
 /**

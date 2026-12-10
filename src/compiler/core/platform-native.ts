@@ -267,6 +267,22 @@ export async function stat(path: string): Promise<FileInfo> {
   };
 }
 
+/**
+ * What a path is, or null where it is not there. The runtime's kind service
+ * answers zero for a path that is not there, so the absence is the answer
+ * rather than a raise: a build that checks a cache entry it has not made yet
+ * reads the miss and makes the entry.
+ */
+export async function statOrNull(path: string): Promise<FileInfo | null> {
+  const kind = fs.fileKindSync(path);
+  if (kind === 0) return null;
+  return {
+    size: fs.fileSizeSync(path),
+    isFile: (): boolean => kind === 1,
+    isDirectory: (): boolean => kind === 2,
+  };
+}
+
 /** A directory and the directories above it. */
 export async function mkdir(path: string, options?: { recursive?: boolean }): Promise<void> {
   if (fs.mkdirSync(path, options !== undefined && options.recursive === true ? 1 : 0) === 0) refused("make directory", path);

@@ -20,7 +20,7 @@
  * instead of asking the C compiler the same question again.
  */
 
-import { createHash, copyFile, mkdir, rename, rm, stat, writeFile, cpus, hostArchitecture, processId } from "../core/platform.ts";
+import { createHash, copyFile, mkdir, rename, rm, statOrNull, writeFile, cpus, hostArchitecture, processId } from "../core/platform.ts";
 import { CompilerError } from "../core/errors.ts";
 import { run } from "../core/process.ts";
 import { RUNTIME_NAME, runtimeHeaderSource, runtimeSourceSource } from "./abi.ts";
@@ -168,13 +168,10 @@ export async function compileRuntimeSource(request: {
   const directory = `${workDirectory}/${RUNTIME_CACHE_DIRECTORY}`;
   const cached = `${directory}/${key}.o`;
 
-  let present = false;
-  try {
-    const entry = await stat(cached);
-    present = Number(fieldOf(entry, "size")) > 0;
-  } catch {
-    present = false;
-  }
+  // A cache entry that is not there is the miss the build makes an entry for,
+  // not a failure: the host answers the absence and the build carries on.
+  const entry = await statOrNull(cached);
+  const present = entry !== null && Number(fieldOf(entry, "size")) > 0;
   if (present) {
     await copyFile(cached, objectPath);
     return { sourcePath, objectPath };
@@ -214,8 +211,8 @@ export async function compileRuntimeSource(request: {
   );
   if (renameFailure !== undefined) {
     await discard(building);
-    const present = await stat(cached).then(() => true, () => false);
-    if (!present) throw renameFailure;
+    const present = await statOrNull(cached);
+    if (present === null || Number(fieldOf(present, "size")) === 0) throw renameFailure;
   }
   await copyFile(cached, objectPath);
   return { sourcePath, objectPath };

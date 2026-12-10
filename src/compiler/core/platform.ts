@@ -173,6 +173,7 @@ export {
   sleep,
   spawnSync,
   stat,
+  statOrNull,
   syncFile,
   tmpdir,
   hostWasmFallback,
