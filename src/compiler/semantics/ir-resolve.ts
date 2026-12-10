@@ -2881,7 +2881,11 @@ class ProgramResolver {
       case "fixed":
         return declare({ kind: "text", mutable, value: null });
       case "text": {
-        const textParts = fieldOf(value, "parts") as readonly { k: string; value: string }[];
+        // The parts are the typed slice the text value carries, not a dynamic
+        // field read: a dynamic read of a block of records answers each record
+        // as a word, and the first word of a record is its tag text, not the
+        // pointer the reader took it for.
+        const textParts = value.parts as readonly { k: string; value: string }[];
         const written = textParts
           .filter((part) => part.k === "text")
           .map((part) => String(fieldOf(part, "value")))
