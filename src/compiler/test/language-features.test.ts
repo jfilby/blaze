@@ -8422,6 +8422,34 @@ test("a typed list written through a dynamic field is the block its declaration 
   assert.equal(output.trim(), "4");
 });
 
+test("a typed list of texts written through a dynamic field is the block its declaration names", async () => {
+  // The same write as the test above, with texts rather than records. A text's
+  // word is the pointer to its bytes, not a handle, so laying the boxed list
+  // down through the reference path stored the boxed array's own address and
+  // the field's reader measured that as a list of text pointers.
+  const source = [
+    "class Box { names: string[] = []; }",
+    "function fieldOf(value: any, key: string): any { return value[key]; }",
+    "function setFieldOn(value: any, key: string, next: any): void { value[key] = next; }",
+    "export function rewrite(box: Box): string {",
+    "  const held = fieldOf(box, \"names\");",
+    "  const rebuilt: string[] = [];",
+    "  for (const name of held) rebuilt.push(name);",
+    "  setFieldOn(box, \"names\", rebuilt);",
+    "  return box.names.join(\",\");",
+    "}",
+    "export function run(): string {",
+    "  const box = new Box();",
+    "  box.names = [\"a\", \"bc\"];",
+    "  return rewrite(box);",
+    "}",
+    "console.log(run());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "a,bc");
+});
+
 test("a recursive remove unlinks a symbolic link and keeps its target", async () => {
   // `rm` on a link removes the link. Following the link emptied the directory
   // it named and left the link itself, which is the opposite of what the

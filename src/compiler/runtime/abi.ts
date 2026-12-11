@@ -1320,6 +1320,7 @@ entry(
   entry("blaze_rt_array_join", "void*", [["left", "void*"], ["right", "void*"]], "Joins two blocks of elements.", "Returns a block holding the left's bytes followed by the right's; the header states how many elements it holds.", { tags: ["object"] }),
   entry("blaze_rt_dict_values", "double*", [["dict", "BlazeValue"]], "Lays a dictionary's values down as a block.", "Returns the block, in the order the keys were first written; its header states how many values it holds.", { tags: ["object"] }),
   entry("blaze_rt_dict_values_pointers", "double*", [["handle", "double"]], "Lays a dynamic list's values down as the pointers behind them.", "Returns a block whose words are the pointers the handles name, so a reader that loads it as a list of references reads the objects the values were. A word that names no handle is left as it stands.", { tags: ["object"] }),
+  entry("blaze_rt_dict_values_texts", "double*", [["handle", "double"]], "Lays a dynamic list's values down as the text pointers behind them.", "Returns a block whose words are the pointers to the texts the handles name, so a reader that loads it as a list of texts reads the bytes themselves.", { tags: ["object"] }),
   entry("blaze_rt_dict_key_at", "const char*", [["dict", "BlazeValue"], ["index", "double"]], "Reads the key of one entry of a dictionary by its position.", "Returns the key, or the empty text when the position names no entry. The key belongs to the dictionary and is valid until the entry is removed.", { tags: ["object"] }),
   entry("blaze_rt_dict_value_at", "double", [["dict", "BlazeValue"], ["index", "double"]], "Reads the value of one entry of a dictionary by its position.", "Returns the value, or zero when the position names no entry.", { tags: ["object"] }),
   entry("blaze_rt_dict_value_at_ref", "double", [["dict", "BlazeValue"], ["index", "double"]], "Reads the reference held by one entry of a dictionary by its position.", "Returns the reference, or zero when the position names no entry.", { tags: ["object"] }),
@@ -5836,6 +5837,23 @@ double* blaze_rt_dict_values_pointers(double handle) {
   return values;
 }
 
+/* The values of a dynamic list as the block of text pointers a compiled list
+   of texts holds. A text is carried as a handle, and the block a field stores
+   is read as the pointers to the bytes themselves: a word written as the
+   number a pointer is would read back as a double's bits, not the address. */
+double* blaze_rt_dict_values_texts(double handle) {
+  blaze_dyn* d = blaze_dyn_lookup(handle);
+  if (d == NULL || d->kind != BLAZE_DYN_ARRAY) return NULL;
+  const size_t count = d->count;
+  double* values = (double*)blaze_rt_array_new(count, sizeof(double));
+  if (values == NULL) blaze_rt_raise("out of memory");
+  for (size_t at = 0; at < count; at += 1) {
+    const char* text = blaze_rt_to_text(blaze_value_from_dynamic(((double*)d->items)[at]));
+    memcpy(&values[at], &text, sizeof text);
+  }
+  return values;
+}
+
 static blaze_rt_dict_entry* blaze_rt_dict_find(blaze_rt_dict* d, const char* key) {
   for (size_t i = 0; i < d->count; i++) {
     if (strcmp(d->entries[i].key, key) == 0) return &d->entries[i];
@@ -5940,6 +5958,21 @@ static int blaze_rt_field_lays_pointers(const char* kind) {
   return strncmp(inner, "any>", 4) != 0 && strncmp(inner, "any,", 4) != 0;
 }
 
+/* Whether a field's declared kind is a list of texts. A text's word is the
+   pointer to its bytes rather than a handle, so a list of them is laid down by
+   reading each text, not by the handle lookup a list of records uses. */
+static int blaze_rt_field_lays_texts(const char* kind) {
+  if (kind == NULL) return 0;
+  if (strncmp(kind, "slice<text>", 11) == 0) return kind[11] == '\0';
+  if (strncmp(kind, "array<text>", 11) == 0) return kind[11] == '\0';
+  // A layout states the length the field was written with, as in
+  // "array<text,0>", and a list written later is any length.
+  if (strncmp(kind, "array<text,", 11) != 0) return 0;
+  const char* at = kind + 11;
+  while (*at >= '0' && *at <= '9') at += 1;
+  return at != kind + 11 && at[0] == '>' && at[1] == '\0';
+}
+
 /* A field written by the name a dictionary entry would use. A compiled
    record holds the field at the offset and kind its descriptor states; a
    dictionary or dynamic object is left to the dictionary setter. */
@@ -5974,6 +6007,19 @@ static int blaze_rt_record_set_value(BlazeValue dictValue, const char* key, doub
       if (held.tag == BLAZE_VALUE_HANDLE && held.kind == BLAZE_HANDLE_ARRAY &&
           blaze_rt_field_lays_pointers(kind) && blaze_dyn_lookup(value) != NULL) {
         double* block = blaze_rt_dict_values_pointers(value);
+        if (block != NULL) {
+          const void* stored = block;
+          memcpy(field, &stored, sizeof stored);
+          return 1;
+        }
+      }
+      // A named list of texts is a block of the pointers to their bytes. The
+      // boxed list's words are text values, and each is read as the text it
+      // names; storing the boxed array's own address made the field's reader
+      // measure a dynamic array as a list of text pointers.
+      if (held.tag == BLAZE_VALUE_HANDLE && held.kind == BLAZE_HANDLE_ARRAY &&
+          blaze_rt_field_lays_texts(kind) && blaze_dyn_lookup(value) != NULL) {
+        double* block = blaze_rt_dict_values_texts(value);
         if (block != NULL) {
           const void* stored = block;
           memcpy(field, &stored, sizeof stored);
@@ -10886,6 +10932,9 @@ double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field,
   } else if (blaze_rt_field_lays_pointers(kind) && held.tag == BLAZE_VALUE_HANDLE &&
              held.kind == BLAZE_HANDLE_ARRAY && blaze_dyn_lookup(value) != NULL) {
     pointer = blaze_rt_dict_values_pointers(value);
+  } else if (blaze_rt_field_lays_texts(kind) && held.tag == BLAZE_VALUE_HANDLE &&
+             held.kind == BLAZE_HANDLE_ARRAY && blaze_dyn_lookup(value) != NULL) {
+    pointer = blaze_rt_dict_values_texts(value);
   } else {
     pointer = blaze_pointer_of_handle(value);
   }
