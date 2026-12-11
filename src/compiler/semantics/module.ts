@@ -215,7 +215,15 @@ export type ProgramUnaryOp = "-" | "+" | "!" | "~";
 export type ProgramAssignOp = "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | ">>>=" | "**=";
 
 /** One piece of a string: text as written, or a value interpolated into it. */
-export type ProgramText = { k: "text"; value: string } | { k: "value"; value: ProgramValue };
+export interface ProgramText {
+  // The part is one record whichever kind it is: a literal text or a value
+  // interpolated into the string. A field that is a dynamic word holds the
+  // literal text a text part carries and the value a value part names, so a
+  // slice of parts is a slice of pointers rather than a block of unions the
+  // dynamic reader has to guess the stride of.
+  readonly k: "text" | "value";
+  readonly value: any;
+}
 
 /**
  * A parameter a program function declares.

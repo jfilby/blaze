@@ -301,7 +301,13 @@ interface DraftCall {
 }
 
 /** One piece of a string: text as written, or a value interpolated into it. */
-type DraftTextPart = { k: "text"; value: string } | { k: "value"; value: DraftValue };
+interface DraftTextPart {
+  // One record for both kinds, as ProgramText is: the text a literal part
+  // carries or the value a part interpolates. A slice of one named record is
+  // a slice of pointers, which is the shape the dynamic reader answers.
+  readonly k: "text" | "value";
+  readonly value: any;
+}
 
 /** A value the program does, before it is written down as the IR states it. */
 type DraftValue =
@@ -2521,8 +2527,8 @@ class ProgramResolver {
     const decl = bodyStatements.find((item) =>
       item.kind === "declare" && String(fieldOf(item, "name")) === name);
     if (decl !== undefined && decl.kind === "declare" && (fieldOf(decl, "value") as ProgramValue).k === "text") {
-      const value = fieldOf(decl, "value") as ProgramValue;
-      const parts = fieldOf(value, "parts") as readonly { k: string; value: string }[];
+      const value = fieldOf(decl, "value") as ProgramValue & { k: "text" };
+      const parts = value.parts as readonly ProgramText[];
       const written = parts
         .filter((part) => part.k === "text")
         .map((part) => String(fieldOf(part, "value")))
@@ -2885,7 +2891,7 @@ class ProgramResolver {
         // field read: a dynamic read of a block of records answers each record
         // as a word, and the first word of a record is its tag text, not the
         // pointer the reader took it for.
-        const textParts = value.parts as readonly { k: string; value: string }[];
+        const textParts = value.parts as readonly DraftTextPart[];
         const written = textParts
           .filter((part) => part.k === "text")
           .map((part) => String(fieldOf(part, "value")))
@@ -3768,10 +3774,7 @@ class ProgramResolver {
       case "text":
         return {
           k: "text",
-          parts: this.parts(
-            fieldOf(value, "parts") as unknown as ProgramText[],
-            line,
-          ),
+          parts: this.parts(value.parts as readonly ProgramText[], line),
         };
       case "fixed": {
         // What is written at a fixed number of digits is a number: a string is
@@ -4267,7 +4270,7 @@ class ProgramResolver {
     return { k: "reference", name: String(fieldOf(held, "name")), held };
   }
 
-  private parts(parts: ProgramText[], line: number): DraftTextPart[] {
+  private parts(parts: readonly ProgramText[], line: number): DraftTextPart[] {
     return parts.map((part) =>
       part.k === "text"
         ? { k: "text" as const, value: part.value }
@@ -6379,7 +6382,7 @@ class ProgramLowering {
       case "reference":
         return { k: "local", type: this.localType(fieldOf(value, "held") as Held), name: String(fieldOf(value, "name")) };
       case "text": {
-        const parts = fieldOf(value, "parts") as readonly { k: string; value: DraftValue | string }[];
+        const parts = value.parts as readonly DraftTextPart[];
         // A literal part carries its text in `value`, as the frontend writes it
         // and as every other reader of a text part reads it. Reading a `text`
         // field here made every literal part say "undefined", which reached the
