@@ -1023,3 +1023,23 @@ path also still prints the raw `${...}` refusal text instead of the values,
 which is a separate presentation bug on the same declaration path. The fixed
 point has not reached stage 2.
 
+## Status at `2a2a70e`
+
+The text-part layout landed as a typed push of the named part record, so a
+slice of parts is a block of pointers rather than a dynamic list of handles.
+A text list written through a dynamic field is laid down as the block of its
+text pointers, and a union arm written inside another object is built at the
+union's layout, where its reader looks. A throw reads the expression it raises
+and reports the message its constructor wrote: the built-in errors name it
+first, and a class of one names it by the constructor parameter `message`. An
+optional parameter declares the shorter arity, its default is read at the
+parameter's type, and a private wrapper called from a throw is reached by the
+call and qualified with its base symbol.
+
+The self-host IR check is green: every compiler contract resolves into IR and
+validates (73 s). The next attempt is stage 2. The build's storage is the
+fixed-point hazard: one compiler build left a 29 GB work tree and 7 GB
+aggregate records, and the 2 GiB JSON reader cannot read the aggregates back.
+The work tree and the aggregates are regenerable and are removed between
+stages, so the three builds fit the disk.
+
