@@ -3588,8 +3588,11 @@ export async function runSemanticIr(inputPath: string, options: SemanticIrOption
   const { functions: semantics, driver: resolved } = semanticFunctions(contract, objectNames, body, objectLayouts, objectKeys);
   // A function is the unit the IR describes, so a function can be asked for by
   // name, and every function of the program can be asked for at once.
-  if (fieldOf(fields, "function") !== undefined || String(fieldOf(fields, "all")) === "true") {
-    if (fieldOf(fields, "function") === undefined) {
+  // An absent option is absent in the native compiler as the null word, so
+  // the check is for both nothing and null: comparing only against undefined
+  // took a missing --function for a function called null.
+  if (fieldOf(fields, "function") != null || String(fieldOf(fields, "all")) === "true") {
+    if (fieldOf(fields, "function") == null) {
       return (fieldOf(contract, "files") as FileContract[])
         .map((file) => {
           const fileFields = file as unknown as Record<string, unknown>;
@@ -3610,7 +3613,7 @@ export async function runSemanticIr(inputPath: string, options: SemanticIrOption
   }
   const callees = new Map(Object.entries(semantics));
   const program =
-    fields["from"] === undefined
+    fieldOf(fields, "from") == null
       ? (resolved as SemanticProgram)
       : parseSemanticProgram(readFileSync(String(fields["from"]), "utf8"), contract);
   const programFields = program as unknown as Record<string, unknown>;

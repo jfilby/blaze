@@ -1517,6 +1517,17 @@ test("an object built in the arm of a conditional is built when that arm is take
   assert.match(printed, /new_object\[ref<Object1>\] Object1 left .* right /);
 });
 
+test("an absent function option is absent when it arrives as the null word", async () => {
+  // The native compiler carries a field that was never set as the null word.
+  // A check against `undefined` alone took that for a function name, so `ir`
+  // with no --function asked for a function called null instead of printing
+  // the program body it was asked for.
+  const example = new URL("../../benchmarks/c_backend/binarytrees/blaze.toml", import.meta.url).pathname;
+  const printed = await runSemanticIr(example, { function: null as unknown as undefined });
+  assert.match(printed, /^ir 1/m);
+  assert.match(printed, /block entry:/);
+});
+
 test("the type of a program is the type its names read as", () => {
   const { program } = resolved({ "main.ts": "const data = new Float64Array([1, 2]);\nconsole.log(data.length);\n" });
   const declared = program.entry.statements[0];
