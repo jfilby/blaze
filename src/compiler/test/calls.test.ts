@@ -316,3 +316,59 @@ test("a candidate with no calls is left with its own symbol and the runtime", ()
   assert.deepEqual([...callableSymbols(functionOf(of, "report"), contracts)], []);
   assert.deepEqual(writtenOut(contracts, functionOf(of, "report")).map((c) => c.function.name), ["report"]);
 });
+
+test("a private shorter-arity wrapper called from a throw is contracted", () => {
+  // `helper("x")` is a call of the optional parameter's shorter arity, and it
+  // is written inside a throw. The wrapper was created but nothing marked it
+  // reachable, so the contract held the full function and the call failed its
+  // arity. The call names the arity wrapper even when the base name is all the
+  // source wrote.
+  const of = program({
+    "main.ts": [
+      "function helper(message: string, detail?: string): string {",
+      "  return detail === undefined ? message : `${message}: ${detail}`;",
+      "}",
+      "export function use(): string {",
+      "  throw new Error(helper(`x`));",
+      "}",
+      "console.log(use());",
+      "",
+    ].join("\n"),
+  }, "main.ts");
+  const wrapper = of.files
+    .flatMap((file) => Object.values(file.functions))
+    .find((entry) => entry.function.name === "helper__1");
+  assert.ok(wrapper !== undefined, "the shorter arity is a function of the program");
+  assert.deepEqual((functionOf(of, "use").definition?.calls ?? []).map((edge) => edge.callee).includes("helper__1"), true);
+});
+
+test("a unique shorter-arity wrapper carries the qualified base symbol", () => {
+  // Two files declare a private `helper`, so both base symbols are made
+  // unique. The three-parameter helper's two-argument wrapper exists in one
+  // file only, and it still has to be named with its base's qualified symbol:
+  // the call names the base symbol with the arity after it.
+  const of = program({
+    "a.ts": [
+      "import { helper as other } from `./b.ts`;",
+      "function helper(message: string, detail?: string, functionName?: string): string {",
+      "  return detail === undefined ? message : `${message}: ${detail}: ${functionName}`;",
+      "}",
+      "export function useA(): string {",
+      "  return helper(`a`, `b`);",
+      "}",
+      "console.log(useA(), other(`x`));",
+      "",
+    ].join("\n").replaceAll("`", "\""),
+    "b.ts": [
+      "export function helper(message: string, detail?: string): string {",
+      "  return detail === undefined ? message : `${message}: ${detail}`;",
+      "}",
+      "",
+    ].join("\n").replaceAll("`", "\""),
+  }, "a.ts");
+  const wrapper = of.files
+    .flatMap((file) => Object.values(file.functions))
+    .find((entry) => entry.function.name === "helper__2");
+  assert.equal(wrapper?.function.symbol, "a_ts__helper__2");
+  assert.ok((functionOf(of, "useA").definition?.calls ?? []).some((edge) => edge.callee === "a_ts__helper__2"));
+});
