@@ -1797,6 +1797,20 @@ export function resolveObjects(
             return contractTypeOf(type);
           }
           if (kind === "record") {
+            // A union of records keeps the name it was declared with. The
+            // record is the union's layout, and the name is what a field of it
+            // reads: a union expanded as an anonymous record lost the name and
+            // became `ref<any>`, so an arm written into the field was built at
+            // its own shape and read at the union's.
+            const declared = fieldOf(type,"name") as string | undefined;
+            if (declared !== undefined) {
+              const declaration = (fieldOf(table, "declarations") as ReadonlyMap<string, TypeDecl>).get(declared) ??
+                (fieldOf(table, "imported") as ReadonlyMap<string, TypeDecl>).get(declared);
+              if (declaration !== undefined) {
+                const declaredStem = (fieldOf(fieldOf(declaration, "scope"), "stem") as string | undefined) ?? stem;
+                return { kind: "ref", of: null, name: `${declared}__${declaredStem}` };
+              }
+            }
             const named = recordDeclaration(table, type);
             if (named !== null) {
               const declaredName = String(fieldOf(named, "name"));

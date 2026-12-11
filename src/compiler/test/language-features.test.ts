@@ -1217,6 +1217,37 @@ test("a union lays one field name out once when two arms write different types",
   assert.equal(output.trim(), "hello|5");
 });
 
+test("a union arm written inside another object is laid out at the union's layout", async () => {
+  // The outer `Stmt` literal holds a `Shape` arm, and the arm writes three of
+  // the union's nine fields. Building the outer literal at its own shape typed
+  // the field as the arm's object, and building the arm at its own shape put
+  // `of` at +16 while the reader of `Shape` read +64. A use that names a union
+  // builds the object at the union's layout, cleared, so the fields the arm did
+  // not write are the zero the source reads.
+  const output = await agreesWithNode([
+    "type Shape =",
+    "  | { k: `circle`; radius: number; ox: number; oy: number; name: string; tag: string; extra: string; meta: string }",
+    "  | { k: `square`; of: number; digits: number };",
+    "type Stmt = { k: `print`; shape: Shape } | { k: `skip` };",
+    "function area(shape: Shape): number {",
+    "  switch (shape.k) {",
+    "    case `square`: return shape.of + shape.digits;",
+    "    case `circle`: return shape.radius;",
+    "  }",
+    "}",
+    "function run(stmt: Stmt): number {",
+    "  if (stmt.k === `print`) return area(stmt.shape);",
+    "  return 0;",
+    "}",
+    "function demo(): number {",
+    "  return run({ k: `print`, shape: { k: `square`, of: 7, digits: 2 } });",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "9");
+});
+
 test("a union of a class and a bigint is a value typeof names at run time", async () => {
   // The class arm is a pointer and the bigint is four limbs, so the two are
   // held as the dynamic value. The boxed bigint keeps the kind `typeof`

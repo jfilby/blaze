@@ -2149,14 +2149,30 @@ class FunctionEmitter {
     return found === undefined ? null : parseType(fieldOf(found,"type"));
   }
 
-  private buildObject(value: SemanticValue & { k: "newObject" }): string {
+  /**
+   * An object literal, at the layout it was written in or at the layout a use
+   * declares.
+   *
+   * A literal is laid out at the shape its own fields write. A value of a
+   * tagged union is read at the union's layout, whose field order is the whole
+   * union's, so the two are not the same struct even when the fields are a
+   * subset: `of` sat at +16 in a literal and +64 in the union it was read at,
+   * and the reader took the bytes after the object for the field. A use that
+   * names a layout every field of the literal fits in is built at that layout
+   * instead, cleared, so a field the arm does not write is the zero the source
+   * reads.
+   */
+  private buildObject(value: SemanticValue & { k: "newObject" }, target?: string): string {
+    const literal = String(fieldOf(value,"layout"));
+    const layoutName = target === undefined ? literal : target;
+    const converted = layoutName !== literal;
     const name = this.temporary("blaze_object");
     const written = (fieldOf(value,"fields") as { name: string; value: SemanticValue; }[]).map((field) => {
       // A field is read at the type its layout declares. A dynamic value stored
       // into a text or number field must cross the same conversion a call
       // argument crosses; lowering it with no expected type left the handle's
       // double in a `const char*` or numeric field.
-      const declared = this.declaredField(fieldOf(value,"layout"), fieldOf(field,"name"));
+      const declared = this.declaredField(layoutName, fieldOf(field,"name"));
       const expr = this.expression(fieldOf(field,"value"), declared, 0, true);
       // A field that holds no value starts as nothing, and nothing is written
       // the way the field reads it: a number is zero and a pointer is null.
@@ -2169,28 +2185,47 @@ class FunctionEmitter {
       const assigned = expr === "NULL" ? (pointer ? "NULL" : "0.0") : expr;
       return `((${name})->${cMemberName(fieldOf(field,"name"))} = ${assigned});`;
     });
-    const size = `sizeof(struct ${fieldOf(value,"layout")})`;
-    const allocation = this.writesEveryField(value)
+    const size = `sizeof(struct ${layoutName})`;
+    const allocation = !converted && this.writesEveryField(value)
       ? `${RUNTIME_NAME}_allocate_uninitialized(${size})`
-      : `${RUNTIME_NAME}_object_new(${size}, _Alignof(struct ${fieldOf(value,"layout")}))`;
-    // The descriptor names only the fields the literal actually wrote, in
-    // source order, with the offset and type the layout gives each one. Optional
-    // fields padded with zero for layout compatibility are not source keys.
-    // Each piece is a literal of its own so the NUL that ends it cannot take the
-    // first digit of the offset into an octal escape.
-    const layout = fieldOf(this.fn,"objects")[fieldOf(value,"layout")];
-    const layoutFields = layout === undefined
+      : `${RUNTIME_NAME}_object_new(${size}, _Alignof(struct ${layoutName}))`;
+    // The descriptor names the fields the literal wrote, in source order, with
+    // the offset and type the layout gives each one. A field the literal did
+    // not write is absent to a dynamic reader and the zero the cleared block
+    // holds to a static one, whichever layout the object was built at.
+    // Optional fields padded with zero for layout compatibility are not source
+    // keys. Each piece is a literal of its own so the NUL that ends it cannot
+    // take the first digit of the offset into an octal escape.
+    const layout = fieldOf(this.fn,"objects")[layoutName] as { fields: { name: string; type: string; offset: number }[] } | undefined;
+    const described = layout === undefined
       ? []
-      : fieldOf(layout,"fields") as { name: string; type: string; offset: number; }[];
+      : (fieldOf(value,"fields") as { name: string; value: SemanticValue }[])
+          .map((field) => layout.fields.find((entry) => String(fieldOf(entry,"name")) === String(fieldOf(field,"name"))))
+          .filter((field): field is { name: string; type: string; offset: number } => field !== undefined);
     const fields = layout === undefined
       ? ""
-      : `${(fieldOf(value,"fields") as { name: string; value: SemanticValue }[])
-          .map((field) => layoutFields.find((entry) => String(fieldOf(entry,"name")) === String(fieldOf(field,"name"))))
-          .filter((field): field is { name: string; type: string; offset: number } => field !== undefined)
+      : `${described
           .map((field) => `${cStringLiteral(String(fieldOf(field,"name")))} "\\000" ${cStringLiteral(String(fieldOf(field,"offset")))} "\\000" ${cStringLiteral(String(fieldOf(field,"type")))} "\\000"`)
           .join(" ")} "\\000"`;
     const describe = layout === undefined ? "" : ` ${RUNTIME_NAME}_object_describe(${name}, ${fields});`;
-    return `({ struct ${fieldOf(value,"layout")}* ${name} = (struct ${fieldOf(value,"layout")}*)${allocation};${describe} ${written.join(" ")} ${name}; })`;
+    return `({ struct ${layoutName}* ${name} = (struct ${layoutName}*)${allocation};${describe} ${written.join(" ")} ${name}; })`;
+  }
+
+  /**
+   * The declared layout a literal is built at, where a use names one whose
+   * fields the literal all writes.
+   */
+  private objectTarget(value: SemanticValue & { k: "newObject" }, as: SemanticType | null): string | null {
+    if (as === null || String(fieldOf(as,"kind")) !== "ref") return null;
+    const target = fieldOf(as,"name") as string | undefined;
+    if (target === undefined || target === String(fieldOf(value,"layout"))) return null;
+    const layout = fieldOf(this.fn,"objects")[target] as { fields: { name: string }[] } | undefined;
+    if (layout === undefined) return null;
+    const names = new Set(layout.fields.map((field) => String(fieldOf(field,"name"))));
+    for (const field of fieldOf(value,"fields") as { name: string }[]) {
+      if (!names.has(String(fieldOf(field,"name")))) return null;
+    }
+    return target;
   }
 
   /**
@@ -2242,6 +2277,10 @@ class FunctionEmitter {
   /** A value read as the type a use fixes it at. */
   private expression(value: SemanticValue, as: SemanticType | null, depth: number, preserveFieldAbsence = false): string {
     if (String(fieldOf(value,"k")) === "select") return this.selectExpression(value as SemanticValue & { k: "select" }, as, depth);
+    if (String(fieldOf(value,"k")) === "newObject") {
+      const target = this.objectTarget(value as SemanticValue & { k: "newObject" }, as);
+      if (target !== null) return this.buildObject(value as SemanticValue & { k: "newObject" }, target);
+    }
     let written = this.raw(value, depth);
     // A block service states the element type of the block it answers, but
     // the C it returns is the pointer the runtime allocated: a text block is
@@ -2722,11 +2761,15 @@ class FunctionEmitter {
           }
           return `({ ${wide} ${out}; ${RUNTIME_NAME}_u256_from_u64(&${out}, (uint64_t)(((struct ${layout}*)(uintptr_t)(${object}))->${member})); ${out}; })`;
         }
-        // A named reference is the pointer it names. The field may have been
-        // written through a dynamic layout, which carries the registry handle
-        // instead: the bridge answers the pointer for a record handle and the
-        // word itself for a pointer, so the read is the same field either way.
-        if (String(fieldOf(read,"kind")) === "ref" && fieldOf(read,"of") === null && fieldOf(read,"name") !== undefined) {
+        // A named reference is the pointer it names. A field the layout leaves
+        // unshaped may have been written through a dynamic layout, which
+        // carries the registry handle instead: the bridge answers the pointer
+        // for a record handle and the word itself for a pointer. A field the
+        // layout shapes as a reference already holds that pointer, and reading
+        // its bits as a handle named no record at all.
+        const declaredDynamic = declared === null ||
+          (String(fieldOf(declared,"kind")) === "ref" && fieldOf(declared,"of") === null && fieldOf(declared,"name") === undefined);
+        if (declaredDynamic && String(fieldOf(read,"kind")) === "ref" && fieldOf(read,"of") === null && fieldOf(read,"name") !== undefined) {
           const word = this.temporary("blaze_ref_word");
           return `({ double ${word}; memcpy(&${word}, &((struct ${layout}*)(uintptr_t)(${object}))->${member}, sizeof ${word}); (${declaredType(read)})(uintptr_t)${RUNTIME_NAME}_pointer_or_handle(${word}); })`;
         }
