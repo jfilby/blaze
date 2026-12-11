@@ -6043,7 +6043,10 @@ class TypeScriptParser {
           continue;
         }
         const name = `__default${index}`;
-        statements[statements.length] = { kind: "declare", name, type: null, init: fieldOf(param, "default") as Expression, line: fnLine };
+        // The default is read at the parameter's type: an optional parameter's
+        // default is the absent value, and a local read at no type is the
+        // dynamic null whose text is "null" rather than the absent text.
+        statements[statements.length] = { kind: "declare", name, type: fieldOf(param, "type") as TypeExpr, init: fieldOf(param, "default") as Expression, line: fnLine };
         args[args.length] = { k: "ident", name };
       }
       statements[statements.length] = { kind: "result", value: { k: "call", name: fnName, args }, line: fnLine };
@@ -8138,8 +8141,7 @@ class TypeScriptParser {
         // pattern writes is read out of it where the body starts.
         const pattern = this.readParameterPattern();
         if (pattern !== null) {
-          const read = this.accept("?");
-          void read;
+          const optionalPattern = this.accept("?");
           let patternType: TypeExpr = ANY_TYPE;
           let patternShape: ResolvedType | null = null;
           if (this.accept(":")) {
@@ -8148,7 +8150,7 @@ class TypeScriptParser {
           }
           const fallbackPattern = this.accept("=")
             ? this.readAt(patternType, () => this.readExpression(), patternShape)
-            : undefined;
+            : optionalPattern ? { k: "null" as const } : undefined;
           const temp = `__param${this.destructureCount++}`;
           params.push({
             name: temp,
@@ -8184,7 +8186,7 @@ class TypeScriptParser {
         // says the call may leave the parameter out, and a value model with no
         // absent value cannot yet say what it holds then: the annotation is
         // erased and the parameter is the type it was declared.
-        this.accept("?");
+        const optional = this.accept("?");
         let mapped: TypeExpr | null = null;
         let functionType: FunctionType | null = null;
         let collectionType: CollectionValue | null = null;
@@ -8203,7 +8205,7 @@ class TypeScriptParser {
         }
         const fallback = this.accept("=")
           ? this.readAt(mapped, () => this.readExpression(), shape)
-          : undefined;
+          : optional ? { k: "null" as const } : undefined;
         if (mapped === null) {
           if (fallback !== undefined) {
             mapped = defaultParameterType(fallback);

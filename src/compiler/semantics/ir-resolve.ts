@@ -2219,7 +2219,7 @@ class ProgramResolver {
           kind: "declare",
           mutable: false,
           name: held,
-          type: null,
+          type: fieldOf(param, "type") as string | null,
           value: fieldOf(param, "default") as ProgramValue,
           line: Number(fieldOf(statement, "line")),
         });

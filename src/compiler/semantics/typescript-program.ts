@@ -1405,8 +1405,9 @@ class ProgramParser {
         // `x?: T` says the call may leave the parameter out. A program has no
         // absent value of its own, so the `?` states nothing the program reads:
         // the parameter is the type it was declared, and a call that omits it
-        // is the shorter arity a default names.
-        this.accept("?");
+        // is the shorter arity a default names. The default is the program's
+        // null, so the wrapper passes the absence the full function reads.
+        const optional = this.accept("?");
         if (this.accept(":")) {
           const annotation = this.peek();
           if (annotation.kind === "ident" && classTableHas(this.classTable, fieldOf(annotation, "text"))) held = annotation.text;
@@ -1418,7 +1419,8 @@ class ProgramParser {
         // A default is what a shorter arity hands over, and the parameter is
         // still one the function reads.
         const fallback = this.accept("=") ? this.value() : undefined;
-        params.push({ name: parameter, type, ...(fallback === undefined ? {} : { default: fallback }) });
+        const omitted = fallback ?? (optional ? { k: "null" as const } : undefined);
+        params.push({ name: parameter, type, ...(omitted === undefined ? {} : { default: omitted }) });
         if (!this.accept(",")) break;
       }
     }

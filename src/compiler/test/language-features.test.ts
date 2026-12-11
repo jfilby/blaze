@@ -394,6 +394,21 @@ test("a default parameter makes a function callable at the shorter arity", () =>
   assert.equal(functions["scale"]?.function.params[1]?.type, "f64");
 });
 
+test("an optional parameter makes a function callable at the shorter arity", async () => {
+  // `detail?: string` states the call may leave the parameter out, and the
+  // shorter arity hands the absence the body reads. Erasing the `?` made the
+  // call look like a call of the full function with one argument.
+  const output = await agreesWithNode([
+    "function label(message: string, detail?: string): string {",
+    "  return detail === undefined ? message : `${message}: ${detail}`;",
+    "}",
+    "console.log(label(\"one\"));",
+    "console.log(label(\"two\", \"more\"));",
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "one\ntwo: more");
+});
+
 test("a function that states no result is typed by the returns it has", () => {
   // A return over two `u256` names is a `u256`, which is what lets `invert`
   // answer a wide number without the source writing the annotation.
