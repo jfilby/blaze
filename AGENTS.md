@@ -104,3 +104,14 @@ regressions. But don't duplicate tests.
 
 If confidence is high you can make between 5 and 10 changes before running all
 tests.
+
+
+## Approach for working on Self-building
+
+1. Put in fixes for all known issues listed in this file, but do it
+sequentially, so that tests can run for each fix independently.
+
+2. When tests pass for all fixes run the self-build.
+
+The reason for this approach is that self-builds take a long time to run, and
+needs to be worth it.
