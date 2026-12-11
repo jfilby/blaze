@@ -913,8 +913,9 @@ test("a throw is the program ending where the source raises it", async () => {
 
 test("a raised error reports the message it was constructed with", async () => {
   // The message is the text the runtime reports, not the source text of the
-  // constructor call. `Error` names it as its first argument; a class of it
-  // names it as the constructor parameter called `message`, wherever that is.
+  // constructor call. Every built-in error names it as its first argument; a
+  // class of one names it as the constructor parameter called `message`,
+  // wherever that is.
   const base = await build([
     "function fail(): number {",
     "  throw new Error(`plain ${2}`);",
@@ -926,6 +927,18 @@ test("a raised error reports the message it was constructed with", async () => {
   assert.equal(raised.code, 2);
   assert.match(raised.stderr, /plain 2/);
   assert.doesNotMatch(raised.stderr, /new Error/);
+
+  const builtin = await build([
+    "function fail(): number {",
+    "  throw new TypeError(`bad ${3}`);",
+    "}",
+    "fail();",
+    "",
+  ].join("\n"), "c", {}, false);
+  const typed = run(builtin.binary, [], { timeoutMs: 60_000 });
+  assert.equal(typed.code, 2);
+  assert.match(typed.stderr, /bad 3/);
+  assert.doesNotMatch(typed.stderr, /new TypeError/);
 
   const shaped = await build([
     "class CompilerError extends Error {",

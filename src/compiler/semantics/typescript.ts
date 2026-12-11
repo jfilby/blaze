@@ -9903,14 +9903,23 @@ class TypeScriptParser {
    * is, and the lowering raises the `message` field that call writes.
    */
   private readThrowValue(): Expression {
-    if (this.at("new") && this.peek(1).kind === "ident" && this.peek(1).text === "Error") {
-      this.next();
-      this.next();
-      if (this.at("<")) this.skipTypeParameters();
-      const args = this.readCallArguments();
-      return args.length === 0
-        ? { k: "text", parts: [{ k: "text", value: "an error was raised" }] }
-        : args[0] as Expression;
+    if (this.at("new") && this.peek(1).kind === "ident") {
+      const name = this.peek(1).text;
+      // The built-in errors are values a program cannot allocate, and the
+      // message is the argument each of them names: the first for every one
+      // but AggregateError, whose errors come first.
+      const messageAt = name === "AggregateError" ? 1
+        : ["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError"].includes(name) ? 0
+        : -1;
+      if (messageAt >= 0) {
+        this.next();
+        this.next();
+        if (this.at("<")) this.skipTypeParameters();
+        const args = this.readCallArguments();
+        return args.length > messageAt
+          ? args[messageAt] as Expression
+          : { k: "text", parts: [{ k: "text", value: "an error was raised" }] };
+      }
     }
     return this.readSequence();
   }
