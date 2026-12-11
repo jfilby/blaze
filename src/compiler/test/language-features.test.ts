@@ -911,6 +911,40 @@ test("a throw is the program ending where the source raises it", async () => {
   assert.equal(output.trim(), "5");
 });
 
+test("a raised error reports the message it was constructed with", async () => {
+  // The message is the text the runtime reports, not the source text of the
+  // constructor call. `Error` names it as its first argument; a class of it
+  // names it as the constructor parameter called `message`, wherever that is.
+  const base = await build([
+    "function fail(): number {",
+    "  throw new Error(`plain ${2}`);",
+    "}",
+    "fail();",
+    "",
+  ].join("\n"), "c", {}, false);
+  const raised = run(base.binary, [], { timeoutMs: 60_000 });
+  assert.equal(raised.code, 2);
+  assert.match(raised.stderr, /plain 2/);
+  assert.doesNotMatch(raised.stderr, /new Error/);
+
+  const shaped = await build([
+    "class CompilerError extends Error {",
+    "  constructor(public readonly category: string, public readonly stage: string, public readonly message: string) {",
+    "    super(message);",
+    "  }",
+    "}",
+    "function fail(): number {",
+    "  throw new CompilerError(`InputError`, `ir`, `has no function called ${7}`);",
+    "}",
+    "fail();",
+    "",
+  ].join("\n"), "c", {}, false);
+  const named = run(shaped.binary, [], { timeoutMs: 60_000 });
+  assert.equal(named.code, 2);
+  assert.match(named.stderr, /has no function called 7/);
+  assert.doesNotMatch(named.stderr, /new CompilerError|InputError/);
+});
+
 test("a quoted string is the text it holds, and BigInt reads the digits", async () => {
   // `BigInt('0x...')` is the value the digits name, and a quote is the text
   // it was written with whichever quote the source used.

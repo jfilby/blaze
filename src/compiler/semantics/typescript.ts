@@ -9840,12 +9840,7 @@ class TypeScriptParser {
       // An error is a value the source raises; the program ends where it is
       // raised, and the text it was raised with is what the program reports.
       this.next();
-      const message = this.skipStatementTail();
-      return {
-        kind: "throw",
-        value: { k: "text", parts: [{ k: "text", value: message === "" ? "an error was raised" : message }] },
-        line: token.line,
-      };
+      return { kind: "throw", value: this.readThrowValue(), line: token.line };
     }
 
     // `await f();` is a statement the body runs and does not keep the answer
@@ -9898,10 +9893,31 @@ class TypeScriptParser {
   }
 
   /**
+   * The value a throw raises.
+   *
+   * `throw new Error(message)` ends the program, and the text the runtime
+   * reports is the message. `Error` is a value a program cannot allocate, so
+   * its one message argument is read where it was written; the object is not
+   * built for a field nothing observes. Any other thrown value is the value
+   * the source wrote: an error class's constructor call is read as the call it
+   * is, and the lowering raises the `message` field that call writes.
+   */
+  private readThrowValue(): Expression {
+    if (this.at("new") && this.peek(1).kind === "ident" && this.peek(1).text === "Error") {
+      this.next();
+      this.next();
+      if (this.at("<")) this.skipTypeParameters();
+      const args = this.readCallArguments();
+      return args.length === 0
+        ? { k: "text", parts: [{ k: "text", value: "an error was raised" }] }
+        : args[0] as Expression;
+    }
+    return this.readSequence();
+  }
+
+  /**
    * Reads to the end of the statement the parser is in, answering the text it
-   * carried. `throw new Error(...)` is the end of the program, and the text is
-   * what the runtime reports; the value is not constructed because nothing
-   * observes the object.
+   * carried. It is what a refused statement skips, not what a throw raises.
    */
   private skipStatementTail(): string {
     const text: string[] = [];

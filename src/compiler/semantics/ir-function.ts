@@ -962,7 +962,7 @@ class FunctionBody {
         // An error the source raises ends the program: a finally runs before
         // the block leaves, and what follows it is not code anything reaches.
         const written = this.typed(fieldOfValue(statement, "value") as Expression, null, Number(fieldOfValue(statement, "line"))).value;
-        const message = isText(written.type) ? written : { k: "toText" as const, type: TEXT, of: written, digits: null };
+        const message = this.raisedText(written);
         this.finallysWritten();
         this.write({ k: "raise", message, line: Number(fieldOfValue(statement, "line")) });
         this.finish({ k: "unreachable" });
@@ -1428,6 +1428,28 @@ class FunctionBody {
   /* ---------------------------------------------------------------------- */
   /* Values                                                                 */
   /* ---------------------------------------------------------------------- */
+
+  /**
+   * The text a raised value reports.
+   *
+   * An error class names the message among its constructor parameters and
+   * keeps it as a field of the object the call answers. Raising the call's
+   * `message` reads the text the constructor wrote; a value the source threw
+   * itself is the text it is, or the text its own value is written as.
+   */
+  private raisedText(value: SemanticValue): SemanticValue {
+    if (value.k === "call" && fieldOfValue(value.call, "through") == null) {
+      const returns = fieldOfValue(value.call, "returns") as SemanticType;
+      const name = String(fieldOfValue(returns, "kind")) === "ref" ? fieldOfValue(returns, "name") as string | undefined : undefined;
+      const layout = name === undefined ? undefined : this.objects[name];
+      const keepsMessage = layout !== undefined &&
+        (fieldOfValue(layout, "fields") as readonly { name: string }[]).some((field) => String(fieldOfValue(field, "name")) === "message");
+      if (name !== undefined && keepsMessage) {
+        return { k: "loadField", type: TEXT, object: value, layout: name, field: "message" };
+      }
+    }
+    return isText(value.type) ? value : { k: "toText", type: TEXT, of: value, digits: null };
+  }
 
   private typed(expression: Expression, expect: Inferred | null, line: number): Typed {
     switch (expression.k) {

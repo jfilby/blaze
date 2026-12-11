@@ -429,6 +429,7 @@ class BodyTypes {
         return;
       case "update":
         return;
+      case "throw":
       case "print":
       case "expression":
         this.expression(fieldOf(statement,"value"));
