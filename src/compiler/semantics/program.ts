@@ -436,6 +436,7 @@ function qualifySymbols(
     else group.push(one);
   }
   const taken = new Set(functions.map((one) => symbolOf(fieldOf(one, "contract") as FunctionContract)));
+  const qualified = new Map<string, string>();
   for (const [symbol, groupValue] of bySymbol) {
     const group = groupValue as unknown[];
     if (group.length < 2) continue;
@@ -445,7 +446,35 @@ function qualifySymbols(
       taken.add(unique);
       const signature = fieldOf(fieldOf(one, "contract") as FunctionContract, "function") as Record<string, unknown>;
       signature["symbol"] = unique;
+      qualified.set(`${String(fieldOf(one, "path"))}\u0000${String(fieldOf(one, "name"))}`, unique);
     }
+  }
+  // A shorter arity is a function of the same family as the function it
+  // wraps, and a call names it by the base's symbol with the arity after it.
+  // A base whose symbol was made unique carries its wrappers with it, even
+  // when the wrapper's own name is unique: `hostError__2` was left bare while
+  // its base became `runtime_nim_ts__hostError`, and the call looked for a
+  // `runtime_nim_ts__hostError__2` that no unit defined.
+  for (const one of functions) {
+    const signature = fieldOf(fieldOf(one, "contract") as FunctionContract, "function") as Record<string, unknown>;
+    if (signature["symbol"] !== one.name) continue;
+    let bestBase = "";
+    let bestSymbol = "";
+    for (const [key, symbol] of qualified) {
+      const split = key.indexOf("\u0000");
+      const path = key.slice(0, split);
+      const base = key.slice(split + 1);
+      if (path !== String(fieldOf(one, "path")) || base.length <= bestBase.length) continue;
+      if (one.name.startsWith(`${base}__`) && /^\d+$/.test(one.name.slice(base.length + 2))) {
+        bestBase = base;
+        bestSymbol = symbol;
+      }
+    }
+    if (bestBase === "") continue;
+    const symbol = `${bestSymbol}__${one.name.slice(bestBase.length + 2)}`;
+    if (taken.has(symbol)) continue;
+    taken.add(symbol);
+    signature["symbol"] = symbol;
   }
   for (const record of records) {
     const recordPath = String(fieldOf(record, "path"));

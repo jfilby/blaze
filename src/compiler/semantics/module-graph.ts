@@ -1269,7 +1269,14 @@ function callNamesIn(node: unknown, names: Set<string>, seen: Set<object> = new 
   if (seen.has(node)) return;
   seen.add(node);
   const record = node as Record<string, unknown>;
-  if (record.k === "call" && typeof record.name === "string") names.add(record.name);
+  if (record.k === "call" && typeof record.name === "string") {
+    names.add(record.name);
+    // A call with fewer arguments than the function declares names the
+    // shorter arity the source's optional or default parameters make. That
+    // arity is a function of its own, and a private one is reached only
+    // through the call written this way.
+    if (Array.isArray(record.args)) names.add(`${record.name}__${record.args.length}`);
+  }
   if (record.k === "call" && typeof record.function === "string") names.add(record.function);
   if (record.kind === "invoke" && typeof record.function === "string") names.add(record.function);
   for (const value of Object.values(record)) callNamesIn(value, names, seen);
