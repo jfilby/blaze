@@ -4271,11 +4271,16 @@ class ProgramResolver {
   }
 
   private parts(parts: readonly ProgramText[], line: number): DraftTextPart[] {
-    return parts.map((part) =>
-      part.k === "text"
-        ? { k: "text" as const, value: part.value }
-        : { k: "value" as const, value: this.value(part.value, null, line) },
-    );
+    // The parts are built into a slice of the named record rather than by
+    // `map`, whose helper answers a list of dynamic words: the words were the
+    // handles the part records were boxed into, and a reader of the slice took
+    // each handle for the record it names.
+    const made: DraftTextPart[] = [];
+    for (const part of parts) {
+      if (part.k === "text") made.push({ k: "text", value: part.value });
+      else made.push({ k: "value", value: this.value(part.value, null, line) });
+    }
+    return made;
   }
 
   private unary(value: ProgramValue & { k: "unary" }, line: number): DraftValue {
