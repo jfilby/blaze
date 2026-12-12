@@ -1064,3 +1064,18 @@ there:
 
 The next stage-1 build tests the five smoke programs end to end.
 
+## Status at `81bf47f`
+
+The compiler's own runtime source was the next native-only text fault: the
+generated `blaze_rt.c` was spliced at a quote, so `blaze_rt_field_lays_texts`
+ended inside a C string and the runtime did not build. A semantic text part's
+literal was a dynamic word in the one field the value arm also used; a native
+reader took the boxed text for the pointer it is not. The literal now has its
+own `text` field and the interpolated value its own `value` field, and every
+backend, the printer and the parser read the arm they name. The IR text form is
+unchanged. 398 focused tests across the C, machine and wasm backends, the
+optimizer, repair, liveness and the program driver pass.
+
+The next stage-1 build tests the five smoke programs end to end; the stage-2
+attempt follows a green set.
+
