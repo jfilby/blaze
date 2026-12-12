@@ -1076,6 +1076,12 @@ backend, the printer and the parser read the arm they name. The IR text form is
 unchanged. 398 focused tests across the C, machine and wasm backends, the
 optimizer, repair, liveness and the program driver pass.
 
+At `f1d8e4e` the value arm's field is `of` rather than `value`. The value
+field shared the `{ k, value }` shape with the Python frontend's text part, and
+the layout pass merged them: a Python text value was typed as a semantic value
+and the host C compiler refused the Python closure. The frontend text parts
+keep `value`; the semantic IR states `text` and `of`. 398 focused tests pass.
+
 The next stage-1 build tests the five smoke programs end to end; the stage-2
 attempt follows a green set.
 
