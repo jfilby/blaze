@@ -3303,21 +3303,36 @@ class FunctionBody {
       const objects = fieldOfValue(this, "objects") as Record<string, ObjectLayout>;
       for (const [name, layout] of Object.entries(objects)) {
         if (!this.sameNames(this.fieldNames(fieldOfValue(layout, "fields") as readonly { name: string }[]), literalNames)) continue;
+        // The same names are not the same object: a shape the pass folded is
+        // one whose fields the layout holds at their types. A layout with the
+        // names and another field type is another object, and a literal that
+        // wrote this one would be read through the wrong field.
+        if (!holdsShape(shape, layout as Parameters<typeof holdsShape>[1])) continue;
         this.layouts.set(key, name);
         return name;
       }
       // A body that writes more fields into the object after the literal wrote
-      // it has a layout the literal only starts: the fields the literal wrote
-      // are the first fields of that layout, at the offsets the literal wrote
-      // them at. The literal is that object and the writes go into the rest.
+      // it has a layout the literal only starts: the layout holds every field
+      // the literal wrote, at the type the literal wrote it, and the writes go
+      // into the rest. The layout's fields are ordered by how often the
+      // program reads them, so the literal's fields need not be its first
+      // fields; what says the object is that it holds them.
       for (const [name, layout] of Object.entries(objects)) {
         const held = this.fieldNames(fieldOfValue(layout, "fields") as readonly { name: string }[]);
         if (held.length < literalNames.length) continue;
-        let prefix = true;
-        for (let at = 0; at < literalNames.length; at += 1) {
-          if (held[at] !== literalNames[at]) prefix = false;
+        let contains = true;
+        for (const literalName of literalNames) if (!held.includes(literalName)) contains = false;
+        if (!contains) continue;
+        const layoutFields = fieldOfValue(layout, "fields") as readonly { name: string; type: string }[];
+        let holdsFields = true;
+        for (const field of shapeFields) {
+          const declared = layoutFields.find((one) => one.name === String(fieldOfValue(field, "name")));
+          if (declared === undefined || !holds(String(fieldOfValue(declared, "type")), fieldOfValue(field, "value") as Inferred)) {
+            holdsFields = false;
+            break;
+          }
         }
-        if (!prefix) continue;
+        if (!holdsFields) continue;
         this.layouts.set(key, name);
         return name;
       }
@@ -3913,6 +3928,9 @@ function holds(declared: string, use: Inferred): boolean {
   // reference whatever the source wrote it as.
   if (String(fieldOfValue(use, "kind")) === "object") return isReference(parseType(declared));
   const type = parseType(declared);
+  // An unshaped reference is the dynamic word: a text, a number, a truth or
+  // an object is the value it holds, so any of them is written into it.
+  if (type.kind === "ref" && type.of === null && type.name === undefined) return true;
   // A string is stored as the number a string is stored as, so a text field is
   // a field a number may be written into, and a string may be written into it
   // as well.
@@ -3927,7 +3945,13 @@ function holds(declared: string, use: Inferred): boolean {
   if (useType.kind === "ref" && useType.of === null && useType.name === undefined) return true;
   const arrayed = (one: SemanticType): one is Extract<SemanticType, { kind: "array" | "slice" | "ptr" }> =>
     one.kind === "array" || one.kind === "slice" || one.kind === "ptr";
-  if (arrayed(type) && arrayed(useType)) return typeEquals(type.of, useType.of);
+  if (arrayed(type) && arrayed(useType)) {
+    // A list of dynamic elements holds any list: the element the layout says
+    // nothing about is the one a named element is written into.
+    const dynamic = (one: SemanticType): boolean => one.kind === "ref" && one.of === null && one.name === undefined;
+    if (dynamic(type.of) || dynamic(useType.of)) return true;
+    return typeEquals(type.of, useType.of);
+  }
   return type.kind === useType.kind;
 }
 
