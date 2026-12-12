@@ -2732,13 +2732,13 @@ class Body {
     for (const part of parts) {
       if (!started) {
         if (String(fieldOf(part, "k")) === "text") this.i32Addr(this.poolText(String(fieldOf(part, "text"))));
-        else this.asText(fieldOf(part, "value") as SemanticValue, null, false);
+        else this.asText(fieldOf(part, "of") as SemanticValue, null, false);
         started = true;
         continue;
       }
       this.localAt(answer);
       if (String(fieldOf(part, "k")) === "text") this.i32Addr(this.poolText(String(fieldOf(part, "text"))));
-      else this.asText(fieldOf(part, "value") as SemanticValue, null, false);
+      else this.asText(fieldOf(part, "of") as SemanticValue, null, false);
       this.callService("blaze_rt_string_append");
     }
     if (!started) this.i32Addr(this.poolText(""));
@@ -2837,11 +2837,11 @@ class Body {
       if (!allText) {
         for (const part of parts) {
           if (String(fieldOf(part, "k")) === "text") {
-            this.i32Addr(this.poolText(String(fieldOf(part, "value"))));
+            this.i32Addr(this.poolText(String(fieldOf(part, "of"))));
             this.callService("blaze_rt_print_text");
             continue;
           }
-          this.asText(fieldOf(part, "value") as SemanticValue, null);
+          this.asText(fieldOf(part, "of") as SemanticValue, null);
           this.callService("blaze_rt_print_text");
         }
         return;

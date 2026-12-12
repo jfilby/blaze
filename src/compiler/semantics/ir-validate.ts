@@ -1495,8 +1495,8 @@ function valueTypeProblemsDeep(prefix: string, value: SemanticValue, context: Co
       for (const one of valueTypeProblemsDeep(prefix, fieldOf(value, "object") as SemanticValue, context)) problems.push(one);
       return problems;
     case "text":
-      for (const part of fieldOf(value, "parts") as readonly { k: string; value: SemanticValue }[]) {
-        if (part.k === "value") for (const one of valueTypeProblemsDeep(prefix, part.value, context)) problems.push(one);
+      for (const part of fieldOf(value, "parts") as readonly { k: string; of?: SemanticValue }[]) {
+        if (part.k === "value") for (const one of valueTypeProblemsDeep(prefix, part.of as SemanticValue, context)) problems.push(one);
       }
       return problems;
     case "buffer": {
@@ -2349,8 +2349,8 @@ function checkNameValue(problems: string[], prefix: string, value: SemanticValue
       return;
     }
     case "text": {
-      for (const part of fieldOf(value, "parts") as readonly { k: string; value: SemanticValue }[]) {
-        if (part.k === "value") checkNameValue(problems, prefix, part.value);
+      for (const part of fieldOf(value, "parts") as readonly { k: string; of?: SemanticValue }[]) {
+        if (part.k === "value") checkNameValue(problems, prefix, part.of as SemanticValue);
       }
       return;
     }

@@ -473,7 +473,7 @@ test("a value the IR calls is run once, whichever form writes it down", async ()
     {
       name: "an interpolated part",
       returns: TEXT,
-      value: { k: "text", type: TEXT, parts: [{ k: "text", text: "n=" }, { k: "value", value: counted() }] },
+      value: { k: "text", type: TEXT, parts: [{ k: "text", text: "n=" }, { k: "value", of: counted() }] },
     },
     {
       name: "an arm that decides",
@@ -1500,7 +1500,7 @@ test("text is written, measured, joined and compared by what it says", async () 
       { k: "printText", line: 1, value: literal("value ") },
       { k: "printNumber", line: 2, value: local("v"), bigint: false },
       { k: "printNewline", line: 3 },
-      { k: "printText", line: 4, value: { k: "text", type: TEXT, parts: [{ k: "text", text: "n=" }, { k: "value", value: local("v") }] } },
+      { k: "printText", line: 4, value: { k: "text", type: TEXT, parts: [{ k: "text", text: "n=" }, { k: "value", of: local("v") }] } },
       { k: "printNewline", line: 5 },
       { k: "printText", line: 6, value: { k: "toText", digits: null, type: TEXT, of: { k: "nothing", type: PTR } } },
       { k: "printNewline", line: 7 },
@@ -4651,7 +4651,7 @@ test("a wide number written in base sixteen keeps the digits the source asked fo
   // source's own `toString(16)` writes.
   const text = (value: SemanticValue): SemanticValue => ({
     k: "text", type: TEXT,
-    parts: [{ k: "value", value: { k: "toText", type: TEXT, of: value, digits: -1 } }],
+    parts: [{ k: "value", of: { k: "toText", type: TEXT, of: value, digits: -1 } }],
   });
   const fn = subject(TEXT, handsBack(text(local("x", U256))), [WIDE_PARAMS[0] as SemanticSlot]);
   assert.equal(
@@ -4665,7 +4665,7 @@ test("a whole number narrowed to a machine word is written in base sixteen too",
   // with: the word is the low limb and the three above it are nothing.
   const text = (value: SemanticValue): SemanticValue => ({
     k: "text", type: TEXT,
-    parts: [{ k: "value", value: { k: "toText", type: TEXT, of: value, digits: -1 } }],
+    parts: [{ k: "value", of: { k: "toText", type: TEXT, of: value, digits: -1 } }],
   });
   const fn = subject(TEXT, handsBack(text(local("v", I64))), [{ kind: "value", name: "v", mutable: false, type: I64 }]);
   assert.equal(await lowered(fn, (name) => `printf("%s", ${name}(255));`), "ff");

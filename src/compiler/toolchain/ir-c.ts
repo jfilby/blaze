@@ -3653,8 +3653,8 @@ class FunctionEmitter {
         k: "text",
         type: TEXT,
         parts: [
-          { k: "value", value: left },
-          { k: "value", value: right },
+          { k: "value", of: left },
+          { k: "value", of: right },
         ],
       },
       depth,
@@ -3711,7 +3711,7 @@ class FunctionEmitter {
         continue;
       }
       const name = this.temporary("blaze_part");
-      const length = this.asText(fieldOf(part,"value"), depth, name);
+      const length = this.asText(fieldOf(part,"of"), depth, name);
       this.write([`${pad(depth)}${RUNTIME_NAME}_print_text_n(${name}, ${length});`]);
     }
   }
@@ -3741,7 +3741,7 @@ class FunctionEmitter {
     const joined = this.temporary("blaze_text");
     for (const [index, part] of (fieldOf(value,"parts") as SemanticTextPart[]).entries()) {
       if (String(fieldOf(part,"k")) === "text") this.pending.push(`const char* ${parts[index]} = ${cStringLiteral(fieldOf(part,"text"))};`);
-      else this.asText(fieldOf(part,"value"), depth, parts[index]);
+      else this.asText(fieldOf(part,"of"), depth, parts[index]);
     }
     const lines: string[] = [];
     // The first part becomes the string the rest are appended to, and it is

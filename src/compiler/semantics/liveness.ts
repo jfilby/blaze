@@ -588,7 +588,7 @@ class Graph {
         return;
       case "text":
         for (const part of fieldOf(value, "parts") as readonly { readonly k: string; readonly value: SemanticValue }[]) {
-          if (String(fieldOf(part, "k")) === "value") this.value(events, fieldOf(part, "value") as SemanticValue);
+          if (String(fieldOf(part, "k")) === "value") this.value(events, fieldOf(part, "of") as SemanticValue);
         }
         // A text is built by the runtime: the buffer is allocated and every
         // part copied into it by a library call.

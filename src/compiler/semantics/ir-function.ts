@@ -787,7 +787,7 @@ class FunctionBody {
         // the source does not raise.
         let written =
           heldSlot.kind === "text" && !isText(value.type)
-            ? { k: "text" as const, type: TEXT, parts: [{ k: "value" as const, value }] }
+            ? { k: "text" as const, type: TEXT, parts: [{ k: "value" as const, of: value }] }
             : value;
         // A reference written into a number slot is the pointer it carries:
         // `const fields: Record<string, unknown> = {}; fields = aRecord;`
@@ -1684,7 +1684,7 @@ class FunctionBody {
           if (String(fieldOfValue(part, "k")) === "text") {
             parts.push({ k: "text", text: String(fieldOfValue(part, "value")) });
           } else {
-            parts.push({ k: "value", value: this.asText(this.typed(partValue, null, line).value) });
+            parts.push({ k: "value", of: this.asText(this.typed(partValue, null, line).value) });
           }
         }
         return { value: { k: "text", type: TEXT, parts }, inferred: DOUBLE };

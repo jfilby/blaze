@@ -6396,7 +6396,7 @@ class ProgramLowering {
         const made: SemanticTextPart[] = [];
         for (const part of parts) {
           if (part.k === "text") made.push({ k: "text", text: String(part.value) });
-          else made.push({ k: "value", value: this.written(part.value as DraftValue, line) });
+          else made.push({ k: "value", of: this.written(part.value as DraftValue, line) });
         }
         return { k: "text", type: TEXT, parts: made };
       }

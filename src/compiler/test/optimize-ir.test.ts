@@ -1793,7 +1793,7 @@ test("two strings written out are folded into the one string", () => {
     id: "entry", releases: [],
     terminator: {
       k: "return",
-      value: bin("concat", { k: "text", type: TEXT, parts: [{ k: "value", value: paramI("x") }] }, text("!"), TEXT),
+      value: bin("concat", { k: "text", type: TEXT, parts: [{ k: "value", of: paramI("x") }] }, text("!"), TEXT),
     },
     statements: [],
   }, TEXT, [{ kind: "value", name: "x", mutable: false, type: I32 }]));

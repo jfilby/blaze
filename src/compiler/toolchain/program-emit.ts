@@ -1474,7 +1474,7 @@ class ProgramEmitter {
     for (const part of parts) {
       const piece = String(fieldOf(part, "k")) === "text"
         ? String((fieldOf(this.target, "stringLiteral") as (...args: any[]) => any).call(this.target, String(fieldOf(part, "text"))))
-        : this.expression(fieldOf(part, "value") as SemanticValue, fieldOf(fieldOf(part, "value"), "type") as SemanticType);
+        : this.expression(fieldOf(part, "of") as SemanticValue, fieldOf(fieldOf(part, "of"), "type") as SemanticType);
       text = text === null ? piece : String((fieldOf(this.target, "stringConcat") as (...args: any[]) => any).call(this.target, text, piece));
     }
     return text as string;

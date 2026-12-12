@@ -334,7 +334,7 @@ function valueChildren(value: SemanticValue): readonly SemanticValue[] {
   if (value.k === "text") {
     const parts = fieldOf(value, "parts") as readonly { readonly k: string; readonly value: SemanticValue }[];
     const children: SemanticValue[] = [];
-    for (const part of parts) if (String(fieldOf(part, "k")) === "value") children[children.length] = fieldOf(part, "value") as SemanticValue;
+    for (const part of parts) if (String(fieldOf(part, "k")) === "value") children[children.length] = fieldOf(part, "of") as SemanticValue;
     return children;
   }
   if (value.k === "length" || value.k === "toText") return [fieldOf(value, "of") as SemanticValue];
@@ -494,7 +494,7 @@ export function isSafeToCompute(value: SemanticValue): boolean {
     // An interpolated part is read on the same turn the whole is, so a part
     // that reads through an object fails the test the read itself fails.
     for (const part of fieldOf(value, "parts") as readonly { readonly k: string; readonly value: SemanticValue }[]) {
-      if (String(fieldOf(part, "k")) === "value" && !isSafeToCompute(fieldOf(part, "value") as SemanticValue)) return false;
+      if (String(fieldOf(part, "k")) === "value" && !isSafeToCompute(fieldOf(part, "of") as SemanticValue)) return false;
     }
     return true;
   }
@@ -1489,7 +1489,7 @@ function substituteValue(value: SemanticValue, scope: Scope): SemanticValue {
       return {
         ...value,
         parts: value.parts.map((part) => part.k === "value"
-          ? { ...part, value: substituteValue(part.value, scope) }
+          ? { ...part, of: substituteValue(part.of, scope) }
           : part),
       };
     case "element": {

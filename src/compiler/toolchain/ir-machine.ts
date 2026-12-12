@@ -2226,7 +2226,7 @@ function valueWantsName(value: SemanticValue, name: string): boolean {
       const parts = fieldOf(value, "parts") as readonly
         ({ k: "text"; value: string } | { k: "value"; value: SemanticValue })[];
       for (const part of parts) {
-        if (String(fieldOf(part, "k")) === "value" && valueWantsName(fieldOf(part, "value") as SemanticValue, name)) return true;
+        if (String(fieldOf(part, "k")) === "value" && valueWantsName(fieldOf(part, "of") as SemanticValue, name)) return true;
       }
       return false;
     }
@@ -10440,7 +10440,7 @@ class Machine {
       }
       // A part that came back measured is as long as it says, and one that did
       // not is text to begin with, which is the only shape left to measure.
-      if (!this.asTextPart(fieldOf(part, "value") as SemanticValue, fieldOf(parts[at], "length") as Held)) unmeasured.push(at);
+      if (!this.asTextPart(fieldOf(part, "of") as SemanticValue, fieldOf(parts[at], "length") as Held)) unmeasured.push(at);
       this.store(fieldOf(parts[at], "pointer") as Held);
     }
     for (const at of unmeasured) {
@@ -10546,7 +10546,7 @@ class Machine {
       } else {
         // A part that arrived without a length is text to begin with, and the
         // only shape left to measure.
-        const measured = this.asTextPart(fieldOf(part, "value") as SemanticValue, length);
+        const measured = this.asTextPart(fieldOf(part, "of") as SemanticValue, length);
         this.code.movRegReg(RDI, RAX);
         if (!measured) {
           this.library("strlen");
@@ -10920,8 +10920,8 @@ class Machine {
       k: "text",
       type: TEXT,
       parts: [
-        { k: "value", value: left },
-        { k: "value", value: right },
+        { k: "value", of: left },
+        { k: "value", of: right },
       ],
     });
     if (!isTextType(type)) this.convert(TEXT, type);

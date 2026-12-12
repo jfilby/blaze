@@ -226,7 +226,7 @@ function callsUnder(value: SemanticValue, into: SemanticCall[]): void {
       for (const argument of fieldOf(call, "args") as readonly SemanticValue[]) callsUnder(argument, into);
       return;
     case "text":
-      for (const part of fieldOf(value, "parts") as readonly { k: string; value: SemanticValue }[]) if (part.k === "value") callsUnder(fieldOf(part, "value") as SemanticValue, into);
+      for (const part of fieldOf(value, "parts") as readonly { k: string; value: SemanticValue }[]) if (part.k === "value") callsUnder(fieldOf(part, "of") as SemanticValue, into);
       return;
     case "length":
     case "toText":

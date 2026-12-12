@@ -347,7 +347,7 @@ export function valueChildren(value: SemanticValue): readonly SemanticValue[] {
     case "text": {
       const children: SemanticValue[] = [];
       for (const part of fieldOf(value, "parts") as readonly { k: string; value: SemanticValue }[]) {
-        if (part.k === "value") children[children.length] = fieldOf(part, "value") as SemanticValue;
+        if (part.k === "value") children[children.length] = fieldOf(part, "of") as SemanticValue;
       }
       return children;
     }
@@ -473,7 +473,7 @@ function withChildren(value: SemanticValue, children: SemanticValue[]): Semantic
     case "text": {
       const parts: SemanticTextPart[] = [];
       for (const part of fieldOf(value, "parts") as readonly SemanticTextPart[]) {
-        parts[parts.length] = part.k === "value" ? { k: "value", value: next() } : part;
+        parts[parts.length] = part.k === "value" ? { k: "value", of: next() } : part;
       }
       return { k: "text", type: fieldOf(value, "type") as TextType, parts };
     }
@@ -1248,7 +1248,7 @@ function joinTextParts(value: SemanticValue): SemanticValue {
       }
       continue;
     }
-    const inner = fieldOf(part, "value") as SemanticValue;
+    const inner = fieldOf(part, "of") as SemanticValue;
     const innerParts = inner.k === "text" ? fieldOf(inner, "parts") as readonly SemanticTextPart[] : [];
     if (inner.k === "text" && innerParts.every((one) => one.k === "text")) {
       changed = true;

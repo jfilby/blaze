@@ -421,7 +421,7 @@ export function elementTypeOf(type: SemanticType): SemanticType | null {
 /* -------------------------------------------------------------------------- */
 
 /** One piece of a string: text as written, or a value interpolated into it. */
-export type SemanticTextPart = { k: "text"; text: string } | { k: "value"; value: SemanticValue };
+export type SemanticTextPart = { k: "text"; text: string } | { k: "value"; of: SemanticValue };
 
 /** Arithmetic the IR states, each with the type it computes. */
 export type ArithOp =
@@ -653,7 +653,7 @@ export function walkValues(value: SemanticValue, visit: (value: SemanticValue) =
     case "global":
       return;
     case "text":
-      for (const part of vfList(value,"parts")) if (String(vf(part,"k")) === "value") walkValues(vf(part,"value"), visit);
+      for (const part of vfList(value,"parts")) if (String(vf(part,"k")) === "value") walkValues(vf(part,"of"), visit);
       return;
     case "length":
       walkValues(vf(value,"of"), visit);

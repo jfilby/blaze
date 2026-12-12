@@ -615,7 +615,7 @@ test("a value the IR calls is run once, whichever form writes it down", async ()
     {
       name: "an interpolated part",
       returns: TEXT,
-      value: { k: "text", type: { kind: "text" }, parts: [{ k: "text", text: "v=" }, { k: "value", value: counted() }] },
+      value: { k: "text", type: { kind: "text" }, parts: [{ k: "text", text: "v=" }, { k: "value", of: counted() }] },
     },
     { name: "a smaller arm", returns: F64, value: { k: "arith", type: F64, op: "min", left: counted(), right: local("w") } },
     { name: "a greater arm", returns: F64, value: { k: "arith", type: F64, op: "max", left: local("w"), right: counted() } },
@@ -849,7 +849,7 @@ test("appending to a string leaves the string the program still holds alone", as
       VOID,
       runs([
         { k: "let", slot: { kind: "text", name: "a", mutable: true }, value: joined(literal("x"), literal("y")), line: 1 },
-        { k: "let", slot: { kind: "text", name: "b", mutable: true }, value: { k: "text", type: { kind: "text" }, parts: [{ k: "value", value: local("a", { kind: "text" }) }, { k: "text", text: "!" }] }, line: 2 },
+        { k: "let", slot: { kind: "text", name: "b", mutable: true }, value: { k: "text", type: { kind: "text" }, parts: [{ k: "value", of: local("a", { kind: "text" }) }, { k: "text", text: "!" }] }, line: 2 },
         { k: "printText", value: local("a", { kind: "text" }), line: 3 },
         { k: "printNewline", line: 3 },
         { k: "printText", value: local("b", { kind: "text" }), line: 4 },
@@ -1767,7 +1767,7 @@ test("a number written in base sixteen is written at the radix the source asked 
   // has, sign and point included. The answer is `ff`, not `255`.
   const fn = subject(TEXT, handsBack({
     k: "text", type: TEXT,
-    parts: [{ k: "value", value: { k: "toText", type: TEXT, of: { k: "const", type: F64, text: "255" }, digits: -1 } }],
+    parts: [{ k: "value", of: { k: "toText", type: TEXT, of: { k: "const", type: F64, text: "255" }, digits: -1 } }],
   }));
   assert.match(generateFunctionC(fn), /blaze_rt_format_number_radix\([^,]+, 16u/);
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "ff\n");
@@ -1779,7 +1779,7 @@ test("a negative whole number in base sixteen carries its minus", async () => {
   // two's complement limbs the value is held as.
   const fn = subject(TEXT, handsBack({
     k: "text", type: TEXT,
-    parts: [{ k: "value", value: { k: "toText", type: TEXT, of: { k: "const", type: { kind: "primitive", name: "i64" }, text: "-255" }, digits: -1 } }],
+    parts: [{ k: "value", of: { k: "toText", type: TEXT, of: { k: "const", type: { kind: "primitive", name: "i64" }, text: "-255" }, digits: -1 } }],
   }));
   assert.match(generateFunctionC(fn), /blaze_rt_format_i256_radix\(&[^,]+, 16u/);
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}());`), "-ff\n");
