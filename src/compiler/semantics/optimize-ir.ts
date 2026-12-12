@@ -811,7 +811,7 @@ function literalTextOf(value: SemanticValue): string | null {
   let text = "";
   for (const part of fieldOf(value, "parts") as readonly SemanticTextPart[]) {
     if (part.k !== "text") return null;
-    text += String(fieldOf(part, "value"));
+    text += part.text;
   }
   return text;
 }
@@ -829,7 +829,7 @@ function foldConcat(value: SemanticValue & { k: "arith" }): SemanticValue | null
   if (left === null) return null;
   const right = literalTextOf(fieldOf(value, "right") as SemanticValue);
   if (right === null) return null;
-  return { k: "text", type: TEXT, parts: [{ k: "text", value: left + right }] };
+  return { k: "text", type: TEXT, parts: [{ k: "text", text: left + right }] };
 }
 
 /**
@@ -1238,13 +1238,13 @@ function joinTextParts(value: SemanticValue): SemanticValue {
   const parts: SemanticTextPart[] = [];
   for (const part of fieldOf(value, "parts") as readonly SemanticTextPart[]) {
     if (part.k === "text") {
-      const text = String(fieldOf(part, "value"));
+      const text = part.text;
       const last = parts[parts.length - 1];
       if (last !== undefined && last.k === "text") {
-        parts[parts.length - 1] = { k: "text", value: String(fieldOf(last, "value")) + text };
+        parts[parts.length - 1] = { k: "text", text: last.text + text };
         changed = true;
       } else {
-        parts[parts.length] = { k: "text", value: text };
+        parts[parts.length] = { k: "text", text };
       }
       continue;
     }
@@ -1253,13 +1253,13 @@ function joinTextParts(value: SemanticValue): SemanticValue {
     if (inner.k === "text" && innerParts.every((one) => one.k === "text")) {
       changed = true;
       for (const one of innerParts) {
-        const text = String(fieldOf(one, "value"));
+        const text = one.text;
         const last = parts[parts.length - 1];
         if (last !== undefined && last.k === "text") {
-          parts[parts.length - 1] = { k: "text", value: String(fieldOf(last, "value")) + text };
+          parts[parts.length - 1] = { k: "text", text: last.text + text };
           changed = true;
         } else {
-          parts[parts.length] = { k: "text", value: text };
+          parts[parts.length] = { k: "text", text };
         }
       }
       continue;

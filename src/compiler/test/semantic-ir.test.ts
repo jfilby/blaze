@@ -246,7 +246,7 @@ test("a value is what it is, read off the type it states", () => {
   // native read of a module constant's type crosses a dynamic field, and a
   // read that did not follow it classified `console.log("a")` as a number and
   // printed the address of the literal.
-  assert.equal(valueKind({ k: "text", type: NUMBER, parts: [{ k: "text", value: "a" }] } as unknown as SemanticValue), "text");
+  assert.equal(valueKind({ k: "text", type: NUMBER, parts: [{ k: "text", text: "a" }] } as unknown as SemanticValue), "text");
 });
 
 test("the fields of an object being built are values the walk reaches", () => {
@@ -566,7 +566,7 @@ test("a program round trips through the text a model may write it in", () => {
 
 test("a boxed text slot keeps its storage through IR text", () => {
   const { contract } = resolved({ "main.ts": "console.log(1);\n" });
-  const literal = (value: string): SemanticValue => ({ k: "text", type: { kind: "text" }, parts: [{ k: "text", value }] });
+  const literal = (value: string): SemanticValue => ({ k: "text", type: { kind: "text" }, parts: [{ k: "text", text: value }] });
   const program: SemanticProgram = {
     file: "main.ts",
     functions: [],
@@ -1434,7 +1434,7 @@ test("the objects and the errors the IR states are what the runtime is asked for
         { k: "retain", value: node, line: 3 },
         { k: "printNumber", value: { k: "loadField", type: NUMBER, object: node, layout: "Object1", field: "value" }, line: 4, bigint: false },
         { k: "printNewline", line: 4 },
-        { k: "raise", message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", value: "boom" }] }, line: 5 },
+        { k: "raise", message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", text: "boom" }] }, line: 5 },
       ],
     },
   };

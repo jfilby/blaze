@@ -10413,7 +10413,7 @@ class Machine {
   private text(value: SemanticValue & { k: "text" }): void {
     const textParts = fieldOf(value, "parts") as readonly SemanticValue[];
     if (textParts.every((part) => String(fieldOf(part, "k")) === "text")) {
-      this.literal(textParts.map((part) => (String(fieldOf(part, "k")) === "text" ? String(fieldOf(part, "value")) : "")).join(""));
+      this.literal(textParts.map((part) => (String(fieldOf(part, "k")) === "text" ? String(fieldOf(part, "text")) : "")).join(""));
       this.code.leaLabel(RAX, this.lastLiteral);
       return;
     }
@@ -10431,10 +10431,10 @@ class Machine {
     for (let at = 0; at < textParts.length; at += 1) {
       const part = textParts[at];
       if (String(fieldOf(part, "k")) === "text") {
-        this.literal(String(fieldOf(part, "value")));
+        this.literal(String(fieldOf(part, "text")));
         this.code.leaLabel(RAX, this.lastLiteral);
         this.store(fieldOf(parts[at], "pointer") as Held);
-        this.code.movRegImm(RAX, BigInt(Buffer.byteLength(String(fieldOf(part, "value")), "utf8")));
+        this.code.movRegImm(RAX, BigInt(Buffer.byteLength(String(fieldOf(part, "text")), "utf8")));
         this.store(fieldOf(parts[at], "length") as Held);
         continue;
       }
@@ -10539,10 +10539,10 @@ class Machine {
     const length = this.hold(USIZE, "blaze_length");
     for (const part of parts) {
       if (String(fieldOf(part, "k")) === "text") {
-        this.literal(String(fieldOf(part, "value")));
+        this.literal(String(fieldOf(part, "text")));
         this.code.leaLabel(RAX, this.lastLiteral);
         this.code.movRegReg(RDI, RAX);
-        this.code.movRegImm(RSI, BigInt(Buffer.byteLength(String(fieldOf(part, "value")), "utf8")));
+        this.code.movRegImm(RSI, BigInt(Buffer.byteLength(String(fieldOf(part, "text")), "utf8")));
       } else {
         // A part that arrived without a length is text to begin with, and the
         // only shape left to measure.
@@ -13262,7 +13262,7 @@ class Machine {
   /** The text a rejected promise carries, in RDI. */
   private promiseRejectMessage(message: SemanticValue | undefined): void {
     if (message === undefined) {
-      this.at({ k: "text", type: TEXT, parts: [{ k: "text", value: "" }] }, TEXT);
+      this.at({ k: "text", type: TEXT, parts: [{ k: "text", text: "" }] }, TEXT);
     } else if (isTextType(fieldOf(message, "type"))) {
       this.at(message, TEXT);
     } else {

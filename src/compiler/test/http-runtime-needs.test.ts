@@ -192,7 +192,7 @@ test("the pieces of a string that are written out are joined", () => {
   assert.ok(printed !== undefined && printed.k === "printText", "the program prints the url");
   assert.equal(printed.value.k, "text", "the url is a string");
   if (printed.value.k !== "text") return;
-  const pieces = printed.value.parts.map((part) => (part.k === "text" ? part.value : "?"));
+  const pieces = printed.value.parts.map((part) => (part.k === "text" ? part.text : "?"));
   assert.deepEqual(pieces, ["http://localhost:", "?", "/"], "the pieces that are written out are one piece");
 });
 
@@ -206,7 +206,7 @@ test("a string added to a string is written out when both of them are", () => {
   assert.equal(printed.value.k, "text", "the header is a string rather than an addition");
   if (printed.value.k !== "text") return;
   assert.deepEqual(
-    printed.value.parts.map((part) => (part.k === "text" ? part.value : "?")),
+    printed.value.parts.map((part) => (part.k === "text" ? part.text : "?")),
     ["content-type: application/json"],
     "the two strings written out are one string written out",
   );

@@ -178,7 +178,7 @@ test("a module whose constants span pages declares those pages", () => {
       id: "entry",
       statements: [],
       releases: [],
-      terminator: { k: "return", value: { k: "text", type: TEXT, parts: [{ k: "text", value: "x".repeat(2 * WASM_PAGE_SIZE) }] } },
+      terminator: { k: "return", value: { k: "text", type: TEXT, parts: [{ k: "text", text: "x".repeat(2 * WASM_PAGE_SIZE) }] } },
     },
   };
   const compiled = compileWasm({ functions: [{ fn }] });

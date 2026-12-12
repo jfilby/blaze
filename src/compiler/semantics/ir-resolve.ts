@@ -6310,7 +6310,7 @@ class ProgramLowering {
     values.forEach((item, position) => {
       const value = this.value(item, null, line);
       if (position > 0) {
-        this.statement({ k: "printText", value: { k: "text", type: TEXT, parts: [{ k: "text", value: " " }] }, line });
+        this.statement({ k: "printText", value: { k: "text", type: TEXT, parts: [{ k: "text", text: " " }] }, line });
       }
       this.printed(value, isBigint(item), line);
     });
@@ -6333,7 +6333,7 @@ class ProgramLowering {
         this.statement({ k: "printText", value: { k: "toText", type: TEXT, of: value, digits: null }, line });
         return;
       case "null":
-        this.statement({ k: "printText", value: { k: "text", type: TEXT, parts: [{ k: "text", value: "null" }] }, line });
+        this.statement({ k: "printText", value: { k: "text", type: TEXT, parts: [{ k: "text", text: "null" }] }, line });
         return;
     }
   }
@@ -6395,7 +6395,7 @@ class ProgramLowering {
         // boxed into is not the record a reader of the slice loads.
         const made: SemanticTextPart[] = [];
         for (const part of parts) {
-          if (part.k === "text") made.push({ k: "text", value: String(part.value) });
+          if (part.k === "text") made.push({ k: "text", text: String(part.value) });
           else made.push({ k: "value", value: this.written(part.value as DraftValue, line) });
         }
         return { k: "text", type: TEXT, parts: made };

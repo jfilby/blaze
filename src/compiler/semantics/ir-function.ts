@@ -1206,7 +1206,7 @@ class FunctionBody {
         String(fieldOfValue(inferredType, "kind")) === "ref" &&
         fieldOfValue(inferredType, "name") === undefined;
       if (dictionary) {
-        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: fieldName }] };
+        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: fieldName }] };
         const setter = writtenValue.type.kind === "text"
           ? "blaze_rt_dict_set_text"
           : isReference(writtenValue.type) || isSequence(writtenValue.type)
@@ -1224,7 +1224,7 @@ class FunctionBody {
       const ambiguous = error instanceof CompilerError && error.message.includes("could each be a field of");
       const boxed = error instanceof CompilerError && fieldName === "__boxed" && error.message.includes("no layout");
       if (ambiguous || boxed) {
-        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: fieldName }] };
+        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: fieldName }] };
         const set = fieldOfValue(this.runtimeCall("blaze_rt_object_set_from_handle", [object, name, writtenValue], ANY_REF), "value") as SemanticValue;
         if (set.k === "call") this.write({ k: "call", call: fieldOfValue(set, "call") as SemanticCall, line });
         return;
@@ -1417,7 +1417,7 @@ class FunctionBody {
       case "null":
         this.write({
           k: "printText",
-          value: { k: "text", type: TEXT, parts: [{ k: "text", value: "null" }] },
+          value: { k: "text", type: TEXT, parts: [{ k: "text", text: "null" }] },
           line,
         });
         break;
@@ -1682,7 +1682,7 @@ class FunctionBody {
         for (const part of fieldOfValue(expression, "parts") as readonly Expression[]) {
           const partValue = fieldOfValue(part, "value") as Expression;
           if (String(fieldOfValue(part, "k")) === "text") {
-            parts.push({ k: "text", value: String(fieldOfValue(part, "value")) });
+            parts.push({ k: "text", text: String(fieldOfValue(part, "value")) });
           } else {
             parts.push({ k: "value", value: this.asText(this.typed(partValue, null, line).value) });
           }
@@ -1879,7 +1879,7 @@ class FunctionBody {
       // The record carries its descriptor, so the field is asked by name: an
       // absent one answers the null the source's absent value is.
       if (written !== undefined && !written.some((one) => one.name === String(fieldOfValue(expression, "field")))) {
-        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: String(fieldOfValue(expression, "field")) }] };
+        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: String(fieldOfValue(expression, "field")) }] };
         return this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF);
       }
       return {
@@ -1900,7 +1900,7 @@ class FunctionBody {
       // written with, so the field is read by name through the runtime rather
       // than guessed at one of the offsets.
       if (error instanceof CompilerError && error.message.includes("could each be a field of")) {
-        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: fieldName }] };
+        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: fieldName }] };
         return this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF);
       }
       throw error;
@@ -1913,7 +1913,7 @@ class FunctionBody {
       const written = Object.values(this.objects).some((layout) =>
         (fieldOfValue(layout, "fields") as readonly { name: string }[]).some((one) => String(fieldOfValue(one, "name")) === fieldName));
       if (written) {
-        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: fieldName }] };
+        const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: fieldName }] };
         return this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF);
       }
       // The program lays out no object with that field at all, so it says
@@ -1928,7 +1928,7 @@ class FunctionBody {
     const asks = String(fieldOfValue(expression, "field"));
     const present = (this.objects[layout] === undefined ? [] : fieldOfValue(this.objects[layout], "fields") as readonly { name: string }[]) ?? [];
     if (!present.some((one) => one.name === asks)) {
-      const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: asks }] };
+      const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: asks }] };
       return this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF);
     }
     const type = this.fieldType(layout, asks, line);
@@ -2091,7 +2091,7 @@ class FunctionBody {
       const keyValue = fieldOfValue(key, "value") as SemanticValue;
       const field = keyValue.k === "const" ? String(fieldOfValue(keyValue, "text"))
         : keyValue.k === "text"
-          ? (fieldOfValue(keyValue, "parts") as readonly { k: string; value?: string }[]).map((part) => part.k === "text" ? String(part.value ?? "") : "").join("")
+          ? (fieldOfValue(keyValue, "parts") as readonly { k: string; text?: string }[]).map((part) => part.k === "text" ? String(part.text ?? "") : "").join("")
           : null;
       const inferred = fieldOfValue(base, "inferred") as Inferred;
       const named = inferred.kind === "type" && inferred.type.kind === "ref" && inferred.type.name !== undefined ? inferred.type.name : null;
@@ -2108,7 +2108,7 @@ class FunctionBody {
         // record with a field of that name, and the value may be another. The
         // runtime's descriptor answers the field the record was laid out with.
         if (expect !== null && !holds(declaredType, expect)) {
-          const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: field as string }] };
+          const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: field as string }] };
           const read = fieldOfValue(this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF), "value") as SemanticValue;
           return { value: this.readAs(read, this.typeOf(expect, line)), inferred: expect };
         }
@@ -3092,7 +3092,7 @@ class FunctionBody {
             op: "ne",
             operand: TEXT,
             left: operandValue,
-            right: { k: "text", type: TEXT, parts: [{ k: "text", value: "" }] },
+            right: { k: "text", type: TEXT, parts: [{ k: "text", text: "" }] },
           },
           inferred: asType(BOOL),
         };

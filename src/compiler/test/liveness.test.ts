@@ -197,7 +197,7 @@ test("a name a concatenation reads after its first part is live across that part
   // part. So the second part is read after the first has been measured, and a
   // name it reads has to still be there: given a register the call writes over
   // it, the join measures the pointer that call left in its place.
-  const written: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", value: "ab" }] };
+  const written: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: "ab" }] };
   const facts = nameLiveness(
     block([letOf("v", number("1"))], { k: "arith", type: TEXT, op: "concat", left: written, right: local("v") }),
   );

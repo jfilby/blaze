@@ -483,7 +483,7 @@ const countedPointer = (): SemanticValue => ({
   },
 });
 
-const literal = (text: string): SemanticValue => ({ k: "text", type: { kind: "text" }, parts: [{ k: "text", value: text }] });
+const literal = (text: string): SemanticValue => ({ k: "text", type: { kind: "text" }, parts: [{ k: "text", text: text }] });
 
 /** One text followed by another, which is what `+` is over text. */
 const joined = (left: SemanticValue, right: SemanticValue): SemanticValue => ({
@@ -615,7 +615,7 @@ test("a value the IR calls is run once, whichever form writes it down", async ()
     {
       name: "an interpolated part",
       returns: TEXT,
-      value: { k: "text", type: { kind: "text" }, parts: [{ k: "text", value: "v=" }, { k: "value", value: counted() }] },
+      value: { k: "text", type: { kind: "text" }, parts: [{ k: "text", text: "v=" }, { k: "value", value: counted() }] },
     },
     { name: "a smaller arm", returns: F64, value: { k: "arith", type: F64, op: "min", left: counted(), right: local("w") } },
     { name: "a greater arm", returns: F64, value: { k: "arith", type: F64, op: "max", left: local("w"), right: counted() } },
@@ -849,7 +849,7 @@ test("appending to a string leaves the string the program still holds alone", as
       VOID,
       runs([
         { k: "let", slot: { kind: "text", name: "a", mutable: true }, value: joined(literal("x"), literal("y")), line: 1 },
-        { k: "let", slot: { kind: "text", name: "b", mutable: true }, value: { k: "text", type: { kind: "text" }, parts: [{ k: "value", value: local("a", { kind: "text" }) }, { k: "text", value: "!" }] }, line: 2 },
+        { k: "let", slot: { kind: "text", name: "b", mutable: true }, value: { k: "text", type: { kind: "text" }, parts: [{ k: "value", value: local("a", { kind: "text" }) }, { k: "text", text: "!" }] }, line: 2 },
         { k: "printText", value: local("a", { kind: "text" }), line: 3 },
         { k: "printNewline", line: 3 },
         { k: "printText", value: local("b", { kind: "text" }), line: 4 },
@@ -983,7 +983,7 @@ test("a dynamic value written to a text field is unboxed at the write", async ()
       callee: "JSON.parse",
       builtin: true,
       signature: { name: "JSON.parse", symbol: "JSON.parse", params: [{ name: "text", type: "text" }], returns: "ref<any>" },
-      args: [{ k: "text", type: TEXT, parts: [{ k: "text", value: "\"hello\"" }] }],
+      args: [{ k: "text", type: TEXT, parts: [{ k: "text", text: "\"hello\"" }] }],
       argTypes: [TEXT],
       returns: ANY,
       effects: [],
@@ -1215,7 +1215,7 @@ test("a dynamic local read as text converts from its declared handle", async () 
     k: "coalesce",
     type: TEXT,
     left: { k: "local", type: TEXT, name: "model" },
-    right: { k: "text", type: TEXT, parts: [{ k: "text", value: "unset" }] },
+    right: { k: "text", type: TEXT, parts: [{ k: "text", text: "unset" }] },
   }), [{ kind: "value", name: "model", mutable: false, type: ANY }]);
   assert.equal(await lowered(fn, (name) => `printf("%s\\n", ${name}(blaze_rt_box_string("hello")));`), "hello\n");
 });

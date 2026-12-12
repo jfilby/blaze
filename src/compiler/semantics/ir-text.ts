@@ -375,7 +375,7 @@ function slotText(slot: SemanticSlot): string {
 
 /** One piece of a string: text as written, or a value put into it. */
 function partText(part: SemanticTextPart): string {
-  return part.k === "text" ? stringLiteral(String(fieldOf(part, "value"))) : printSemanticValue(fieldOf(part, "value") as SemanticValue);
+  return part.k === "text" ? stringLiteral(part.text) : printSemanticValue(part.value);
 }
 
 /**
@@ -1555,7 +1555,7 @@ class IrScanner {
     const parts: SemanticTextPart[] = [];
     while (this.more()) {
       this.skip();
-      parts.push(this.peek() === '"' ? { k: "text", value: this.string() } : { k: "value", value: this.value() });
+      parts.push(this.peek() === '"' ? { k: "text", text: this.string() } : { k: "value", value: this.value() });
     }
     return parts;
   }

@@ -75,7 +75,7 @@ function stateRead(fn: SemanticFunction, key: string) {
   for (const one of calls(stateAnswer(fn))) {
     if (one.call.callee !== "blaze_rt_state_get") continue;
     const argument = one.call.args[0];
-    if (argument?.k === "text" && argument.parts.some((part) => part.k === "text" && part.value === key)) found.push(one);
+    if (argument?.k === "text" && argument.parts.some((part) => part.k === "text" && part.text === key)) found.push(one);
   }
   assert.equal(found.length, 1, `${key} is read once`);
   return found[0] as Extract<SemanticValue, { k: "call" }>;

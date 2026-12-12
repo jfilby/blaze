@@ -175,7 +175,7 @@ function cAssignOp(op: string): string {
 function literalText(value: SemanticValue): string | null {
   if (String(fieldOf(value,"k")) === "const" && isTextType(fieldOf(value,"type"))) return fieldOf(value,"text");
   if (String(fieldOf(value,"k")) === "text" && (fieldOf(value,"parts") as SemanticTextPart[]).every((part) => String(fieldOf(part,"k")) === "text")) {
-    return (fieldOf(value,"parts") as { k: "text"; value: string; }[]).map((part) => (String(fieldOf(part,"k")) === "text" ? fieldOf(part,"value") : "")).join("");
+    return (fieldOf(value,"parts") as { k: "text"; text: string; }[]).map((part) => (String(fieldOf(part,"k")) === "text" ? part.text : "")).join("");
   }
   return null;
 }
@@ -3706,7 +3706,7 @@ class FunctionEmitter {
     for (const part of parts) {
       if (String(fieldOf(part,"k")) === "text") {
         this.write([
-          `${pad(depth)}${RUNTIME_NAME}_print_text_n(${cStringLiteral(fieldOf(part,"value"))}, ${Buffer.byteLength(fieldOf(part,"value"), "utf8")});`,
+          `${pad(depth)}${RUNTIME_NAME}_print_text_n(${cStringLiteral(fieldOf(part,"text"))}, ${Buffer.byteLength(fieldOf(part,"text"), "utf8")});`,
         ]);
         continue;
       }
@@ -3725,7 +3725,7 @@ class FunctionEmitter {
   private text(value: SemanticValue & { k: "text" }, depth: number): string {
     if ((fieldOf(value,"parts") as SemanticTextPart[]).length === 0) return '""';
     if ((fieldOf(value,"parts") as SemanticTextPart[]).every((part) => String(fieldOf(part,"k")) === "text")) {
-      return (fieldOf(value,"parts") as { k: "text"; value: string; }[]).map((part) => cStringLiteral(fieldOf(part,"value"))).join("");
+      return (fieldOf(value,"parts") as { k: "text"; text: string; }[]).map((part) => cStringLiteral(part.text)).join("");
     }
     // Every part is bound before the string is laid out, and the parts are
     // joined by the runtime rather than copied into a buffer sized here. A
@@ -3740,7 +3740,7 @@ class FunctionEmitter {
     const parts: string[] = (fieldOf(value,"parts") as SemanticTextPart[]).map(() => this.temporary("blaze_part"));
     const joined = this.temporary("blaze_text");
     for (const [index, part] of (fieldOf(value,"parts") as SemanticTextPart[]).entries()) {
-      if (String(fieldOf(part,"k")) === "text") this.pending.push(`const char* ${parts[index]} = ${cStringLiteral(fieldOf(part,"value"))};`);
+      if (String(fieldOf(part,"k")) === "text") this.pending.push(`const char* ${parts[index]} = ${cStringLiteral(fieldOf(part,"text"))};`);
       else this.asText(fieldOf(part,"value"), depth, parts[index]);
     }
     const lines: string[] = [];

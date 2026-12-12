@@ -1468,12 +1468,12 @@ class ProgramEmitter {
 
   /** A string the program builds, one part after another. */
   private text(value: SemanticValue & { k: "text" }): string {
-    const parts = fieldOf(value, "parts") as readonly { readonly k: string; readonly value: string | SemanticValue }[];
+    const parts = fieldOf(value, "parts") as readonly { readonly k: string; readonly text?: string; readonly value?: SemanticValue }[];
     if (parts.length === 0) return String((fieldOf(this.target, "stringLiteral") as (...args: any[]) => any).call(this.target, ""));
     let text: string | null = null;
     for (const part of parts) {
       const piece = String(fieldOf(part, "k")) === "text"
-        ? String((fieldOf(this.target, "stringLiteral") as (...args: any[]) => any).call(this.target, String(fieldOf(part, "value"))))
+        ? String((fieldOf(this.target, "stringLiteral") as (...args: any[]) => any).call(this.target, String(fieldOf(part, "text"))))
         : this.expression(fieldOf(part, "value") as SemanticValue, fieldOf(fieldOf(part, "value"), "type") as SemanticType);
       text = text === null ? piece : String((fieldOf(this.target, "stringConcat") as (...args: any[]) => any).call(this.target, text, piece));
     }

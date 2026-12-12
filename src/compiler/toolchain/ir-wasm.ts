@@ -2696,7 +2696,7 @@ class Body {
       for (const part of parts) if (String(fieldOf(part, "k")) !== "text") allText = false;
       if (allText) {
         let written = "";
-        for (const part of parts) written = written + String(fieldOf(part, "value"));
+        for (const part of parts) written = written + String(fieldOf(part, "text"));
         this.i32Addr(this.poolText(written));
         return;
       }
@@ -2731,13 +2731,13 @@ class Body {
     let started = false;
     for (const part of parts) {
       if (!started) {
-        if (String(fieldOf(part, "k")) === "text") this.i32Addr(this.poolText(String(fieldOf(part, "value"))));
+        if (String(fieldOf(part, "k")) === "text") this.i32Addr(this.poolText(String(fieldOf(part, "text"))));
         else this.asText(fieldOf(part, "value") as SemanticValue, null, false);
         started = true;
         continue;
       }
       this.localAt(answer);
-      if (String(fieldOf(part, "k")) === "text") this.i32Addr(this.poolText(String(fieldOf(part, "value"))));
+      if (String(fieldOf(part, "k")) === "text") this.i32Addr(this.poolText(String(fieldOf(part, "text"))));
       else this.asText(fieldOf(part, "value") as SemanticValue, null, false);
       this.callService("blaze_rt_string_append");
     }

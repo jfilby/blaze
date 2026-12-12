@@ -1464,7 +1464,7 @@ test("a statement nothing reaches after a raise is not lowered", () => {
   const entry: SemanticBlock = {
     id: "entry", releases: [],
     statements: [
-      { k: "raise", message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", value: "no" }] }, line: 1 },
+      { k: "raise", message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", text: "no" }] }, line: 1 },
       { k: "set", name: "sum", op: "+=", value: constOf("1"), line: 2 },
       { k: "printNumber", value: constOf("7"), line: 3, bigint: false },
     ],
@@ -1557,7 +1557,7 @@ test("dropping what a raise makes unreachable still leaves a function the compil
     id: "entry", releases: ["node"],
     statements: [
       { k: "let", slot: owned, value: { k: "nothing", type: owned.type }, line: 1 },
-      { k: "raise", message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", value: "no" }] }, line: 2 },
+      { k: "raise", message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", text: "no" }] }, line: 2 },
       { k: "storeField", object: { k: "local", type: owned.type, name: "node" }, layout: "Point", field: "x", value: constOf("1"), line: 3 },
     ],
     terminator: { k: "return", value: null },
@@ -1778,7 +1778,7 @@ test("two strings written out are folded into the one string", () => {
   // the type the addition was asked about rather than the type a string is, so
   // a folded string was one the validator read as a number wearing a string's
   // clothes; it is folded to text now, and the parts are the joined text.
-  const text = (value: string): SemanticValue => ({ k: "text", type: TEXT, parts: [{ k: "text", value }] });
+  const text = (value: string): SemanticValue => ({ k: "text", type: TEXT, parts: [{ k: "text", text: value }] });
   const folded = printed(fnOf({
     id: "entry", releases: [],
     terminator: { k: "return", value: bin("concat", text("blaze"), text("compiles"), TEXT) },

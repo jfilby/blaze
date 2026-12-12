@@ -46,7 +46,7 @@ function builtin(callee: string, type: SemanticType, args: SemanticValue[], argT
 
 /** A text the source wrote out. */
 function literal(text: string): SemanticValue {
-  return { k: "text", type: TEXT, parts: [{ k: "text", value: text }] };
+  return { k: "text", type: TEXT, parts: [{ k: "text", text: text }] };
 }
 
 /** A number the source wrote out. */

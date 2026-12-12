@@ -421,7 +421,7 @@ export function elementTypeOf(type: SemanticType): SemanticType | null {
 /* -------------------------------------------------------------------------- */
 
 /** One piece of a string: text as written, or a value interpolated into it. */
-export type SemanticTextPart = { k: "text"; value: string } | { k: "value"; value: SemanticValue };
+export type SemanticTextPart = { k: "text"; text: string } | { k: "value"; value: SemanticValue };
 
 /** Arithmetic the IR states, each with the type it computes. */
 export type ArithOp =

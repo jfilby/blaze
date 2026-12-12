@@ -717,7 +717,7 @@ test("no rule binds a value that can fault on a turn that did not use to compute
 test("replaceBlockIds renames control-flow ids without rewriting IR text or metadata", () => {
   const number: SemanticType = { kind: "primitive", name: "f64" };
   const object = { kind: "ref" as const, of: null, name: "entry" };
-  const text = { k: "text" as const, type: { kind: "text" as const }, parts: [{ k: "text" as const, value: "entry" }] };
+  const text = { k: "text" as const, type: { kind: "text" as const }, parts: [{ k: "text" as const, text: "entry" }] };
   const block: SemanticBlock = {
     id: "entry",
     statements: [

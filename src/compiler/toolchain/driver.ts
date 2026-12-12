@@ -362,9 +362,9 @@ function driverError(message: string, detail?: string): CompilerError {
 function writtenTextOf(value: SemanticValue): string | null {
   if (String(fieldOf(value,"k")) !== "text") return null;
   let text = "";
-  for (const part of fieldOf(value,"parts") as { k?: string; value?: string }[]) {
+  for (const part of fieldOf(value,"parts") as { k?: string; text?: string }[]) {
     if (String(fieldOf(part,"k")) !== "text") return null;
-    text += String(fieldOf(part,"value"));
+    text += String(fieldOf(part,"text"));
   }
   return text;
 }
@@ -1799,7 +1799,7 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
           eventName = String(fieldOf(event,"text")).replace(/^"|"$/g, "");
         } else if (eventKind === "text" && eventParts.length === 1 &&
                    String(fieldOf(eventParts[0],"k")) === "text") {
-          eventName = String(fieldOf(eventParts[0],"value"));
+          eventName = String(fieldOf(eventParts[0],"text"));
         }
         /* The "error" event of a buffered client request happens at req.end,
            when the request cannot be made, so the handler is bound to the

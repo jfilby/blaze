@@ -151,7 +151,7 @@ function handsBack(value: SemanticValue): SemanticBlock {
 
 const local = (name: string, type: SemanticType = F64): SemanticValue => ({ k: "local", type, name });
 const number = (text: string, type: SemanticType = F64): SemanticValue => ({ k: "const", type, text });
-const literal = (text: string): SemanticValue => ({ k: "text", type: TEXT, parts: [{ k: "text", value: text }] });
+const literal = (text: string): SemanticValue => ({ k: "text", type: TEXT, parts: [{ k: "text", text: text }] });
 
 /** A call to `f`, which the driver counts, so a value written twice shows. */
 const counted = (): SemanticValue => ({
@@ -473,7 +473,7 @@ test("a value the IR calls is run once, whichever form writes it down", async ()
     {
       name: "an interpolated part",
       returns: TEXT,
-      value: { k: "text", type: TEXT, parts: [{ k: "text", value: "n=" }, { k: "value", value: counted() }] },
+      value: { k: "text", type: TEXT, parts: [{ k: "text", text: "n=" }, { k: "value", value: counted() }] },
     },
     {
       name: "an arm that decides",
@@ -1500,7 +1500,7 @@ test("text is written, measured, joined and compared by what it says", async () 
       { k: "printText", line: 1, value: literal("value ") },
       { k: "printNumber", line: 2, value: local("v"), bigint: false },
       { k: "printNewline", line: 3 },
-      { k: "printText", line: 4, value: { k: "text", type: TEXT, parts: [{ k: "text", value: "n=" }, { k: "value", value: local("v") }] } },
+      { k: "printText", line: 4, value: { k: "text", type: TEXT, parts: [{ k: "text", text: "n=" }, { k: "value", value: local("v") }] } },
       { k: "printNewline", line: 5 },
       { k: "printText", line: 6, value: { k: "toText", digits: null, type: TEXT, of: { k: "nothing", type: PTR } } },
       { k: "printNewline", line: 7 },
@@ -4224,7 +4224,7 @@ test("a number beside a text is the test, and the text is the value", async () =
         {
           k: "let",
           slot: { kind: "text", name: "name", mutable: true, boxed: true },
-          value: { k: "logical", type: TEXT, op: "or", left: local("n", F64), right: { k: "text", type: TEXT, parts: [{ k: "text", value: "none" }] } },
+          value: { k: "logical", type: TEXT, op: "or", left: local("n", F64), right: { k: "text", type: TEXT, parts: [{ k: "text", text: "none" }] } },
           line: 1,
         },
       ],
