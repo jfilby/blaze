@@ -1043,3 +1043,24 @@ aggregate records, and the 2 GiB JSON reader cannot read the aggregates back.
 The work tree and the aggregates are regenerable and are removed between
 stages, so the three builds fit the disk.
 
+## Status at `850fa8a`
+
+The native frontend now resolves a program body. A debug link of the stage-1
+objects with the current runtime and validator builds `console.log("a")` and
+`console.log(true)`, and the truth program prints `true`; the text program
+reached the HTTP needs scan, whose part read is fixed here. The fixes that got
+there:
+
+- `blaze_rt_clone` answers a boxed text, and every non-record handle, as the
+  value itself; asking every handle for a record refused a text a part held.
+- The validator says the entry by block id rather than by pointer: the native
+  tree holds a copy of the entry block.
+- The HTTP needs scan reads a text part through its dynamic word, which is the
+  boxed text the native part holds.
+- An empty `--function` value is the absence the `ir` command reads, so `ir`
+  with no flags prints the program body.
+- The fixed-point test removes the work tree and the aggregate records between
+  stages, which is what makes three builds fit the disk.
+
+The next stage-1 build tests the five smoke programs end to end.
+

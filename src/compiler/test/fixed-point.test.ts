@@ -13,7 +13,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -69,6 +69,24 @@ function build(compiler: string[]): void {
   // failed.
   const result = command(compiler, ["build", project, "--recompile", "--verify", "none"], root, 8 * 60 * 60 * 1000);
   assert.equal(result.code, 0, `${compiler.join(" ")} failed:\n${result.stderr}\n${result.stdout}`);
+}
+
+/**
+ * Removes what the next stage regenerates: the per-function work tree and the
+ * aggregate records. One compiler build writes tens of gigabytes of them, and
+ * keeping every stage's would fill the disk before stage 3. The build record,
+ * contract and delivered binary are what the next stage reads.
+ */
+function cleanWork(): void {
+  const projects = join(state, "projects");
+  for (const entry of readdirSync(projects, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const directory = join(projects, entry.name);
+    rmSync(join(directory, "work"), { recursive: true, force: true });
+    for (const file of ["generation.json", "incremental.json", "candidates.json"]) {
+      rmSync(join(directory, file), { force: true });
+    }
+  }
 }
 
 function ir(compiler: string[], fn: string): string {
@@ -143,17 +161,20 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
   // project's one current record, and reading it after the next build reads
   // that build's answer for every stage.
   const record1 = normalised(inspect(node), state);
+  cleanWork();
 
   // Stage 2 and stage 3 are built by the previous stage's binary.
   const one = [stage1];
   build(one);
   const stage2 = delivered(one);
   const record2 = normalised(inspect(one), state);
+  cleanWork();
 
   const two = [stage2];
   build(two);
   const stage3 = delivered(two);
   const record3 = normalised(inspect(two), state);
+  cleanWork();
 
   // The record the stage wrote is the answer the build reports: the status, the
   // selected candidate, the backend and the engine stamp agree. The clock, the
