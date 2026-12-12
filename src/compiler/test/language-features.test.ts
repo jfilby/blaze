@@ -8283,6 +8283,29 @@ test("a member method call reads the method's parameters past a rest assertion",
   assert.equal(output.trim(), "v|3|k|true|s");
 });
 
+test("a dynamic object cast to a record reads a named reference field as its pointer", async () => {
+  // The view a cast builds copies each field from the dynamic object to the
+  // record layout. A named reference field is the pointer the handle names,
+  // not the handle's bits: the view wrote the double the handle is, and the
+  // reader took those bits for an address.
+  const output = await agreesWithNode([
+    "interface Inner { n: number }",
+    "interface Outer { path: string; inner: Inner; count: number }",
+    "function read(value: any): number {",
+    "  const outer = value as Outer;",
+    "  return outer.inner.n + outer.count;",
+    "}",
+    "function run(): number {",
+    "  const inner = { n: 7 };",
+    "  const value: any = { path: `x`, inner, count: 3 };",
+    "  return read(value);",
+    "}",
+    "console.log(run());",
+    "",
+  ].join("\n"), {}, "c");
+  assert.equal(output.trim(), "10");
+});
+
 test("an absent union field read by name is the nothing it was written as", async () => {
   // `fieldOf(n, "v")` reads a field the object laid out as a union of record
   // shapes. A null written there is the zero word, and the view of a record

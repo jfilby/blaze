@@ -810,13 +810,11 @@ const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t
      reads the null it asked for; a record of no fields would be a value. */
   if (handle == 0.0) return NULL;
   BlazeValue source = blaze_value_from_dynamic(handle);
-  if (source.tag == BLAZE_VALUE_HANDLE && source.kind == BLAZE_HANDLE_RECORD) {
-    /* The value may arrive as the address itself, which is what a pointer
-       bridge answers, or as the handle that names it. The tagged value is
-       the word blaze_pointer_of_handle reads in either case. */
-    void* object = blaze_pointer_of_handle(blaze_dynamic_from_value(source));
-    if (object != NULL) return object;
-  }
+  /* A record of another shape is not this record: its fields sit at the
+     offsets its own layout gives them, and returning its pointer let the
+     reader take those bytes for this layout's fields. The view is built field
+     by field below, whichever shape the source names; a record already of
+     this shape pays one copy and reads the right bytes. */
   void* object = blaze_rt_object_new(size, alignment);
   if (object == NULL) return NULL;
   blaze_rt_object_describe(object, descriptor);
@@ -835,8 +833,22 @@ const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t
       memcpy(field, &text, sizeof text);
       continue;
     }
-    if (strncmp(kind, "ref", 3) == 0 || strncmp(kind, "slice", 5) == 0 ||
-        strncmp(kind, "array", 5) == 0 || strncmp(kind, "ptr", 3) == 0) {
+    if (strncmp(kind, "ref<", 4) == 0) {
+      double reference = blaze_rt_dict_get_ref(source, name);
+      // A reference the source left unshaped is the handle itself. A named
+      // reference is the pointer the handle names: the field is read as the
+      // record it is, and the handle's bits are not that address.
+      if (strncmp(kind, "ref<any>", 8) == 0) {
+        memcpy(field, &reference, sizeof reference);
+      } else {
+        void* pointer = (void*)(uintptr_t)blaze_rt_pointer_or_handle(reference);
+        memcpy(field, &pointer, sizeof pointer);
+      }
+      continue;
+    }
+    if (strncmp(kind, "slice", 5) == 0 || strncmp(kind, "array", 5) == 0 || strncmp(kind, "ptr", 3) == 0) {
+      // A sequence field is the block's address, and the dynamic read answers
+      // it as the word whose bits are that address, not as the number it is.
       double reference = blaze_rt_dict_get_ref(source, name);
       memcpy(field, &reference, sizeof reference);
       continue;
