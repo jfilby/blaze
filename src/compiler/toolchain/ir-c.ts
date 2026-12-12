@@ -810,6 +810,15 @@ const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t
      reads the null it asked for; a record of no fields would be a value. */
   if (handle == 0.0) return NULL;
   BlazeValue source = blaze_value_from_dynamic(handle);
+  /* A layout with no fields is an index-signature record: it states no field
+     and every key the value holds is its own. The value itself is what its
+     reader enumerates, so a record or dynamic object is answered as it is
+     rather than copied into an empty record that holds no key. */
+  if (descriptor[0] == '\\0' && source.tag == BLAZE_VALUE_HANDLE &&
+      (source.kind == BLAZE_HANDLE_RECORD || source.kind == BLAZE_HANDLE_OBJECT)) {
+    void* object = blaze_pointer_of_handle(blaze_dynamic_from_value(source));
+    if (object != NULL) return object;
+  }
   /* A record of another shape is not this record: its fields sit at the
      offsets its own layout gives them, and returning its pointer let the
      reader take those bytes for this layout's fields. The view is built field
