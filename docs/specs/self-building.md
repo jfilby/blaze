@@ -1082,6 +1082,15 @@ the layout pass merged them: a Python text value was typed as a semantic value
 and the host C compiler refused the Python closure. The frontend text parts
 keep `value`; the semantic IR states `text` and `of`. 398 focused tests pass.
 
+At `eaef233` the object layout fallback is type-aware. A literal the object
+pass did not register was matched by field names alone, so a Python text part
+`{ k, value }` took a semantic part layout whose value is `ref<SemanticValue>`;
+the host C compiler refused the Python closure with an incompatible pointer.
+The fallback now requires the layout's fields to hold the literal at their
+types, a started object to contain the fields rather than start with them, and
+a `ref<any>` element to hold any list element. Self-host IR resolves every
+compiler contract (83 s); 109 semantic IR and C backend tests pass.
+
 The next stage-1 build tests the five smoke programs end to end; the stage-2
 attempt follows a green set.
 
