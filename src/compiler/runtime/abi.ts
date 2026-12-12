@@ -9634,13 +9634,15 @@ static double blaze_rt_clone_dynamic(double value) {
    a text and nothing are copied by being themselves, which is what the
    language's own deep copy answers for them. */
 BlazeValue blaze_rt_clone(BlazeValue value) {
-  // Only a handle names storage there is more than one of; a number, a truth
-  // and nothing are the value itself. A record field typed ref<any> holds a
-  // number the source put there, and copying it is copying that number.
+  // Only a record or a list names storage there is more than one of; a number,
+  // a truth, a text and nothing are the value itself. A record field typed
+  // ref<any> holds a boxed text the source put there, and asking for it as a
+  // record refused a text a part held.
   if (value.tag != BLAZE_VALUE_HANDLE) return value;
   if (value.kind == BLAZE_HANDLE_ARRAY) {
     return blaze_value_from_dynamic(blaze_rt_clone_dynamic(blaze_dyn_untagged(value)));
   }
+  if (value.kind != BLAZE_HANDLE_RECORD) return value;
   void* object = blaze_pointer_of_value(&value, BLAZE_HANDLE_RECORD, "blaze_rt_clone");
   if (object != NULL) return blaze_pointer_value(blaze_rt_clone_object(object));
   return value;

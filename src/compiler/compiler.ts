@@ -3591,8 +3591,11 @@ export async function runSemanticIr(inputPath: string, options: SemanticIrOption
   // An absent option is absent in the native compiler as the null word, so
   // the check is for both nothing and null: comparing only against undefined
   // took a missing --function for a function called null.
-  if (fieldOf(fields, "function") != null || String(fieldOf(fields, "all")) === "true") {
-    if (fieldOf(fields, "function") == null) {
+  // An empty function name is the empty string the native options carry for a
+  // flag that was not written; it names no function, so the body is printed.
+  const askedFunction = fieldOf(fields, "function");
+  if ((askedFunction != null && String(askedFunction) !== "") || String(fieldOf(fields, "all")) === "true") {
+    if (askedFunction == null || String(askedFunction) === "") {
       return (fieldOf(contract, "files") as FileContract[])
         .map((file) => {
           const fileFields = file as unknown as Record<string, unknown>;

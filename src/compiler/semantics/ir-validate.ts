@@ -780,7 +780,9 @@ function structureProblems(body: Body, context: Context): string[] {
     const blockId = String(fieldOf(block, "id"));
     const where = label(blockId, undefined);
     const terminator = fieldOf(block, "terminator") as SemanticBlock["terminator"];
-    const isEntry = block === entry;
+    // The tree may hold a copy of the block the body names, so the id is what
+    // says the entry: a copy of the entry block is still the entry block.
+    const isEntry = block === entry || blockId === entryId;
     const terminatorKind = String(fieldOf(terminator, "k"));
     if (TERMINATOR_KINDS[terminatorKind] !== true) {
       problems.push(`${where}the block ends in nothing ${String(fieldOf(body, "subject"))} may end in`);
@@ -2689,7 +2691,8 @@ function wayOutProblems(fn: SemanticFunction, tree: Tree): string[] {
   for (const placed of fieldOf(tree, "blocks") as readonly PlacedBlock[]) {
     const block = fieldOf(placed, "block") as SemanticBlock;
     const where = label(String(fieldOf(block, "id")), undefined);
-    if (block === fieldOf(fn, "entry")) {
+    const fnEntry = fieldOf(fn, "entry") as SemanticBlock;
+    if (block === fnEntry || String(fieldOf(block, "id")) === String(fieldOf(fnEntry, "id"))) {
       const terminator = fieldOf(block, "terminator") as SemanticBlock["terminator"];
       // An entry block that ends where nothing arrives returns from every path,
       // which is what a return is: the two say the same thing about a function,

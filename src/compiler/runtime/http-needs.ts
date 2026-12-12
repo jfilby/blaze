@@ -413,8 +413,12 @@ function schemeOf(value: ProgramValue, schemes: ReadonlyMap<string, UrlScheme>):
   if (value.k === "name") return schemes.get(String(fieldOf(value, "name"))) ?? "unknown";
   if (value.k !== "text") return "unknown";
   let beginning = "";
-  for (const part of fieldOf(value, "parts") as readonly { k: string; value: string }[]) {
-    if (part.k !== "text") break;
+  // A part is the one record whose `value` is the dynamic word it holds: a
+  // literal text or the value interpolated into it. Reading it at the part's
+  // static shape took the boxed text for the pointer it is not; the dynamic
+  // read is the word, and String converts it.
+  for (const part of fieldOf(value, "parts") as readonly any[]) {
+    if (String(fieldOf(part, "k")) !== "text") break;
     beginning += String(fieldOf(part, "value"));
   }
   if (beginning.startsWith("https://")) return "secure";
