@@ -151,7 +151,27 @@ function fieldOfOptional(value: unknown, key: string): any {
 
 // `$` is here so that `\${` writes the literal `${` a template needs to show,
 // rather than the backslash and the pair.
-const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", "\\": "\\", "`": "`", "'": "'", '"': '"', $: "$" };
+const ESCAPES: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "`": "`", "'": "'", '"': '"', $: "$" };
+
+/** The number the hexadecimal digits at a position state, or undefined. */
+function hexDigitsAt(text: string, start: number, count: number): number | undefined {
+  for (let index = start; index < start + count; index += 1) {
+    if (!/[0-9a-fA-F]/.test(text.charAt(index))) return undefined;
+  }
+  return Number.parseInt(text.slice(start, start + count), 16);
+}
+
+/** The code point a `\u{...}` escape states, and where its `}` sits. */
+function bracedCodePoint(text: string, start: number, line: number): { codePoint: number; end: number } {
+  const close = text.indexOf("}", start);
+  const digits = close < 0 ? "" : text.slice(start, close);
+  if (digits === "" || !/^[0-9a-fA-F]+$/.test(digits)) {
+    throw frontendError("invalid Unicode escape", `line ${line}`);
+  }
+  const codePoint = Number.parseInt(digits, 16);
+  if (codePoint > 0x10ffff) throw frontendError("invalid Unicode escape", `line ${line}`);
+  return { codePoint, end: close };
+}
 
 /** Resolves the escapes a string carries, and leaves any other as written. */
 export function unescape(text: string, line: number): string {
@@ -164,6 +184,44 @@ export function unescape(text: string, line: number): string {
     }
     const escape = text.charAt(index + 1);
     if (escape === "") throw frontendError("a string ends in a backslash", `line ${line}`);
+    if (escape === "x") {
+      const code = hexDigitsAt(text, index + 2, 2);
+      if (code === undefined) throw frontendError("invalid hexadecimal escape", `line ${line}`);
+      result += String.fromCodePoint(code);
+      index += 3;
+      continue;
+    }
+    if (escape === "u") {
+      if (text.charAt(index + 2) === "{") {
+        const decoded = bracedCodePoint(text, index + 3, line);
+        result += String.fromCodePoint(decoded.codePoint);
+        index = decoded.end;
+        continue;
+      }
+      const code = hexDigitsAt(text, index + 2, 4);
+      if (code === undefined) throw frontendError("invalid Unicode escape", `line ${line}`);
+      // A high surrogate and the low surrogate written after it are one code
+      // point, the way the UTF-16 string a JavaScript host holds them is one
+      // character when it is written as UTF-8.
+      const low = code >= 0xd800 && code <= 0xdbff && text.charAt(index + 6) === "\\" && text.charAt(index + 7) === "u"
+        ? hexDigitsAt(text, index + 8, 4)
+        : undefined;
+      if (low !== undefined && low >= 0xdc00 && low <= 0xdfff) {
+        result += String.fromCodePoint(0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00));
+        index += 11;
+        continue;
+      }
+      result += String.fromCodePoint(code);
+      index += 5;
+      continue;
+    }
+    // `\0` is NUL, except where a decimal digit follows it: there the source
+    // wrote a legacy octal escape, which this frontend leaves as it is.
+    if (escape === "0" && !/[0-9]/.test(text.charAt(index + 2))) {
+      result += "\0";
+      index += 1;
+      continue;
+    }
     result += ESCAPES[escape] ?? `\\${escape}`;
     index += 1;
   }

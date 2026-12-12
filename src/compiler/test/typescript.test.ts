@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { frontendFor } from "../semantics/frontend.ts";
 import type { SourceInput } from "../core/types.ts";
 import { pythonFrontend } from "../semantics/python.ts";
-import { readTypeScriptModule, typeScriptFrontend } from "../semantics/typescript.ts";
+import { readTypeScriptModule, typeScriptFrontend, unescape } from "../semantics/typescript.ts";
 import { readModuleGraph } from "../semantics/module-graph.ts";
 import { CompilerError } from "../core/errors.ts";
 import { parseContract } from "../semantics/contract.ts";
@@ -1631,6 +1631,26 @@ test("a quote an escape covers does not end the string", () => {
   );
   assert.match(message, /line 3: "async" is not supported/);
   assert.doesNotMatch(message, /line 2/);
+});
+
+test("a string holds the characters its escapes name", () => {
+  // `\x` and `\u` write a character the source cannot type. Leaving them as
+  // their letters put the terminal title's escape into the build's output
+  // instead of setting the tab, and an embedded NUL grew a second byte.
+  assert.equal(unescape("\\x1b]0;B \\x07\\0", 1), "\x1b]0;B \x07\0");
+  assert.equal(unescape("\\x41\\u0042\\u{43}", 1), "ABC");
+  assert.equal(unescape("\\b\\f\\n\\r\\t\\v", 1), "\b\f\n\r\t\v");
+  // A surrogate pair the source writes as two escapes is the one character
+  // the UTF-16 string a JavaScript host holds them as is written from.
+  assert.equal(unescape("\\uD83D\\uDE00", 1), "\u{1F600}");
+  assert.throws(() => unescape("\\x4", 1), /hexadecimal escape/);
+  assert.throws(() => unescape("\\u12", 1), /Unicode escape/);
+  assert.throws(() => unescape("\\u{110000}", 1), /Unicode escape/);
+
+  const body = typescript.analyze('console.log("\\x1b]0;tab\\x07");\n', "main.ts").body;
+  assert.deepEqual(body, [
+    { kind: "print", values: [{ k: "text", parts: [{ k: "text", value: "\x1b]0;tab\x07" }] }], line: 1 },
+  ]);
 });
 
 test("a string that spans lines moves the line every later diagnostic names", () => {
