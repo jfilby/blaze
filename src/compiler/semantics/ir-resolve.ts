@@ -111,6 +111,7 @@ import {
   type SemanticSlot,
   type SemanticAssignOp,
   type SemanticStatement,
+  type SemanticTextPart,
   type SemanticType,
   type SemanticValue,
   type UnaryOp,
@@ -6388,11 +6389,16 @@ class ProgramLowering {
         return { k: "local", type: this.localType(fieldOf(value, "held") as Held), name: String(fieldOf(value, "name")) };
       case "text": {
         const parts = value.parts as readonly DraftTextPart[];
-        // A literal part carries its text in `value`, as the frontend writes it
-        // and as every other reader of a text part reads it. Reading a `text`
-        // field here made every literal part say "undefined", which reached the
-        // driver as a call with a pointer where a number was expected.
-        return { k: "text", type: TEXT, parts: parts.map((part) => part.k === "text" ? { k: "text" as const, value: String(part.value) } : { k: "value" as const, value: this.written(part.value as DraftValue, line) }) };
+        // The parts are built into a slice of the named part record one push
+        // at a time, as the resolver's own `parts` does: `map` answers a list
+        // of dynamic words even for a named result, and the word a part was
+        // boxed into is not the record a reader of the slice loads.
+        const made: SemanticTextPart[] = [];
+        for (const part of parts) {
+          if (part.k === "text") made.push({ k: "text", value: String(part.value) });
+          else made.push({ k: "value", value: this.written(part.value as DraftValue, line) });
+        }
+        return { k: "text", type: TEXT, parts: made };
       }
       case "boolean":
         return { k: "bool", type: BOOLEAN, value: fieldOf(value, "value") === true };

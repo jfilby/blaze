@@ -847,10 +847,22 @@ const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t
       continue;
     }
     if (strncmp(kind, "slice", 5) == 0 || strncmp(kind, "array", 5) == 0 || strncmp(kind, "ptr", 3) == 0) {
-      // A sequence field is the block's address, and the dynamic read answers
-      // it as the word whose bits are that address, not as the number it is.
+      // A sequence field is the block its elements are. The read may answer a
+      // compiled block's address or a dynamic list's handle, and the block is
+      // laid down at the element kind: the pointers behind records, the bytes
+      // behind texts, or the words themselves.
       double reference = blaze_rt_dict_get_ref(source, name);
-      memcpy(field, &reference, sizeof reference);
+      void* block = NULL;
+      if (strncmp(kind, "slice<text>", 11) == 0 || strncmp(kind, "array<text>", 11) == 0 || strncmp(kind, "ptr<text>", 9) == 0) {
+        block = blaze_rt_dict_values_texts(reference);
+      } else if ((strncmp(kind, "slice<ref<", 10) == 0 && strncmp(kind, "slice<ref<any>", 14) != 0) ||
+                 (strncmp(kind, "array<ref<", 10) == 0 && strncmp(kind, "array<ref<any>", 14) != 0)) {
+        block = blaze_rt_dict_values_pointers(reference);
+      } else {
+        block = blaze_rt_dict_values(blaze_value_from_dynamic(reference));
+      }
+      if (block == NULL && reference != 0.0) memcpy(&block, &reference, sizeof block);
+      memcpy(field, &block, sizeof block);
       continue;
     }
     if (strncmp(kind, "bool", 4) == 0) {
