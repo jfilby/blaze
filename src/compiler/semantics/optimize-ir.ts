@@ -829,7 +829,12 @@ function foldConcat(value: SemanticValue & { k: "arith" }): SemanticValue | null
   if (left === null) return null;
   const right = literalTextOf(fieldOf(value, "right") as SemanticValue);
   if (right === null) return null;
-  return { k: "text", type: TEXT, parts: [{ k: "text", text: left + right }] };
+  // The two sides are texts at run time, but the function that reads them
+  // states a nullable string, which the contract carries as a dynamic value.
+  // A template interpolation converts each side through the runtime's text
+  // reader; `left + right` over two dynamic values was lowered as the number
+  // addition of two boxed strings, and every concatenation folded to "0".
+  return { k: "text", type: TEXT, parts: [{ k: "text", text: `${left}${right}` }] };
 }
 
 /**
