@@ -1969,8 +1969,18 @@ export function resolveObjects(
     // A declaration's layout is the authority on the fields a value of it
     // holds. A body literal padded from the declaration is the same key, and
     // folding that key onto a narrower literal would undo the dynamic field
-    // the union shares: the declaration keeps the key it was read at.
-    for (const key of declaredShapes.keys()) if (remapped.has(key)) remapped.set(key, key);
+    // the union shares: every key in the declaration's group is written back
+    // to the declared key, so the literal is built at the declared layout and
+    // a text a dynamic field holds is boxed there rather than stored raw.
+    const declaredRoots = new Map<string, string>();
+    for (const key of declaredShapes.keys()) {
+      const root = remapped.get(key) ?? key;
+      if (!declaredRoots.has(root)) declaredRoots.set(root, key);
+    }
+    for (const [key, root] of remapped) {
+      const declared = declaredRoots.get(root);
+      remapped.set(key, declared ?? root);
+    }
     for (const [key, root] of remapped) {
       if (key !== root) foldedKeys.set(key, root);
     }
@@ -2001,8 +2011,10 @@ export function resolveObjects(
             continue;
           }
           // A field one literal wrote as a reference and another as a null is a
-          // reference: the null is a value the reference can hold.
-          if (unshapedReference(fieldOf(known,"value") as Inferred)) {
+          // reference: the null is a value the reference can hold. A declared
+          // field is the type its readers use, so a literal does not narrow the
+          // dynamic reference a declaration shares.
+          if (!declaredRoots.has(root) && unshapedReference(fieldOf(known,"value") as Inferred)) {
             (known as Record<string, unknown>)["value"] = fieldValue;
           }
         }
