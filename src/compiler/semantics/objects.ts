@@ -1459,11 +1459,25 @@ export function saysNothing(value: Inferred): boolean {
     String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
 }
 
-/** A reference that says nothing about what it points at: `null`, or an `any`. */
-function unshapedReference(value: Inferred): boolean {
+/** Whether a value is a reference the layout holds as a pointer. */
+function isReference(value: Inferred): boolean {
   const type = fieldOf(value,"type") as TypeExpr | undefined;
-  return String(fieldOf(value,"kind")) === "type" && type !== undefined &&
-    String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null;
+  return String(fieldOf(value,"kind")) === "type" && type !== undefined && String(fieldOf(type,"kind")) === "ref";
+}
+
+/** Whether a value is an object literal the program lays out. */
+function isRecord(value: Inferred): boolean {
+  return String(fieldOf(value,"kind")) === "object" && fieldOf(value,"key") !== undefined;
+}
+
+/**
+ * A reference that says nothing about what it points at: `null`, or an `any`.
+ * A reference that names a layout is a shaped reference even when it does not
+ * spell the fields it points at, so it is not one of these: folding a boolean
+ * into a `ref<SemanticValue>` gave the boolean field the pointer's layout.
+ */
+function unshapedReference(value: Inferred): boolean {
+  return saysNothing(value);
 }
 
 /** The layout a reference names, where the source named one. */
@@ -1517,6 +1531,12 @@ function sameShape(left: Shape, right: Shape): boolean {
     if (knownLayout !== undefined && fieldLayout !== undefined && knownLayout !== fieldLayout) return false;
     if (!pair) {
       if (unshapedReference(knownValue) || unshapedReference(fieldValue)) continue;
+      // A record literal written where the declaration names a reference is
+      // the record the reference points at: the literal's fields are laid out
+      // as the declared layout. A scalar is not a reference and is not folded
+      // into one, however the reference is spelled.
+      if (isRecord(knownValue) && isReference(fieldValue)) continue;
+      if (isRecord(fieldValue) && isReference(knownValue)) continue;
       return false;
     }
     if (unshapedReference(knownValue)) {
