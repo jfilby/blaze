@@ -3478,7 +3478,7 @@ uint64_t blaze_rt_u256_to_u64(const blaze_u256* value) {
 double blaze_rt_u256_to_double(const blaze_u256* value) {
   char text[80];
   const size_t written = blaze_rt_u256_format(value, 10u, (unsigned char*)text, sizeof text);
-  text[written] = '\0';
+  text[written] = '\\0';
   return strtod(text, NULL);
 }
 
@@ -3853,7 +3853,7 @@ int64_t blaze_rt_i256_to_i64(const blaze_i256* value) {
 double blaze_rt_i256_to_double(const blaze_i256* value) {
   char text[80];
   const size_t written = blaze_rt_i256_format(value, 10u, (unsigned char*)text, sizeof text);
-  text[written] = '\0';
+  text[written] = '\\0';
   return strtod(text, NULL);
 }
 
@@ -5963,14 +5963,14 @@ static int blaze_rt_field_lays_pointers(const char* kind) {
    reading each text, not by the handle lookup a list of records uses. */
 static int blaze_rt_field_lays_texts(const char* kind) {
   if (kind == NULL) return 0;
-  if (strncmp(kind, "slice<text>", 11) == 0) return kind[11] == '\0';
-  if (strncmp(kind, "array<text>", 11) == 0) return kind[11] == '\0';
+  if (strncmp(kind, "slice<text>", 11) == 0) return kind[11] == '\\0';
+  if (strncmp(kind, "array<text>", 11) == 0) return kind[11] == '\\0';
   // A layout states the length the field was written with, as in
   // "array<text,0>", and a list written later is any length.
   if (strncmp(kind, "array<text,", 11) != 0) return 0;
   const char* at = kind + 11;
   while (*at >= '0' && *at <= '9') at += 1;
-  return at != kind + 11 && at[0] == '>' && at[1] == '\0';
+  return at != kind + 11 && at[0] == '>' && at[1] == '\\0';
 }
 
 /* A field written by the name a dictionary entry would use. A compiled
@@ -8012,7 +8012,7 @@ double blaze_rt_dir_make(const char* path, double parents) {
   int made = 1;
   for (size_t at = 1; at < len; at += 1) {
     if (copy[at] != '/') continue;
-    copy[at] = '\0';
+    copy[at] = '\\0';
     made = blaze_rt_dir_make_one(copy);
     copy[at] = '/';
     if (!made) break;
@@ -8088,7 +8088,7 @@ static int blaze_rt_dir_entry_at(const char* path, double index, char* name, siz
     if (at == wanted) {
       if (name != NULL && room > 0) {
         strncpy(name, entry->d_name, room - 1);
-        name[room - 1] = '\0';
+        name[room - 1] = '\\0';
       }
       if (isdir != NULL) {
         size_t need = strlen(path) + strlen(entry->d_name) + 2;
@@ -8147,8 +8147,8 @@ const char* blaze_rt_current_dir(void) {
 
 const char* blaze_rt_temp_dir(void) {
   const char* name = getenv("TMPDIR");
-  if (name == NULL || name[0] == '\0') name = getenv("TEMP");
-  if (name == NULL || name[0] == '\0') name = "/tmp";
+  if (name == NULL || name[0] == '\\0') name = getenv("TEMP");
+  if (name == NULL || name[0] == '\\0') name = "/tmp";
   return blaze_rt_string_new((const unsigned char*)name, strlen(name));
 }
 
@@ -8298,13 +8298,13 @@ static void blaze_command_append(blaze_command* command, char** buffer, size_t* 
   }
   memcpy(*buffer + *len, bytes, count);
   *len += count;
-  (*buffer)[*len] = '\0';
+  (*buffer)[*len] = '\\0';
 }
 
 /* The file a command names, searched for in PATH where it is a bare name: the
    child calls execve, which takes no search of its own. */
 static int blaze_command_resolve(const char* name, char* out, size_t room) {
-  if (name == NULL || name[0] == '\0') return 0;
+  if (name == NULL || name[0] == '\\0') return 0;
   if (strchr(name, '/') != NULL) {
     snprintf(out, room, "%s", name);
     return access(out, X_OK) == 0;
@@ -9517,7 +9517,7 @@ static void blaze_rt_clone_inner(const char* type, char* out, size_t room) {
   size_t count = close > open + 1 ? close - open - 1 : 0;
   if (count >= room) count = room - 1;
   if (count > 0) memcpy(out, type + open + 1, count);
-  out[count] = '\0';
+  out[count] = '\\0';
 }
 
 void* blaze_rt_clone_block(void* block, const char* element);
