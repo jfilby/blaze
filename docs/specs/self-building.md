@@ -1094,3 +1094,13 @@ compiler contract (83 s); 109 semantic IR and C backend tests pass.
 The next stage-1 build tests the five smoke programs end to end; the stage-2
 attempt follows a green set.
 
+The stage-1 build from `eaef233` still stops in the Python frontend. The
+compiler's own `__closure_python_23` writes a `{ k, value }` object whose
+layout is a semantic part shape with `value: ref<SemanticValue>` while the
+literal holds a bool, and gcc refuses the field. The IR resolves and the
+self-host check is green; the collision is in the C layout. The object pass
+merges `{ k, value }` shapes by field names across the PyValue, the draft text
+part and the semantic value. The next fix is to keep those shapes apart — a
+distinct field name per frontend type, as the semantic part already uses `text`
+and `of` — and then rerun the smoke set.
+
