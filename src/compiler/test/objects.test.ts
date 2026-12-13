@@ -222,6 +222,32 @@ test("two literals that hold different named references are two objects", () => 
   assert.deepEqual(links, ["ref<A__1>", "ref<B__1>"], "each layout holds the reference it was written with");
 });
 
+test("a boolean field and a named reference are not one object", () => {
+  // A named reference says what it points at, so it is not the unshaped
+  // reference a boolean can be boxed into. Folding the two gave the boolean
+  // literal the reference's layout, and the backend wrote a double where the
+  // layout read a pointer.
+  const phase = phaseOf(
+    "typescript",
+    {
+      "1.ts": [
+        "interface A { x: number }",
+        "function truth(): any { return { k: `bool`, value: true }; }",
+        "function held(a: A): any { return { k: `bool`, value: a }; }",
+        "main();",
+        "",
+      ].join("\n"),
+    },
+    "1.ts",
+  );
+  const values = Object.values(phase.objectLayouts)
+    .filter((layout) => layout.fields.length === 2 && layout.fields[0]?.name === "k")
+    .map((layout) => layout.fields.find((field) => field.name === "value")?.type)
+    .filter((type) => type !== undefined)
+    .sort();
+  assert.deepEqual(values, ["bool", "ref<A__1>"], "the boolean and the reference are two fields of two types");
+});
+
 test("a field name that reads like another shape's key does not give two objects one layout", () => {
   // `{ a: 1, b: 2 }` and `{ "a:f64,b": 2 }` hold different fields, and one
   // key gave both the same eight bytes: `two` then wrote its second double
