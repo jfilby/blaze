@@ -24319,10 +24319,12 @@ const items: TypeExpr = { kind: "slice", of: (sequence as { of: TypeExpr }).of }
   /** Reads an expression that ends at a token, without reading past it. */
   private readBounded(stop: number): Expression {
     const saved = this.tokens;
-    // The slice is the token block the parser reads: naming the element type
-    // reads the dynamic array back as the block of token pointers, not the
-    // boxed handles the parser would take for token pointers.
-    const bounded: Token[] = saved.slice();
+    // The bounded list is the block of token pointers the parser reads. The
+    // `slice` builtin answers a dynamic array of boxed handles, which the
+    // parser would take for token pointers, so the block is built one token
+    // at a time at the token type.
+    const bounded: Token[] = [];
+    for (const token of saved) bounded.push(token);
     const last = bounded[stop];
     if (last !== undefined) {
       const end: Token = { kind: "end", text: "", line: Number(fieldOf(last, "line")) };
