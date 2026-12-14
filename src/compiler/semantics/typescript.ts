@@ -11853,16 +11853,15 @@ class TypeScriptParser {
     // A branch whose condition is written false is not code the program runs,
     // and what it holds is not a construct the build should refuse.
     const dead = isNumberLiteral(condition, "0");
-    // A generic return is the dynamic array the compiler cannot name as a
-    // `Statement[]`; spreading it reads the elements one at a time and builds
-    // the typed block `narrowAfter` reads. The `otherwise` arm already walks
-    // the same array this way.
-    const then = dead ? this.discardedBody() : [...this.withNarrowing(this.narrowingOf(condition, true), () => this.readBody())];
+    // A generic return is the dynamic value the compiler cannot name as a
+    // `Statement[]`. The statement form states the block type, so the parser
+    // reads the statements directly rather than boxing and unboxing them.
+    const then = dead ? this.discardedBody() : this.readStatements(this.narrowingOf(condition, true), () => this.readBody());
     const otherwise: Statement[] = [];
     if (this.accept("else")) {
       const settled = this.narrowingOf(condition, false);
       const read = (): Statement[] => (this.at("if") ? [this.readIf()] : this.readBody());
-      for (const statement of this.withNarrowing(settled, read)) otherwise.push(statement);
+      for (const statement of this.readStatements(settled, read)) otherwise.push(statement);
     }
     this.pendingBefore = [...conditionPending, ...this.pendingBefore];
     if (dead && otherwise.length === 0) return { kind: "expression", value: { k: "literal", text: "0" }, line: start.line };
@@ -13410,6 +13409,25 @@ class TypeScriptParser {
    * Reads an expression with the types a test settled in place, and hands the
    * table back afterwards.
    */
+  /** The statement form of `withNarrowing`: a body of statements, typed as the block it is. */
+  private readStatements(settled: Narrowing, read: () => Statement[]): Statement[] {
+    const types = fieldOf(settled, "types") as Map<string, TypeExpr>;
+    const shapes = fieldOf(settled, "shapes") as Map<string, ResolvedType>;
+    if (types.size === 0 && shapes.size === 0 && this.narrowed.size === 0 && this.narrowedShapes.size === 0) return read();
+    const saved = this.narrowed;
+    const savedShapes = this.narrowedShapes;
+    this.narrowed = new Map(saved);
+    this.narrowedShapes = new Map(savedShapes);
+    for (const [path, type] of types) this.narrowed.set(path, type);
+    for (const [path, shape] of shapes) this.narrowedShapes.set(path, shape);
+    try {
+      return read();
+    } finally {
+      this.narrowed = saved;
+      this.narrowedShapes = savedShapes;
+    }
+  }
+
   private withNarrowing<T>(settled: Narrowing, read: () => T): T {
     const callback = read as (ignored?: unknown) => T;
     // A branch reads with its own map even where the branch itself settles
