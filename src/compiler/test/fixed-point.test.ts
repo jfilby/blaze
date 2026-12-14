@@ -85,6 +85,7 @@ function build(compiler: string[]): void {
  */
 function cleanWork(): void {
   const projects = join(state, "projects");
+  if (!existsSync(projects)) return;
   for (const entry of readdirSync(projects, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const directory = join(projects, entry.name);
