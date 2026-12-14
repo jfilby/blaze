@@ -1340,6 +1340,23 @@ class FunctionEmitter {
     return accessed;
   }
 
+  /** How a sequence's elements are laid out in a dynamic array. */
+  private sequenceShape(element: SemanticType | null): { size: string; kind: number } {
+    const elementKind = element === null ? "" : String(fieldOf(element,"kind"));
+    const unshaped = elementKind === "ref" && fieldOf(element as SemanticType,"of") === null && fieldOf(element as SemanticType,"name") === undefined;
+    const kind = element !== null && isTextType(element)
+      ? 1
+      : element !== null && isBoolean(element)
+        ? 2
+        : unshaped
+          ? 4
+          : element !== null && ((isReference(element) && elementKind !== "ptr") || elementKind === "array")
+            ? 3
+            : 0;
+    const size = element !== null && elementKind === "primitive" ? `sizeof(${declaredType(element)})` : "8";
+    return { size, kind };
+  }
+
   private loop(loop: SemanticLoop, depth: number): void {
     // The buffer a `for..of` iterates is read here, in the scope the loop was
     // entered in, and not in the loop's own. An element declared under the
@@ -2423,24 +2440,13 @@ class FunctionEmitter {
         // word, which is what the machine backend writes too. A reference is a
         // handle whose bits are already the word the dynamic array holds.
         const element = elementTypeOf(carried);
-        const elementKind = element === null ? "" : String(fieldOf(element,"kind"));
         // A named reference and a block are pointers the dynamic list holds as
         // handles; an unshaped reference is already the word the list holds,
         // and a number, a text and a truth are boxed as themselves. The kind is
         // the element type the declaration names, not what the elements turn
         // out to hold.
-        const unshapedElement = elementKind === "ref" && fieldOf(element as SemanticType,"of") === null && fieldOf(element as SemanticType,"name") === undefined;
-        const kind = element !== null && isTextType(element)
-          ? 1
-          : element !== null && isBoolean(element)
-            ? 2
-            : unshapedElement
-              ? 4
-              : element !== null && ((isReference(element) && elementKind !== "ptr") || elementKind === "array")
-                ? 3
-                : 0;
-        const size = element !== null && String(fieldOf(element,"kind")) === "primitive" ? `sizeof(${declaredType(element)})` : "8";
-        return `${RUNTIME_NAME}_box_sequence((const void*)(${written}), ${size}, (int64_t)${kind})`;
+        const shape = this.sequenceShape(element);
+        return `${RUNTIME_NAME}_box_sequence((const void*)(${written}), ${shape.size}, (int64_t)${shape.kind})`;
       }
       if (String(fieldOf(carried,"kind")) === "ref" && fieldOf(carried,"of") === null && fieldOf(carried,"name") === undefined) return written;
       if (isReference(carried)) return `blaze_value_ref((void*)(${written}))`;
@@ -2518,6 +2524,13 @@ class FunctionEmitter {
     if (isWideType(carried) && isNumber(as)) return this.narrowWide(written, carried, as);
     if (fromDynamic && isNumber(as)) {
       return `${RUNTIME_NAME}_to_number(${written})`;
+    }
+    // A dynamic sequence read where a typed block is expected is the dynamic
+    // array copied back at the element type the block states. The generic
+    // return that made it dynamic is not the block a reader indexes.
+    if (as !== null && isSequence(as) && (fromDynamic || dynamicCarried) && (carried === null || !isSequence(carried))) {
+      const shape = this.sequenceShape(elementTypeOf(as));
+      return `((${declaredType(as)})(uintptr_t)${RUNTIME_NAME}_unbox_sequence(${written}, ${shape.size}, (int64_t)${shape.kind}))`;
     }
     if (fromDynamic && isReference(as)) {
       // A dynamic value may be a compiled record or a dictionary handle. The

@@ -1489,6 +1489,49 @@ proc blaze_rt_box_sequence*(source: pointer, elementSize: csize_t, kind: int64):
       discard blaze_rt_array_push(handle, boxed)
   handle
 
+proc blaze_rt_unbox_sequence*(handle: float64, elementSize: csize_t, kind: int64): pointer {.exportc, cdecl.} =
+  ## The inverse of blaze_rt_box_sequence: a dynamic array read where a typed
+  ## block is expected. The elements are copied at the width and kind the
+  ## target block states, so a reader indexes the records it declared.
+  let size = elementSize
+  if size == 0'u64:
+    return nil
+  let at = blazeDynIndex(handle)
+  if at < 0 or blazeDynValues[at].kind != dynArray:
+    return nil
+  let items = blazeDynValues[at].items
+  let block = blaze_rt_array_new(csize_t(items.len), size)
+  if block == nil and items.len > 0:
+    blaze_rt_raise("out of memory")
+  for index in 0 ..< items.len:
+    let item = items[index]
+    let element = cast[pointer](cast[uint](block) + uint(index * int(size)))
+    if kind == 4 or kind == 3:
+      copyMem(element, unsafeAddr item, 8)
+    elif kind == 1:
+      let textAt = blazeDynIndex(item)
+      let text = if textAt >= 0: blazeDynValues[textAt].text else: cstring(nil)
+      copyMem(element, unsafeAddr text, sizeof(text))
+    elif kind == 2:
+      let number = blaze_rt_to_number(item)
+      if size == 1'u64: cast[ptr UncheckedArray[uint8]](element)[0] = (if number != 0.0: 1'u8 else: 0'u8)
+      else:
+        var held: float64 = if number != 0.0: 1.0 else: 0.0
+        copyMem(element, addr held, 8)
+    else:
+      let number = blaze_rt_to_number(item)
+      if size == 1'u64: cast[ptr UncheckedArray[uint8]](element)[0] = (if number != 0.0: 1'u8 else: 0'u8)
+      elif size == 2'u64:
+        var small: uint16 = uint16(number)
+        copyMem(element, addr small, 2)
+      elif size == 4'u64:
+        var small: float32 = float32(number)
+        copyMem(element, addr small, 4)
+      else:
+        var held = number
+        copyMem(element, addr held, 8)
+  block
+
 ## ---------------------------------------------------------------------- ##
 ## Dictionaries                                                            ##
 ## ---------------------------------------------------------------------- ##

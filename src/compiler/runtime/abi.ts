@@ -1391,6 +1391,18 @@ entry(
     "The elements are boxed one at a time: kind 0 is a number, kind 1 a text, and the block's header states how many there are. Returns a managed handle.",
     { tags: ["object"] },
   ),
+  entry(
+    "blaze_rt_unbox_sequence",
+    "void*",
+    [
+      ["handle", "double"],
+      ["elementSize", "size_t"],
+      ["kind", "int64_t"],
+    ],
+    "Copies a dynamic array back into a block of the element type.",
+    "The inverse of blaze_rt_box_sequence: a sequence a generic returned as a dynamic value is read where a typed block is expected. kind 0 is a number, 1 a text, 2 a truth, 3 a reference and 4 the dynamic word itself.",
+    { tags: ["object"] },
+  ),
   entry("blaze_rt_json_get", "double", [["obj", "double"], ["field", "const char*"]], "Reads a field from a dynamic object.", "Returns the value.", { tags: ["object"] }),
   entry("blaze_rt_random", "double", [], "Returns a pseudo-random double in [0, 1).", "Returns the value.", { tags: ["host"] }),
   entry(
@@ -7689,6 +7701,42 @@ const char* blaze_rt_to_text(BlazeValue value) {
    use used to answer an empty dynamic array, so asking one whether it was an
    array was true and every element the list held was gone. The elements are
    boxed one at a time here instead, so the dynamic value is the list. */
+/* The inverse of the box above: a dynamic array read where a typed block is
+   expected, as a generic function's return is. The elements are copied at the
+   width and kind the target block states; a keep of the dynamic array would
+   leave the reader indexing boxed words as the records they name. */
+void* blaze_rt_unbox_sequence(double handle, size_t elementSize, int64_t kind) {
+  blaze_dyn* d = blaze_dyn_lookup(handle);
+  if (d == NULL || d->kind != BLAZE_DYN_ARRAY) return blaze_pointer_of_handle(handle);
+  const size_t count = d->count;
+  unsigned char* block = (unsigned char*)blaze_rt_array_new(count, elementSize);
+  if (block == NULL && count > 0) blaze_rt_raise("out of memory");
+  for (size_t at = 0; at < count; at += 1) {
+    const double item = ((double*)d->items)[at];
+    unsigned char* element = block + at * elementSize;
+    if (kind == 4) {
+      memcpy(element, &item, sizeof item);
+    } else if (kind == 3) {
+      void* pointer = blaze_pointer_of_handle(item);
+      memcpy(element, &pointer, sizeof pointer);
+    } else if (kind == 1) {
+      const char* text = blaze_rt_text_of_word(item);
+      memcpy(element, &text, sizeof text);
+    } else if (kind == 2) {
+      const unsigned char truth = blaze_rt_to_number(item) != 0.0 ? 1 : 0;
+      if (elementSize == 1) element[0] = truth;
+      else { double number = truth; memcpy(element, &number, sizeof number); }
+    } else {
+      const double number = blaze_rt_to_number(item);
+      if (elementSize == 1) element[0] = number != 0.0 ? 1 : 0;
+      else if (elementSize == 2) { uint16_t small = (uint16_t)number; memcpy(element, &small, sizeof small); }
+      else if (elementSize == 4) { float small = (float)number; memcpy(element, &small, sizeof small); }
+      else memcpy(element, &number, sizeof number);
+    }
+  }
+  return block;
+}
+
 double blaze_rt_box_sequence(const void* block, size_t elementSize, int64_t kind) {
   blaze_dyn* d = blaze_dyn_new(BLAZE_DYN_ARRAY);
   d->items = NULL;
