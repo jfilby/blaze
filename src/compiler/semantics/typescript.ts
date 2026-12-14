@@ -11853,7 +11853,11 @@ class TypeScriptParser {
     // A branch whose condition is written false is not code the program runs,
     // and what it holds is not a construct the build should refuse.
     const dead = isNumberLiteral(condition, "0");
-    const then = dead ? this.discardedBody() : this.withNarrowing(this.narrowingOf(condition, true), () => this.readBody());
+    // A generic return is the dynamic array the compiler cannot name as a
+    // `Statement[]`; spreading it reads the elements one at a time and builds
+    // the typed block `narrowAfter` reads. The `otherwise` arm already walks
+    // the same array this way.
+    const then = dead ? this.discardedBody() : [...this.withNarrowing(this.narrowingOf(condition, true), () => this.readBody())];
     const otherwise: Statement[] = [];
     if (this.accept("else")) {
       const settled = this.narrowingOf(condition, false);
