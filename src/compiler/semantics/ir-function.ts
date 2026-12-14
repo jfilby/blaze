@@ -2037,15 +2037,6 @@ class FunctionBody {
         disagreeing = considered.filter((one) => one.read !== first.read).map((one) => one.name);
       }
     }
-    if (disagreeing.length > 0 && String(fieldOfValue(use, "kind")) === "type" && useType.kind === "ref" && useType.of === null) {
-      const text = considered.filter((one) => parseType(one.read.slice(0, one.read.lastIndexOf(" at "))).kind === "text");
-      const [tag] = text;
-      if (tag !== undefined && text.every((one) => one.read === tag.read)) {
-        first = tag;
-        disagreeing = [];
-        considered = text;
-      }
-    }
     if (disagreeing.length === 0) return considered.map((one) => one.name);
     // A box is a one-field record the frontend builds for a captured list. The
     // boxes a program writes may hold different element types, but the field is

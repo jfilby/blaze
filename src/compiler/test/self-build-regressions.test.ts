@@ -1446,3 +1446,61 @@ test("a function hands back the absent reference a void helper answers", () => {
   assert.match(ir, /call skip/, "the helper runs for what it does");
   assert.match(ir, /nothing\[ref</, "the body hands back the absent reference");
 });
+
+test("an arrow in a class method captures the instance as the class", () => {
+  // `this` inside a method is lowered to the method's instance parameter.
+  // An arrow the method writes captures that name, so the lifted function
+  // takes it at the class reference rather than as an unshaped dynamic word:
+  // the dynamic carry turned every call of the arrow into a descriptor copy of
+  // the parser object.
+  const source = [
+    "class Parser {",
+    "  value = 7;",
+    "  read(): number { return this.value; }",
+    "  later(): () => number { return () => this.read(); }",
+    "}",
+    "export function demo(): number { return new Parser().later()(); }",
+  ].join("\n");
+  const read = readTypeScriptModule(`${source}\nmain();\n`, "module.ts", false);
+  assert.equal(read.count, 0, read.refused.map((one) => `${one.line}: ${one.message}`).join("; "));
+  const lifted = (read.analysis.functions as { name: string; handle?: { captures?: string[]; params?: { name: string; type: unknown }[] } }[])
+    .find((entry) => entry.name.startsWith("__closure_module_") && entry.handle?.captures?.includes("self"));
+  assert.ok(lifted !== undefined, "the arrow capturing the instance is lifted");
+  const self = lifted.handle?.params?.find((param) => param.name === "self");
+  assert.deepEqual(self?.type, { kind: "ref", of: null, name: "Parser" }, "the captured instance keeps its class reference");
+});
+
+test("a map entry's record keeps its declared layout through the loop", () => {
+  // The map's value type is an inline record. The loop reads the entry out of
+  // the dictionary by position; without the declared type on that read the
+  // entry was an unshaped handle, and `entry.type` was matched to whichever
+  // layout had a text field of that name instead of the record's reference.
+  const source = [
+    "interface Expr { kind: string; name?: string }",
+    "class Table {",
+    "  private readonly entries = new Map<string, { name: string; type: Expr }>();",
+    "  fill(key: string): void {",
+    '    this.entries.set(key, { name: key, type: { kind: "text" } });',
+    "  }",
+    "  count(): number {",
+    "    let total = 0;",
+    "    for (const [name, entry] of this.entries) {",
+    '      if (entry.type.kind === "text") entry.type = { kind: "number" };',
+    "      total += name.length;",
+    "    }",
+    "    return total;",
+    "  }",
+    "}",
+    'export function demo(): number { const table = new Table(); table.fill("a"); return table.count(); }',
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const fn = semanticsOf(phase)["Table_count"];
+  const contract = phase.program.files[0].functions["Table_count"];
+  assert.ok(fn !== undefined && contract !== undefined, "the loop method is resolved");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the record field reads and writes at its layout");
+  const ir = printSemanticFunction(fn);
+  assert.match(ir, /let object\[ref<Record_name_type__\d+>\] entry/, "the loop's value binding is the record type");
+  assert.match(ir, /load_field\[text\][^\n]*entry Record_name_type__\d+ type/, "the field is read at the record's offset");
+  assert.match(ir, /store_field local\[ref<Record_name_type__\d+>\] entry Record_name_type__\d+ type/, "the field is written at the record's offset");
+  assert.doesNotMatch(ir, /blaze_rt_object_get_from_handle/, "no descriptor read guesses at the field");
+});

@@ -5836,7 +5836,13 @@ class TypeScriptParser {
     this.arrowBoxes = new Map();
     this.arrowLifts = [];
     this.scopeFrames = [];
-    if (self) this.valueClasses.set(this.selfName, info.name);
+    if (self) {
+      this.valueClasses.set(this.selfName, info.name);
+      // A method's `self` is the instance the class names, so an arrow the
+      // method writes and that captures it is handed the instance pointer, not
+      // the dynamic word a name with no type is carried in.
+      this.valueTypes.set(this.selfName, this.referenceTo(info.name));
+    }
     for (const param of params) {
       const paramName = String(fieldOf(param, "name"));
       const typeName = this.classTypeName(String(fieldOf(param, "typeName")));
@@ -12139,6 +12145,12 @@ class TypeScriptParser {
         name: readName,
         args: [{ k: "ident", name: held }, { k: "ident", name: index }],
       };
+      // A reference is read by the call that answers a reference: the
+      // dictionary holds the handle, and the IR needs the type of the call to
+      // be the reference it is rather than the double it is carried in. A
+      // sequence is the block the dictionary holds, for the same reason.
+      const stored = this.storedKind(type);
+      if (stored === "reference" || stored === "sequence") (read as Expression & { returns?: TypeExpr }).returns = type;
       const value = type.kind === "primitive" && type.name === "bool"
         ? { k: "binary" as const, op: "!=" as const, left: read, right: { k: "literal" as const, text: "0" } }
         : read;

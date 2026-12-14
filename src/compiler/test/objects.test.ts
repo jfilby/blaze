@@ -967,6 +967,35 @@ test("a field read in a tag branch is the arm's layout", () => {
   assert.match(text, /load_field\[\[\]f64\] local\[ref<any>\] value Object2 values/);
 });
 
+test("an unshaped field read with text and reference layouts goes by name", () => {
+  // Two layouts hold `value`, one as text at offset 0 and one as a reference
+  // at offset 8. The use says nothing about which record the value is, so the
+  // read asks the record's descriptor by name rather than picking the text
+  // field and reading the reference as the bytes of a text.
+  const phase = phaseOf(
+    "typescript",
+    {
+      "1.ts": [
+        "interface TextBox { value: string }",
+        "interface Expr { kind: string }",
+        "interface RefBox { pad: number; value: Expr }",
+        "function read(value: any): string {",
+        "  return value.value.kind;",
+        "}",
+        "export function demo(): string {",
+        '  const box: RefBox = { pad: 1, value: { kind: "ref" } };',
+        "  return read(box);",
+        "}",
+        "main();",
+        "",
+      ].join("\n"),
+    },
+    "1.ts",
+  );
+  const printed = printSemanticFunction(semanticsOf(phase)["read"] as never);
+  assert.match(printed, /blaze_rt_object_get_from_handle/, "the field is read by name");
+});
+
 test("a field no layout holds still answers the reference itself", () => {
   // Nothing the program lays out says what is behind the reference, so the
   // only value the IR can name is the reference — which is what a body that
