@@ -13,7 +13,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -52,13 +52,19 @@ function inspect(compiler: string[]): BuildStatus {
 }
 
 /** The binary a stage delivered, which the next stage runs. */
-function delivered(compiler: string[]): string {
+function delivered(compiler: string[], stage: string): string {
   const status = inspect(compiler);
   assert.equal(status.status, "success", `the stage did not build: ${JSON.stringify(status)}`);
   assert.ok(status.output !== undefined, "the stage has no output path");
   const binary = resolve(state, status.output as string);
   assert.ok(existsSync(binary), `the stage did not deliver ${binary}`);
-  return binary;
+  // The next build writes the same output path, so the binary this stage ran
+  // is kept beside it. Reading the path after the next build would compare a
+  // stage with itself.
+  const kept = `${binary}.${stage}`;
+  copyFileSync(binary, kept);
+  chmodSync(kept, 0o755);
+  return kept;
 }
 
 function build(compiler: string[]): void {
@@ -83,7 +89,10 @@ function cleanWork(): void {
     if (!entry.isDirectory()) continue;
     const directory = join(projects, entry.name);
     rmSync(join(directory, "work"), { recursive: true, force: true });
-    for (const file of ["generation.json", "incremental.json", "candidates.json"]) {
+    // The contract and input records are the frontend's cache. A stage with a
+    // source tree of its own re-resolves them; leaving a one-gigabyte contract
+    // beside a small JSON reader is the storage hazard the build already knows.
+    for (const file of ["generation.json", "incremental.json", "candidates.json", "contract.json", "input.json"]) {
       rmSync(join(directory, file), { force: true });
     }
   }
@@ -128,6 +137,10 @@ function fixtureAnswer(compiler: string[], at: { cwd: string; name: string }, fn
   assert.ok(status.output !== undefined, "the fixture has no output path");
   const binary = resolve(at.cwd, ".blaze", status.output as string);
   assert.ok(existsSync(binary), `the fixture did not deliver ${binary}`);
+  // A native delivery copies the linked program; the copy keeps the bytes and
+  // not the executable bit. The stage comparison runs the program, so the bit
+  // is put back here rather than left to the host's copy.
+  chmodSync(binary, 0o755);
   const printed = command(compiler, ["ir", "blaze.toml", "--function", fn], at.cwd);
   const program = command([binary], [], at.cwd);
   return { ...built, ir: printed.stdout, program };
@@ -153,10 +166,13 @@ function normalised(record: unknown, root: string): unknown {
 }
 
 test("the native compiler reaches a fixed point over the compiler tree", { skip: !enabled }, () => {
-  // Stage 1 is built by Node from the installed tree.
+  // Stage 1 is built by Node from the installed tree. The state the test starts
+  // from is regenerable, and the contract a previous build left is not what
+  // this stage is said to be built from.
   const node = ["node", join(root, "cli.ts")];
+  cleanWork();
   build(node);
-  const stage1 = delivered(node);
+  const stage1 = delivered(node, "stage1");
   // The record is read where the stage finished: the stored record is the
   // project's one current record, and reading it after the next build reads
   // that build's answer for every stage.
@@ -166,13 +182,13 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
   // Stage 2 and stage 3 are built by the previous stage's binary.
   const one = [stage1];
   build(one);
-  const stage2 = delivered(one);
+  const stage2 = delivered(one, "stage2");
   const record2 = normalised(inspect(one), state);
   cleanWork();
 
   const two = [stage2];
   build(two);
-  const stage3 = delivered(two);
+  const stage3 = delivered(two, "stage3");
   const record3 = normalised(inspect(two), state);
   cleanWork();
 
