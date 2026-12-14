@@ -25727,7 +25727,11 @@ const items: TypeExpr = { kind: "slice", of: (sequence as { of: TypeExpr }).of }
       }
       const inner = rest.slice(open + 2, close);
       rest = rest.slice(close + 1);
-      const parser = this.nested(tokenize(inner));
+      // The nested parser reads the tokens while the interpolation is read;
+      // passing the array inline let the temporary be released at the call,
+      // leaving the child parser reading freed tokens.
+      const tokens = tokenize(inner);
+      const parser = this.nested(tokens);
       const value = parser.readExpression();
       if (parser.peek().kind !== "end") {
         this.report(`"${parser.peek().text}" follows a complete value`, `in the text of line ${token.line}`, parser.peek());
