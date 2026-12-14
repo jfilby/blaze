@@ -7363,13 +7363,19 @@ double blaze_value_ref(void* pointer) {
   return blaze_dynamic_from_value(blaze_pointer_value(pointer));
 }
 void* blaze_pointer_of_handle(double handle) {
-  // The word is either a handle's payload or the bits of a raw pointer a body
-  // carried as a double. Reading it through the dynamic value helper would
-  // cast a pointer's tiny double to an integer and lose every bit, so inspect
-  // the payload directly and fall back to the bits themselves.
+  // The word is either a handle's payload or a raw pointer a body carried as
+  // a double. The payload is inspected directly, because a handle is a bit
+  // pattern rather than the number its bits make. A body that carried a
+  // pointer as the number its address is, as (double)(uintptr_t)p does, is
+  // the address that number names: reading its bits instead answered the
+  // pointer's IEEE-754 exponent, and a field read through it faulted. Only a
+  // user-space, aligned address is a block, so a number that is not one keeps
+  // the old bit-pattern answer.
   BlazeValue value = blaze_dyn_tagged(handle);
   blaze_rt_entry* entry = blaze_registry_entry_of_payload(value.payload);
   if (entry != NULL) return entry->pointer;
+  const uintptr_t numeric = (uintptr_t)handle;
+  if (numeric >= 0x100000u && numeric < ((uintptr_t)1 << 47) && (numeric & 7u) == 0) return (void*)numeric;
   uint64_t bits = 0;
   memcpy(&bits, &handle, sizeof bits);
   return (void*)(uintptr_t)bits;
