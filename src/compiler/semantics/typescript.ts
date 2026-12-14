@@ -17813,11 +17813,13 @@ class TypeScriptParser {
     let elements = sequence.kind === "slice" || sequence.kind === "array" ? sequence.of : null;
     // A list of unshaped elements is still a list: a callback over it reads an
     // untyped element, which is what the source asking for its elements gets.
-    // Only a reference the read took for a list is not one.
     // A list another module offers is the shape its declaration names, and its
     // contract type erases to the reference: `HOST_SERVICES.map(...)` is a list
-    // of the service the exported annotation writes.
-    if (elements === null) {
+    // of the service the exported annotation writes. A list of an interface
+    // reads its shape without the name the annotation wrote, so the shape is
+    // consulted when the element type says nothing as well.
+    const unshapedElement = elements !== null && elements.kind === "ref" && elements.of === null && elements.name === undefined;
+    if (elements === null || unshapedElement) {
       let shape = this.shapeOf(receiver);
       // A field read through a named reference whose shape the body does not
       // hold is the field its declaration writes. The reference names the
