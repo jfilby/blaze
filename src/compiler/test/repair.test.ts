@@ -624,7 +624,7 @@ test("an accumulator is inlinable, which is the callee most worth inlining", () 
   assert.ok(typeof outcome === "object" && "applied" in outcome, `an accumulator is inlinable: ${JSON.stringify(outcome)}`);
   const ir = typeof outcome === "object" && "applied" in outcome ? printSemanticFunction(outcome.applied) : "";
   assert.match(ir, /inlined\d+/, "the callee's names were renamed into this function");
-  assert.doesNotMatch(ir, /accumulate\(/, "the call the body replaced is gone from the caller");
+  assert.doesNotMatch(ir, /\bcall(?:\[[^\]]*\])?\s+accumulate\b/, "the call the body replaced is gone from the caller");
 });
 
 /** Resolves one function of its own library and applies one proposal to it. */
