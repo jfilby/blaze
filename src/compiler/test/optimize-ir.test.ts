@@ -2030,6 +2030,8 @@ test("a modular multiply by one is the value it multiplies", () => {
   const once = printed(wideSubject(modular("u256_mul_mod", wideFrom("1"), { k: "local", type: U256, name: "x" }, { k: "local", type: U256, name: "p" })));
   assert.doesNotMatch(once, /u256_mul_mod/);
   assert.doesNotMatch(once, /u256_add_mod/);
+  assert.match(once, /return local\[u256\] x\b/, `the product by one is x itself:\n${once}`);
+  assert.doesNotMatch(once, /return local\[u256\] p\b/, "the modulus is not the answer");
 });
 
 test("a modular multiply reads its modulus as many times as the source did", () => {
