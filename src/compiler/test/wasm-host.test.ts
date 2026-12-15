@@ -178,6 +178,17 @@ test("a value interpolated into a text is written the way the language writes it
   await compute("n: number", ["  console.log(`value ${n}`);", "  return n;"], "run\n2.5\n\n", "value 2.5\nRESULT 2.5\n");
 });
 
+test("a text built at run time joins its parts into one text", async () => {
+  // A text with an interpolated value is built by the runtime's join, and its
+  // length is the length of the joined text rather than of any one part.
+  await compute(
+    "n: number",
+    ["  const label = `a${n}b`;", "  console.log(label.length);", "  return n;"],
+    "run\n5\n\n",
+    "3\nRESULT 5\n",
+  );
+});
+
 test("two texts are joined by the runtime, which owns the answer", async () => {
   await compute("n: number", ["  let t = `a` + `b`;", "  console.log(t);", "  return n;"], "run\n1\n\n", "ab\nRESULT 1\n");
 });
