@@ -97,7 +97,7 @@ function driverFor(source: string): string {
   return generateProgramDriver(resolved, false, "c", true);
 }
 
-modelTest("the calls of the SQLite facility lower to the entry points of the ABI", () => {
+test("the calls of the SQLite facility lower to the entry points of the ABI", () => {
   const written = driverFor(`const db = sqlite.open(":memory:");
 const stmt = sqlite.prepare(db, "SELECT 1");
 sqlite.bindText(stmt, 1, "a");
@@ -138,7 +138,7 @@ sqlite.close(db);
   assert.match(written, /#include "blaze_sqlite\.h"/, "the driver includes the header of the ABI");
 });
 
-modelTest("a program that does not use SQLite includes no SQLite header", () => {
+test("a program that does not use SQLite includes no SQLite header", () => {
   const phase = phaseOf("typescript", { "main.ts": 'console.log("hello");' }, "main.ts");
   if (phase.body === undefined) throw new Error("no program body");
   const resolved = resolveProgram(phase.body, phase.program, phase.objectNames, phase.objectLayouts, phase.objectKeys);
