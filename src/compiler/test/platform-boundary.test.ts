@@ -107,6 +107,51 @@ test("a stat of a path that is not there answers the absence", async () => {
   assert.equal(info.isFile(), true);
 });
 
+test("the native file services refuse a missing path with Node-shaped codes", () => {
+  const adapter = new URL("../core/platform-native.ts", import.meta.url).href;
+  const script = `
+    const messages = [];
+    globalThis.hostWriteError = (text) => messages.push(text);
+    globalThis.readTextFile = () => "";
+    globalThis.fs = {
+      existsSync: () => 0,
+      fileKindSync: () => 0,
+      dirCountSync: () => -1,
+      fsyncPath: () => 0,
+      rmSync: () => 0,
+      readFileSync: () => 0,
+    };
+    const platform = await import(${JSON.stringify(adapter)});
+    const results = {};
+    for (const [name, call] of Object.entries({
+      readFile: () => platform.readFile("/missing"),
+      readFileSync: () => platform.readFileSync("/missing"),
+      stat: () => platform.stat("/missing"),
+      readdir: () => platform.readdir("/missing"),
+      rm: () => platform.rm("/missing", false, false),
+      sync: async () => {
+        const handle = await platform.open("/missing", "r");
+        await handle.sync();
+      },
+    })) {
+      try {
+        await call();
+        results[name] = { thrown: false };
+      } catch (error) {
+        results[name] = { thrown: true, code: error.code, message: error.message };
+      }
+    }
+    console.log(JSON.stringify(results));
+  `;
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+  const results = JSON.parse(output) as Record<string, { thrown: boolean; code?: string; message?: string }>;
+  for (const [name, result] of Object.entries(results)) {
+    assert.equal(result.thrown, true, `${name} refuses a missing path`);
+    assert.equal(result.code, "ENOENT", `${name} carries ENOENT`);
+    assert.match(result.message ?? "", /\/missing/, `${name} names the path`);
+  }
+});
+
 test("the native parseArgs agrees with node:util across short clusters and values", () => {
   const options = {
     verbose: { type: "boolean" as const, short: "v" },
