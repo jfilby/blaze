@@ -1142,3 +1142,30 @@ build/fixed-point run. The Python `{k,value}` layout blocker recorded at
 boolean/named-reference regression (`5addbf7`); no stage-1 build has been run
 since that change and the subsequent critical-bug fixes, so the next stage-1
 failure is still unnamed.
+
+## Status at the `7de9781` stage-1 binary
+
+The Node compiler built stage 1 from `7de9781` (`sha256
+502c7f0893eaba89ce2e0fe88a0f03375ec603b7c444beb814b8f972dd97be74`). The
+Python-layout blocker and the `Walk_statement` record-list cast are gone: a
+`fieldOf` list cast now keeps the element layout that wrote the list. The
+paired repro reads a dynamic `type` field through the declared record layout
+and prints `11` on both backends.
+
+The stage-1 binary still does not build the smallest projects end to end. The
+repros and the new stopping points are:
+
+- `t1` (`const values: number[] = []; values.push(x);`) and `t2` (several
+  local numbers) still fault, now in `semantics_ir_resolve_ts__readValue` from
+  `walkReadStatements`: the `value` it is handed is null where a declaration
+  should carry one.
+- `const x = 1; console.log(x);` and `console.log(1);` reach "Program IR: the
+  program is resolved and validated", then stop with "a dictionary handle that
+  the runtime did not create" while writing the build record.
+- `const a: number[] = []; console.log(a.length);` stops with "a typed array
+  cannot be used as f64" before the program IR.
+- `function f(): number { return 1; } console.log(f());` stops with `"f" reads
+  a name the scope around it does not hold`.
+
+These are the next four compiler bugs for the stage-1 loop. The `ir` command
+with no `--function` also still reads an empty path on this binary.
