@@ -429,6 +429,17 @@ function findUp(start: string, marker: string): string {
   }
 }
 
+/** The repository root above `start`: the vendored deps and the compiler project beside them. */
+function findDataRoot(start: string): string {
+  let directory = normalizePath(start);
+  for (;;) {
+    if (existsSync(join(directory, "deps")) && existsSync(join(directory, join("src", "compiler", "blaze.toml")))) return directory;
+    const parent = dirname(directory);
+    if (parent === directory) return "";
+    directory = parent;
+  }
+}
+
 /**
  * The directory a build reads its vendored sources from.
  *
@@ -444,13 +455,14 @@ export function compilerDataRoot(): string {
   if (named !== undefined && named !== "") return resolve(named);
   const executable = hostExecPath();
   if (executable !== "") {
-    const beside = findUp(dirname(executable), "deps");
+    const beside = findDataRoot(dirname(executable));
     if (beside !== "") return beside;
   }
   // A binary copied away from its tree still has the process's directory when
-  // that directory is the package: the marker is what makes it the right root,
-  // and a directory without it answers nothing rather than being taken as one.
-  return findUp(process.cwd(), "deps");
+  // that directory is the repository: the markers are what make it the right
+  // root, and a directory without them answers nothing rather than being taken
+  // as one.
+  return findDataRoot(process.cwd());
 }
 
 /** The compiler's own source package, which its fingerprint walks. */
