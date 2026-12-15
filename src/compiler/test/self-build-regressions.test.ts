@@ -1569,3 +1569,36 @@ test("a promise continuation with a void arm keeps the dynamic result", () => {
   assert.match(ir, /blaze_rt_dict_set_ref|Promise\.failed/, "the continuation is lowered");
   assert.doesNotMatch(ir, /holds a ref<Outcome[^>]*>, not a void/);
 });
+
+test("a method in a module value answers the record its callee answers", () => {
+  // The module value is read before the module loop reaches the declarations,
+  // so a method whose body calls a function was typed from an empty table of
+  // declared results and answered the dynamic reference. The closure then
+  // returned a boxed handle where its caller expected the named record's
+  // pointer. The signatures are read before the state getter's initializer.
+  const source = [
+    "interface Outcome { value: number }",
+    "interface Tools { read(): Outcome }",
+    "export const tools: Tools = { read() { return make(); } };",
+    "function make(): Outcome { return { value: 1 }; }",
+  ].join("\n");
+  const read = readTypeScriptModule(source, "module.ts", false);
+  assert.equal(read.count, 0, read.refused.map((one) => `${one.line}: ${one.message}`).join("; "));
+  const closure = read.analysis.functions.find((fn) => fn.name.startsWith("__closure_module_") && !fn.name.startsWith("__closure_code_"));
+  assert.ok(closure !== undefined, "the method lifted to a closure");
+  assert.deepEqual(closure.returns, { kind: "ref", of: null, name: "Outcome__module" });
+});
+
+test("a map of truths reads an absent key as the false it holds", () => {
+  // A boolean entry is read as the question of whether the stored one is not
+  // zero, and the absent arm is the zero of that same truth. Writing the
+  // absent arm as the number zero made the selection's two arms different
+  // types, and the comparison beside it refused the function.
+  const source = [
+    "function probe(table: Map<string, boolean>, key: string): boolean {",
+    "  return table.get(key) === true;",
+    "}",
+  ].join("\n");
+  const { fn, contract } = resolved(source, "probe");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), []);
+});

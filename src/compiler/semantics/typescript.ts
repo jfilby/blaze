@@ -4410,6 +4410,10 @@ class TypeScriptParser {
     for (const name of this.importedTypeNames) this.pendingValues.add(name);
     this.typeTable.classes = this.classTable.names;
     this.position = 0;
+    // A top-level value is read here, before the module loop reaches the
+    // declarations: a method written in its initializer answers what a call
+    // states, so the signatures of the file's functions are known first.
+    this.prescanFunctions();
     this.seedStateGetters();
   }
 
@@ -5290,14 +5294,26 @@ class TypeScriptParser {
       }
       case "arrow": {
         // An arrow held in a field is the function the field is: the signature
-        // it lifted to is what a call through the field is read against.
-        const lifted = this.liftedArrows.get(String(fieldOf(value, "name")));
+        // it lifted to is what a call through the field is read against. A
+        // function the file declares, read as a value, has no lifted body of
+        // its own; its binding carries the signature of the declaration.
+        const arrowName = String(fieldOf(value, "name"));
+        const lifted = this.liftedArrows.get(arrowName);
         if (lifted !== undefined) {
           shape = {
             kind: "function",
             params: (fieldOf(lifted, "params") as { type: TypeExpr }[]).map((param) => this.shapeOfTypeExpr(fieldOf(param, "type") as TypeExpr)),
             returns: this.shapeOfTypeExpr(fieldOf(lifted, "returns") as TypeExpr),
           };
+        } else {
+          const binding = this.arrowBindings.get(arrowName);
+          if (binding !== undefined) {
+            shape = {
+              kind: "function",
+              params: binding.params.map((param) => this.shapeOfTypeExpr(param.type)),
+              returns: this.shapeOfTypeExpr(binding.returns),
+            };
+          }
         }
         break;
       }
@@ -6977,7 +6993,6 @@ class TypeScriptParser {
     // The signatures are read before any body, so a call to a function declared
     // later is a call of a function whose result is known — which is what a
     // field of that result, a method on it, or `in` over it needs.
-    this.prescanFunctions();
     const functions: DeclaredFunction[] = this.emitClasses();
     /** The names `export { f }` offered, which a declaration may name later. */
     const namesExported: Record<string, true> = {};
@@ -21477,7 +21492,9 @@ class TypeScriptParser {
         ? { k: "text", parts: [{ k: "text", value: "" }] }
         : kind === "reference" || sequence
           ? { k: "null" }
-          : { k: "literal", text: "0" };
+          : kind === "bool"
+            ? { k: "literal", text: "0", boolean: true }
+            : { k: "literal", text: "0" };
       const chosen: Expression = { k: "conditional", condition: has, then: held, otherwise };
       const answer = sequence ? collection.value : kind === "reference" ? collection.value : kind === "bool" ? BOOLEAN_RESULT : collection.value;
       this.expressionTypes.set(chosen, answer);
