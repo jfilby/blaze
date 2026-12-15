@@ -2989,6 +2989,16 @@ test("a method named length is a call, not the length of its receiver", () => {
   );
   const functions = Object.keys(phase.program.files[0]?.functions ?? {});
   assert.ok(functions.includes("Window_length"), `the method is a function of the file: ${functions.join(", ")}`);
+  const semantics = semanticsOf(phase);
+  const measure = printSemanticFunction(semantics.Window_measure as NonNullable<typeof semantics.Window_measure>);
+  assert.match(
+    measure,
+    /return \[call\[f64\] Window_length \[arg\[ref<Window>\] local\[ref<Window>\] self arg\[f64\] const\[f64\] 1\]/,
+    "the receiver is the method's self argument",
+  );
+  assert.doesNotMatch(measure, /\[length\[/, "the call is not the receiver's length property");
+  const method = printSemanticFunction(semantics.Window_length as NonNullable<typeof semantics.Window_length>);
+  assert.match(method, /return \[add\[f64\] \[load_field\[f64\] local\[ref<Window>\] self Window width\] local\[f64\] n\]/);
 });
 
 test("a collection allocation may end its arguments with a comma", () => {
