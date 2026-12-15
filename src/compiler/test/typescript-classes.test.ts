@@ -97,6 +97,25 @@ test("a field names its type in every form the language writes", () => {
   ].join("\n");
   const program = programOf("typescript", { "main.ts": source }, "main.ts");
   assert.ok(Object.keys(program.files[0].functions).includes("Ledger_total"));
+  const ir = irOf("typescript", { "main.ts": source }, "main.ts", "Ledger");
+  assert.match(ir, /field rows: array<ref<Record_name_count__main>,0>/, "the record list is typed by its record");
+  assert.match(ir, /field turns: array<slice<f64>,0>/, "the tuple list is typed by its tuple");
+  assert.match(ir, /field states: array<text,0>/, "the union list is typed by its text arm");
+  assert.match(
+    ir,
+    /store_field .* rows \[arrayConcat\[\[ref<Record_name_count__main>; 0\]\] \[buffer\[\[ref<Record_name_count__main>; 0\]\] element\[ref<Record_name_count__main>\] 0 \]/,
+    "the empty rows list has its record element type",
+  );
+  assert.match(
+    ir,
+    /store_field .* turns \[arrayConcat\[\[\[\]f64; 0\]\] \[buffer\[\[\[\]f64; 0\]\] element\[\[\]f64\] 0 \]/,
+    "the empty turns list has its tuple element type",
+  );
+  assert.match(
+    ir,
+    /store_field .* states \[arrayConcat\[\[text; 0\]\] \[buffer\[\[text; 0\]\] element\[text\] 0 \]/,
+    "the empty states list has its text element type",
+  );
 });
 
 test("a method's result may be a union of object types or a predicate", () => {
