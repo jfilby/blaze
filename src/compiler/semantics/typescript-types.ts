@@ -143,6 +143,8 @@ export type ResolvedType =
        * unnamed record becomes.
        */
       name?: string;
+      /** The module stem that declared the record's layout. */
+      stem?: string;
       /**
        * The arms a union of records was written as, in the order the source
        * wrote them. A record built from an interface has no arms; one built
@@ -728,6 +730,16 @@ function instantiate(
   return built;
 }
 
+function tableStem(table: TypeTable): string | undefined {
+  let at: TypeTable | undefined = table;
+  while (at !== undefined) {
+    const stem = fieldOf(at, "stem") as string | undefined;
+    if (stem !== undefined) return stem;
+    at = fieldOf(at, "parent") as TypeTable | undefined;
+  }
+  return undefined;
+}
+
 function instantiateUncached(
   decl: TypeDecl,
   args: readonly ResolvedType[],
@@ -748,7 +760,7 @@ function instantiateUncached(
       // An alias keeps the name it was written under: a union of records is
       // one layout at a callback boundary, and the name is what says which.
       return String(fieldOf(target, "kind")) === "record" && fieldOf(target, "name") === undefined
-        ? { ...(target as Extract<ResolvedType, { kind: "record" }>), name }
+        ? { ...(target as Extract<ResolvedType, { kind: "record" }>), name, stem: tableStem(scope) }
         : target;
     } finally {
       seen.delete(decl);
@@ -778,7 +790,7 @@ function instantiateUncached(
     }
     const declIndex = fieldOf(decl, "index") as string | null;
     if (declIndex !== null) index = resolveTypeText(scope, declIndex, params, seen);
-    return { kind: "record", fields, index, name };
+    return { kind: "record", fields, index, name, stem: tableStem(scope) };
   } finally {
     seen.delete(decl);
   }

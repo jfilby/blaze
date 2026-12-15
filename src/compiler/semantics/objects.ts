@@ -88,6 +88,36 @@ function fileNameStem(path: string): string {
   return stem === "" ? "file" : stem;
 }
 
+/** A resolved type written down so two field types can be compared whole. */
+function resolvedTypeKey(type: ResolvedType, seen: Set<ResolvedType> = new Set()): string {
+  const kind = String(fieldOf(type, "kind"));
+  if (kind === "primitive") return `primitive:${String(fieldOf(type, "name"))}`;
+  if (kind === "text") return "text";
+  if (kind === "list") return `list(${resolvedTypeKey(fieldOf(type, "of") as ResolvedType, seen)})`;
+  if (kind === "ref") {
+    const name = fieldOf(type, "name") as string | null;
+    return name === null ? "ref<any>" : `ref:${name}`;
+  }
+  if (kind === "record") {
+    const name = fieldOf(type, "name") as string | undefined;
+    if (name !== undefined) {
+      const stem = fieldOf(type, "stem") as string | undefined;
+      return stem === undefined ? `record:${name}` : `record:${name}__${stem}`;
+    }
+    if (seen.has(type)) return "record:recursive";
+    seen.add(type);
+    const fields = fieldOf(type, "fields") as ReadonlyMap<string, ResolvedField>;
+    const parts: string[] = [];
+    for (const [fieldName, field] of fields) {
+      parts.push(`${fieldName}${fieldOf(field, "optional") === true ? "?" : ""}:${resolvedTypeKey(fieldOf(field, "type") as ResolvedType, seen)}`);
+    }
+    parts.sort();
+    seen.delete(type);
+    return `record{${parts.join(",")}}`;
+  }
+  return kind;
+}
+
 /** The declaration whose fields a record holds, and the stem it is named by. */
 function recordDeclaration(table: TypeTable, shape: ResolvedType): { name: string; stem: string } | null {
   if (String(fieldOf(shape, "kind")) !== "record" || fieldOf(shape, "index") !== null || fieldOf(shape, "arms") !== undefined) return null;
@@ -109,7 +139,7 @@ function recordDeclaration(table: TypeTable, shape: ResolvedType): { name: strin
     for (const [fieldName, field] of left) {
       const other = right.get(fieldName);
       if (other === undefined || fieldOf(field, "optional") !== fieldOf(other, "optional") ||
-          typeToString(contractTypeOf(fieldOf(field, "type") as ResolvedType)) !== typeToString(contractTypeOf(fieldOf(other, "type") as ResolvedType))) {
+          resolvedTypeKey(fieldOf(field, "type") as ResolvedType) !== resolvedTypeKey(fieldOf(other, "type") as ResolvedType)) {
         same = false;
         break;
       }

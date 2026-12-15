@@ -3548,6 +3548,8 @@ interface ArrowBinding {
   captures: string[];
   /** The type each capture was held at when the arrow was written. */
   captureTypes: TypeExpr[];
+  /** Captures whose declaration had not been read when the arrow was lifted. */
+  pendingCaptures?: string[];
   /** The parameters the arrow itself was written with. */
   params: { name: string; type: TypeExpr; shape?: ResolvedType | null; default?: Expression }[];
   /**
@@ -4650,7 +4652,18 @@ class TypeScriptParser {
       const shape = resolveTypeName(this.typeTable, ownerName);
       if (shape.kind === "record") {
         const field = (fieldOf(shape, "fields") as Map<string, ResolvedField>).get(fieldName);
-        if (field !== undefined) return this.typeExprOfShape(fieldOf(field, "type") as ResolvedType);
+        if (field !== undefined) {
+          const fieldType = fieldOf(field, "type") as ResolvedType;
+          // A field holding a list of inline records names their declaration,
+          // as the annotation itself would: `TypeScriptFunction["params"]` is
+          // the list of `ParameterInfo`, not a list of unshaped handles.
+          const element = fieldType.kind === "list" ? fieldOf(fieldType, "of") as ResolvedType : fieldType;
+          const recordName = element.kind === "record" && fieldOf(element, "index") === null &&
+              fieldOf(element, "arms") === undefined
+            ? this.nameForRecord(element)
+            : null;
+          return this.typeExprOfShape(fieldType, recordName === null ? null : this.layoutRefName(recordName, fieldOf(element, "stem") as string | undefined));
+        }
       }
     } catch {
       // The declaration may be one the link holds rather than one this table
@@ -4778,7 +4791,8 @@ class TypeScriptParser {
    * stem is what tells them apart, and every reference to the declaration is
    * written with it.
    */
-  private layoutRefName(name: string): string {
+  private layoutRefName(name: string, fromStem?: string): string {
+    if (fromStem !== undefined) return `${name}__${fromStem}`;
     const declaration = typeDeclared(this.typeTable, name);
     if (declaration === undefined) return name;
     const scope = fieldOf(declaration, "scope") as TypeTable | undefined;
@@ -4800,7 +4814,7 @@ class TypeScriptParser {
     if (name === undefined) return null;
     const declaration = typeDeclared(this.typeTable, name);
     if (declaration !== undefined && (fieldOf(declaration, "params") as readonly string[]).length > 0) return null;
-    return this.layoutRefName(name);
+    return this.layoutRefName(name, fieldOf(shape, "stem") as string | undefined);
   }
 
   /**
@@ -4929,7 +4943,7 @@ class TypeScriptParser {
         // through the shape alone made it the unshaped reference an `any` is.
         // An interface is named where an annotation writes it and stays the
         // unshaped reference where only the shape is in hand.
-        const declared = name ?? (arms === undefined ? null : this.declarationRefName(shape));
+        const declared = name ?? this.declarationRefName(shape);
         return declared === null ? ANY_TYPE : { kind: "ref", of: null, name: declared };
       }
       default:
@@ -5817,6 +5831,7 @@ class TypeScriptParser {
     const savedFunctions = this.valueFunctions;
     const savedCollections = this.valueCollections;
     const savedRegexes = this.valueRegexes;
+    const savedArrowLifts = this.arrowLifts;
     this.tokens = this.allTokens;
     this.currentClass = self ? info : null;
     this.selfName = self ? this.instanceName(params) : "self";
@@ -5865,6 +5880,7 @@ class TypeScriptParser {
       this.valueFunctions = savedFunctions;
       this.valueCollections = savedCollections;
       this.valueRegexes = savedRegexes;
+      this.arrowLifts = savedArrowLifts;
     }
   }
 
@@ -8141,6 +8157,16 @@ class TypeScriptParser {
   }
 
   private parseFunction(name: Token, isAsync = false, isGenerator = false): TypeScriptFunction | null {
+    const savedArrowLifts = this.arrowLifts;
+    this.arrowLifts = [];
+    try {
+      return this.parseFunctionBody(name, isAsync, isGenerator);
+    } finally {
+      this.arrowLifts = savedArrowLifts;
+    }
+  }
+
+  private parseFunctionBody(name: Token, isAsync = false, isGenerator = false): TypeScriptFunction | null {
     // A function declared by the module is not a method: `this` names nothing
     // in it, and the class each of its names holds starts empty.
     this.currentClass = null;
@@ -9482,7 +9508,7 @@ class TypeScriptParser {
       if (signature !== null) this.valueFunctions.set(name, signature);
       const collection = this.annotationCollectionAt(start, new Set(["=", ";"]));
       const shape = resolveAnnotation(this.tokens, start, end, this.typeTable);
-      this.valueTypes.set(name, this.typeExprOfShape(shape));
+      this.valueTypes.set(name, this.typeFromTokens(start, end, false));
       const read = this.shapeForRead(shape);
       if (read !== null) this.valueShapes.set(name, read);
       const held = collection ?? this.collectionOfShape(shape);
@@ -9776,7 +9802,9 @@ class TypeScriptParser {
       ) {
         declaredType = ANY_TYPE;
       }
-      this.valueTypes.set(name.text, declaredType ?? asserted ?? initType);
+      const boundType = declaredType ?? asserted ?? initType;
+      this.valueTypes.set(name.text, boundType);
+      this.resolveCaptureType(name.text, boundType);
       // The field this name was read from, where the name is a short spelling
       // of a list a field holds: a push through the name grows the field too.
       const aliasBase = init.k === "member" && init.base.k === "ident"
@@ -17670,8 +17698,11 @@ class TypeScriptParser {
     line: number,
     isAsync: boolean,
   ): ArrowBinding {
+    const pendingCaptures: string[] = [];
     const captureTypes = captures.map((capture) => {
-      const type = this.boxTypeOf(capture) ?? this.valueTypes.get(capture) ?? ANY_TYPE;
+      const known = this.boxTypeOf(capture) ?? this.valueTypes.get(capture);
+      if (known === undefined) pendingCaptures[pendingCaptures.length] = capture;
+      const type = known ?? ANY_TYPE;
       // A text codec is no value of its own: the name holds the zero it is, so
       // a closure that captures one is handed a number and not a reference to
       // a type no layout names.
@@ -17724,6 +17755,7 @@ class TypeScriptParser {
       function: name,
       captures: [...captures],
       captureTypes,
+      ...(pendingCaptures.length === 0 ? {} : { pendingCaptures }),
       params: written,
       // Calling an async arrow answers the promise handle, not its payload. The
       // lifted body carries the payload beside its contract; the closure entry
@@ -17735,6 +17767,43 @@ class TypeScriptParser {
     this.arrowBindings.set(name, binding);
     if (!this.arrowLifts.includes(name)) this.arrowLifts.push(name);
     return binding;
+  }
+
+  /** Fills the type of a capture a later declaration has just typed. */
+  private resolveCaptureType(name: string, type: TypeExpr): void {
+    for (const liftedName of this.arrowLifts) {
+      const binding = this.arrowBindings.get(liftedName);
+      if (binding === undefined) continue;
+      const pending = binding.pendingCaptures;
+      if (pending === undefined || !pending.includes(name)) continue;
+      const captures = fieldOf(binding, "captures") as string[];
+      const at = captures.indexOf(name);
+      if (at < 0) continue;
+      binding.captureTypes[at] = type;
+      binding.pendingCaptures = pending.filter((capture) => capture !== name);
+      const lifted = this.liftedArrows.get(liftedName);
+      if (lifted !== undefined) {
+        const params = fieldOf(lifted, "params") as { name: string; type: TypeExpr }[];
+        for (const param of params) {
+          if (String(fieldOf(param, "name")) === name) {
+            setFieldOn(param, "type", type);
+            break;
+          }
+        }
+      }
+      const code = binding.code;
+      const wrapper = code === undefined ? undefined : this.liftedArrows.get(code);
+      if (wrapper !== undefined) {
+        const wrapBody = fieldOf(wrapper, "body") as Statement[];
+        const first = wrapBody[0];
+        const value = first === undefined ? null : fieldOf(first, "value") as Record<string, unknown> | null;
+        if (value !== null && String(fieldOf(value, "k")) === "call") {
+          for (const arg of (fieldOf(value, "args") as Record<string, unknown>[] | undefined) ?? []) {
+            if (String(fieldOf(arg, "k")) === "capture" && Number(fieldOf(arg, "index")) === at) setFieldOn(arg, "type", type);
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -18652,7 +18721,9 @@ class TypeScriptParser {
     // The arm that does not run an answer of the continuation's own is the
     // promise itself, whose handle is a reference: a `then` whose callback
     // answers nothing still answers a reference on the arm the failure took.
-    const type = anyLike || (normal.kind === "void" && failure.kind !== "void")
+    // A call that answers nothing on either arm is the dynamic reference, not
+    // the named layout the other arm carries.
+    const type = anyLike || normal.kind === "void" || failure.kind === "void"
       ? commonResult(failure, normal)
       : normal;
     if (this.loopCondition) return this.typedChoice(condition, then, otherwise);
@@ -23391,7 +23462,16 @@ class TypeScriptParser {
       const padded = fieldSlot[0].slice();
       for (const [name, declared] of (fieldOf(expected, "fields") as Map<string, ResolvedField>)) {
         if (fieldOf(declared, "optional") !== true || written.has(name)) continue;
-        const zero = this.typeExprOfShape(declared.type);
+        // An optional field holding a record keeps the declaration that record
+        // was named by, so the zero written for it is the same layout the
+        // interface's layout names.
+        const fieldShape = declared.type;
+        const element = fieldShape.kind === "list" ? fieldOf(fieldShape, "of") as ResolvedType : fieldShape;
+        const recordName = element.kind === "record" && fieldOf(element, "index") === null &&
+            fieldOf(element, "arms") === undefined
+          ? this.nameForRecord(element)
+          : null;
+        const zero = this.typeExprOfShape(fieldShape, recordName === null ? null : this.layoutRefName(recordName, fieldOf(element, "stem") as string | undefined));
         padded.push({ name, value: zero.kind === "text" ? { k: "null" } : this.zeroFor(zero) });
       }
       if (padded.length !== fieldSlot[0].length) return { k: "object", fields: padded, written: [...written] };

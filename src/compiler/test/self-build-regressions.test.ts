@@ -1504,3 +1504,68 @@ test("a map entry's record keeps its declared layout through the loop", () => {
   assert.match(ir, /store_field local\[ref<Record_name_type__\d+>\] entry Record_name_type__\d+ type/, "the field is written at the record's offset");
   assert.doesNotMatch(ir, /blaze_rt_object_get_from_handle/, "no descriptor read guesses at the field");
 });
+
+test("a forward-declared list binding is captured at its annotated record type", () => {
+  // The arrow is declared before the local it captures, so the declaration
+  // scan types the caption before the body is read. The scan used the shape
+  // alone and lost `Fn["params"]`'s record element, and the inline record in
+  // the return interface could also lose the named type of its fields. The
+  // arrow's parameter then became `[]ref<any>` and its result was laid out
+  // apart from the interface the function answers.
+  const source = [
+    "interface TypeExpr { kind: string; name?: string }",
+    "interface Param { name: string; type: TypeExpr }",
+    "interface NumRange { element: number; fixed: number }",
+    "interface Fn {",
+    "  name: string;",
+    "  params: { name: string; type: TypeExpr }[];",
+    "  returns: TypeExpr;",
+    "  body: string[];",
+    "  line: number;",
+    "  variadic?: { element: TypeExpr; fixed: number };",
+    "}",
+    "function make(name: string, returns: TypeExpr, rest: { element: TypeExpr; fixed: number } | null): Fn {",
+    "  const declared = (range: NumRange): Fn => {",
+    "    const fn: Fn = { name, params, returns, body: [], line: 1 };",
+    "    if (range.fixed > 0 && rest !== null) fn.variadic = rest;",
+    "    return fn;",
+    "  };",
+    '  const params: Fn["params"] = [];',
+    "  return declared({ element: 0, fixed: 0 });",
+    "}",
+    'export function demo(): string { return make("x", { kind: "text" }, null).name; }',
+  ].join("\n");
+  const phase = phaseOf("typescript", { "1.ts": `${source}\nmain();\n` }, "1.ts");
+  const semantics = semanticsOf(phase);
+  const lifted = Object.entries(semantics).find(([name]) => name.startsWith("__closure_"));
+  assert.ok(lifted !== undefined, "the arrow that captures the later binding is lifted");
+  const [name, fn] = lifted as [string, ReturnType<typeof semanticsOf>[string]];
+  const contract = phase.program.files[0].functions[name];
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the lifted body validates");
+  const ir = printSemanticFunction(fn);
+  assert.match(ir, /params: \[\]ref<Param__1>/, "the capture keeps the list's declared element layout");
+  assert.match(ir, /variadic: ref<Record_element_fixed__\d+>/, "the optional inline record keeps its declaration");
+  const objects = phase.program.files[0].functions["make"]?.definition?.objects ?? {};
+  const fixed = Object.values(objects).find((layout) => layout.name.startsWith("Record_element_fixed"));
+  assert.ok(fixed !== undefined, "the inline record has a layout");
+  assert.equal(fixed.fields.find((field) => field.name === "element")?.type, "ref<TypeExpr__1>", "the named field type is not erased to a number");
+});
+
+test("a promise continuation with a void arm keeps the dynamic result", () => {
+  // `worker.done.catch(() => {})` has one arm carrying the promise's named
+  // record and the other a callback that answers nothing. Holding the result at
+  // the named layout made the void call an invalid store into it; the result
+  // of a choice with a void arm is the dynamic reference.
+  const source = [
+    "interface Outcome { value: number }",
+    "async function get(): Promise<Outcome> { return { value: 1 }; }",
+    "export function demo(): void {",
+    "  void get().catch(() => {});",
+    "}",
+  ].join("\n");
+  const { fn, contract } = resolved(source, "demo");
+  assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the catch result validates");
+  const ir = printSemanticFunction(fn);
+  assert.match(ir, /blaze_rt_dict_set_ref|Promise\.failed/, "the continuation is lowered");
+  assert.doesNotMatch(ir, /holds a ref<Outcome[^>]*>, not a void/);
+});

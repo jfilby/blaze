@@ -4608,8 +4608,8 @@ test("a value a map holds is the record its type names, so its fields and its sp
   ].join("\n");
   assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
   const ir = irOf("typescript", { "main.ts": `${source}\nconsole.log("run");\n` }, "main.ts", "widen");
-  assert.match(ir, /at \[add\[f64\] \[load_field\[f64\] local\[ref<any>\] item Object1 at\] const\[f64\] 1\]/, "the field the spread writes is read from the element");
-  assert.match(ir, /wide \[load_field\[bool\] local\[ref<any>\] item Object1 wide\]/, "the field the spread copies is read from the element");
+  assert.match(ir, /at \[add\[f64\] \[load_field\[f64\] local\[ref<Item__main>\] item Item__main at\] const\[f64\] 1\]/, "the field the spread writes is read from the element");
+  assert.match(ir, /wide \[load_field\[bool\] local\[ref<Item__main>\] item Item__main wide\]/, "the field the spread copies is read from the element");
 });
 
 test("Extract and Exclude read the type they name the members of", () => {
