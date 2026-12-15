@@ -108,6 +108,17 @@ test("the parser agrees with smol-toml across the corpus", () => {
     "[__proto__]\nx = 1\n",
     "__proto__.x = 1\n",
     "a = { __proto__.x = 1 }\n",
+    "a = 01\n",
+    "a = 0.1\n",
+    "a = 1.\n",
+    "a = .5\n",
+    "a = 1e1_0\n",
+    "a = inf\n",
+    "a = -nan\n",
+    "a = 1 b = 2\n",
+    "a = { b = 1 }\n[a]\nc = 2\n",
+    "a = { b = 1 }\n[a.b]\nc = 2\n",
+    "a = [1, 2,]\n",
   ];
   for (const text of corpus) {
     let ours: unknown;

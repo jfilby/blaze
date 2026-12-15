@@ -20,6 +20,8 @@ class TomlReader {
   private at = 0;
   /** The tables the source wrote a header for or a dotted key made. */
   private readonly defined = new Set<string>();
+  /** The inline tables whose fields cannot be extended by a later header. */
+  private readonly sealed = new Set<string>();
   /** The dotted name of the table the parser is writing into. */
   private tablePath: string[] = [];
 
@@ -65,9 +67,26 @@ class TomlReader {
       const key = parts[parts.length - 1] as string;
       if (Object.hasOwn(target, key)) this.fail("a key is written twice");
       setFieldOn(target, key, value);
+      if (typeof value === "object" && value !== null) {
+        this.sealed.add(this.tablePath.concat(parts).join("."));
+      }
+      // A key-value declaration ends at its line; only blanks and a comment
+      // may follow the value.
+      this.skipInline();
+      if (this.peek(0) === "#") {
+        while (this.at < this.text.length && this.peek(0) !== "\n") this.at += 1;
+      }
+      if (this.at < this.text.length && this.peek(0) !== "\n" && this.peek(0) !== "\r") {
+        this.fail("a key-value declaration ends at its line");
+      }
       this.skip();
     }
     return root;
+  }
+
+  /** Takes in blanks inside one line, not the line break itself. */
+  private skipInline(): void {
+    while (this.peek(0) === " " || this.peek(0) === "\t") this.at += 1;
   }
 
   private peek(offset: number): string {
@@ -101,6 +120,11 @@ class TomlReader {
       this.at += 1;
     }
     const name = parts.join(".");
+    for (let prefix = 0; prefix < parts.length; prefix += 1) {
+      if (this.sealed.has(parts.slice(0, prefix + 1).join("."))) {
+        this.fail("an inline table cannot be reopened by a header");
+      }
+    }
     if (!arrayTable) {
       if (this.defined.has(name)) this.fail("a table is defined twice");
       this.defined.add(name);
@@ -181,6 +205,30 @@ class TomlReader {
     if (this.text.slice(this.at, this.at + 5) === "false") {
       this.at += 5;
       return false;
+    }
+    if (this.text.slice(this.at, this.at + 3) === "inf") {
+      this.at += 3;
+      return Infinity;
+    }
+    if (this.text.slice(this.at, this.at + 3) === "nan") {
+      this.at += 3;
+      return NaN;
+    }
+    if (this.text.slice(this.at, this.at + 4) === "+inf") {
+      this.at += 4;
+      return Infinity;
+    }
+    if (this.text.slice(this.at, this.at + 4) === "-inf") {
+      this.at += 4;
+      return -Infinity;
+    }
+    if (this.text.slice(this.at, this.at + 4) === "+nan") {
+      this.at += 4;
+      return NaN;
+    }
+    if (this.text.slice(this.at, this.at + 4) === "-nan") {
+      this.at += 4;
+      return NaN;
     }
     return this.readNumber();
   }
@@ -278,6 +326,55 @@ class TomlReader {
     }
   }
 
+  /** Whether the decimal token is a well-formed TOML integer or float. */
+  private checkDecimalForm(raw: string): void {
+    let text = raw;
+    if (text.startsWith("+") || text.startsWith("-")) text = text.slice(1);
+    if (text === "") this.fail("expected a number");
+    let exponent = -1;
+    for (let index = 0; index < text.length; index += 1) {
+      const c = text.charAt(index);
+      if (c === "e" || c === "E") {
+        if (exponent >= 0) this.fail("a number has one exponent");
+        exponent = index;
+      }
+    }
+    let mantissa = exponent < 0 ? text : text.slice(0, exponent);
+    if (exponent >= 0) {
+      let power = text.slice(exponent + 1);
+      if (power.startsWith("+") || power.startsWith("-")) power = power.slice(1);
+      if (power === "") this.fail("a number needs an exponent");
+      for (let index = 0; index < power.length; index += 1) {
+        const c = power.charAt(index);
+        if ((c < "0" || c > "9") && c !== "_") this.fail("an exponent holds digits");
+      }
+    }
+    const dot = mantissa.indexOf(".");
+    if (dot >= 0) {
+      if (mantissa.indexOf(".", dot + 1) >= 0) this.fail("a number has one point");
+      const whole = mantissa.slice(0, dot);
+      const fraction = mantissa.slice(dot + 1);
+      if (whole === "" || fraction === "") this.fail("a float needs digits on both sides of its point");
+      this.checkLeadingZero(whole);
+      for (let index = 0; index < fraction.length; index += 1) {
+        const c = fraction.charAt(index);
+        if ((c < "0" || c > "9") && c !== "_") this.fail("a fraction holds digits");
+      }
+      mantissa = whole;
+    }
+    this.checkLeadingZero(mantissa);
+    for (let index = 0; index < mantissa.length; index += 1) {
+      const c = mantissa.charAt(index);
+      if ((c < "0" || c > "9") && c !== "_") this.fail("a number holds digits");
+    }
+  }
+
+  private checkLeadingZero(digits: string): void {
+    if (digits.length > 1 && digits.charAt(0) === "0" && digits.charAt(1) !== ".") {
+      this.fail("a number cannot have a leading zero");
+    }
+  }
+
   private readNumber(): number {
     const prefix = this.text.slice(this.at, this.at + 2);
     if (prefix === "0x" || prefix === "0o" || prefix === "0b") {
@@ -308,7 +405,8 @@ class TomlReader {
     // A decimal sign sits only at the front; everywhere else an underscore
     // must sit between digits and not beside a sign, point or exponent.
     this.checkUnderscores(raw, 10);
-    let text = raw.split("_").join("");
+    this.checkDecimalForm(raw);
+    const text = raw.split("_").join("");
     const value = Number(text);
     if (Number.isNaN(value)) this.fail("expected a number");
     return value;
