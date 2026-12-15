@@ -615,6 +615,8 @@ modelTest("a build replaces a program that is still running", async () => {
       "build",
     );
     assert.equal(second.build.status, "success", "the build replaced the program that was running");
+    assert.equal(running.exitCode, null, "the running program was not stopped by the replacement");
+    assert.equal(await curlPort(PORT), "Hello, World\n", "the running program still answers after the replacement");
   } finally {
     running.kill();
     await new Promise((r) => setTimeout(r, 300));
