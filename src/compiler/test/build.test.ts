@@ -1602,20 +1602,23 @@ async function servingProgram(name: string, verifyProgram?: boolean): Promise<st
   return directory;
 }
 
-test("a delivered program that stops where its source does not fails the build", async () => {
-  const directory = await servingProgram("stopped-output");
-  await assert.rejects(
-    () => runBuild(
-      "input.toml",
-      { cwd: directory, reuse: false, model: `replay:${HELLO_WORLD_REPLAY}`, maxAttempts: 1 },
-      quiet,
-      "build",
-    ),
-    /the delivered program exited with status 2/,
+test("a delivered program catches a missing file where its source does", async () => {
+  const directory = await servingProgram("caught-output");
+  const outcome = await runBuild(
+    "input.toml",
+    { cwd: directory, reuse: false, model: `replay:${HELLO_WORLD_REPLAY}`, maxAttempts: 1 },
+    quiet,
+    "build",
   );
+  assert.equal(outcome.build.status, "success");
+  assert.notEqual(outcome.outputPath, null);
+  const delivered = join(join(await storeDirectory(directory, "input"), "output"), "input");
+  const printed = run(delivered, [], { timeoutMs: 30_000 });
+  assert.equal(printed.code, 0, printed.stderr);
+  assert.equal(printed.stdout.trim(), "serving on 8080 ()");
 });
 
-test("a project that asks for no check of its program's output builds a program that stops", async () => {
+test("a project that asks for no check of its program's output builds a program that runs", async () => {
   const directory = await servingProgram("unchecked-output", false);
   const stages: string[] = [];
   const seen: Reporter = (name, level, message) => stages.push(`${name}/${level}: ${message}`);
@@ -1636,9 +1639,9 @@ test("a project that asks for no check of its program's output builds a program 
     `the build says the program's output is not checked: ${stages.join("\n")}`,
   );
   const delivered = join(join(await storeDirectory(directory, "input"), "output"), "input");
-  const stopped = run(delivered, [], { timeoutMs: 30_000 });
-  assert.equal(stopped.code, 2, stopped.stdout);
-  assert.equal(stopped.stdout, "", "the delivered program printed nothing before it stopped");
+  const printed = run(delivered, [], { timeoutMs: 30_000 });
+  assert.equal(printed.code, 0, printed.stderr);
+  assert.equal(printed.stdout.trim(), "serving on 8080 ()");
 });
 
 test("an unknown project is reported, not guessed", async () => {

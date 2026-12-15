@@ -174,21 +174,40 @@ export const posix = { sep };
 /* Files                                                                       */
 /* -------------------------------------------------------------------------- */
 
+/** A host operation the filesystem refused, carrying a Node-shaped code. */
+class HostRefusal extends Error {
+  code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = "Error";
+    this.code = code;
+  }
+}
+
 /** A host operation the filesystem refused, written loudly and stopped. */
-function refused(operation: string, path: string): void {
-  hostWriteError(`${operation} failed: ${path}\n`);
-  throw new Error(operation);
+function refused(operation: string, path: string, code?: string): void {
+  const kind = code === undefined ? "EIO" : code;
+  const message = `${operation} failed: ${path} (${kind})`;
+  hostWriteError(`${message}\n`);
+  throw new HostRefusal(message, kind);
+}
+
+/** The Node code a missing read or write path names. */
+function missingCode(path: string): string {
+  return existsSync(path) ? "EACCES" : "ENOENT";
 }
 
 /** The text of a file, as the mode asks. */
 export async function readFile(path: string, _mode?: string): Promise<string> {
-  if (isDirectoryPath(path)) refused("read", path);
+  if (isDirectoryPath(path)) refused("read", path, "EISDIR");
+  if (!existsSync(path)) refused("read", path, "ENOENT");
   return readTextFile(path, "utf8");
 }
 
 /** Puts a file on the disk rather than in the page cache. */
 export async function syncFile(path: string): Promise<void> {
-  if (fs.fsyncPath(path) === 0) refused("sync", path);
+  if (fs.fsyncPath(path) === 0) refused("sync", path, missingCode(path));
 }
 
 /** A file written with the text, replacing what it held. */
@@ -201,18 +220,22 @@ export async function appendFile(path: string, text: string, _mode?: string): Pr
   const written = appendPath(path, text);
   // An empty append writes no bytes and still makes the file where it is not
   // there; a zero answer is a failure only where the file is not there after.
-  if (written === 0 && !existsSync(path)) refused("append", path);
+  if (written === 0 && !existsSync(path)) refused("append", path, missingCode(path));
 }
 
 /** The text of a file, read without a child process. */
 export function readFileSync(path: string, _mode?: string): string {
-  if (isDirectoryPath(path)) refused("read", path);
+  if (isDirectoryPath(path)) refused("read", path, "EISDIR");
+  if (!existsSync(path)) refused("read", path, "ENOENT");
   return readTextFile(path, "utf8");
 }
 
 /** Writes a file without a child process. */
 export function writeFileSync(path: string, text: string, _mode?: string): void {
-  if (fs.writeFileSync(path, text) === 0) refused("write", path);
+  if (fs.writeFileSync(path, text) === 0) {
+    const code = isDirectoryPath(path) ? "EISDIR" : missingCode(path);
+    refused("write", path, code);
+  }
 }
 
 /** Whether the path names anything. */
@@ -224,7 +247,10 @@ export function existsSync(path: string): boolean {
 export function readdir(path: string): string[] {
   const names: string[] = [];
   const count = fs.dirCountSync(path);
-  if (count < 0) refused("read directory", path);
+  if (count < 0) {
+    const code = !existsSync(path) ? "ENOENT" : !isDirectoryPath(path) ? "ENOTDIR" : "EACCES";
+    refused("read directory", path, code);
+  }
   for (let at = 0; at < count; at += 1) names[names.length] = fs.dirNameSync(path, at);
   return names;
 }
@@ -233,7 +259,10 @@ export function readdir(path: string): string[] {
 export async function readdirEntries(path: string): Promise<DirectoryEntry[]> {
   const found: DirectoryEntry[] = [];
   const count = fs.dirCountSync(path);
-  if (count < 0) refused("read directory", path);
+  if (count < 0) {
+    const code = !existsSync(path) ? "ENOENT" : !isDirectoryPath(path) ? "ENOTDIR" : "EACCES";
+    refused("read directory", path, code);
+  }
   for (let at = 0; at < count; at += 1) {
     const name = fs.dirNameSync(path, at);
     const directory = fs.dirIsDirSync(path, at) !== 0;
@@ -259,7 +288,7 @@ export function isFilePath(path: string): boolean {
 /** What a file is: its size in bytes, and whether it is a file or a directory. */
 export async function stat(path: string): Promise<FileInfo> {
   const kind = fs.fileKindSync(path);
-  if (kind === 0) refused("stat", path);
+  if (kind === 0) refused("stat", path, missingCode(path));
   return {
     size: fs.fileSizeSync(path),
     isFile: (): boolean => kind === 1,
@@ -285,7 +314,11 @@ export async function statOrNull(path: string): Promise<FileInfo | null> {
 
 /** A directory and the directories above it. */
 export async function mkdir(path: string, options?: { recursive?: boolean }): Promise<void> {
-  if (fs.mkdirSync(path, options !== undefined && options.recursive === true ? 1 : 0) === 0) refused("make directory", path);
+  if (fs.mkdirSync(path, options !== undefined && options.recursive === true ? 1 : 0) === 0) {
+    const recursive = options !== undefined && options.recursive === true;
+    const code = existsSync(path) ? "EEXIST" : !recursive && !existsSync(dirname(path)) ? "ENOENT" : "EACCES";
+    refused("make directory", path, code);
+  }
 }
 
 /** A directory made for one writer, named by the prefix and a unique suffix. */
@@ -298,18 +331,18 @@ export async function mkdtemp(prefix: string): Promise<string> {
     const path = `${prefix}${processIdText()}-${attempt}`;
     if (fs.mkdirSync(path, 0) !== 0) return path;
   }
-  refused("make temporary directory", prefix);
+  refused("make temporary directory", prefix, "EEXIST");
   return prefix;
 }
 
 /** A file copied to another path. */
 export async function copyFile(from: string, to: string): Promise<void> {
-  if (fs.copyFileSync(from, to) === 0) refused("copy", to);
+  if (fs.copyFileSync(from, to) === 0) refused("copy", to, !existsSync(from) ? "ENOENT" : "EACCES");
 }
 
 /** A file or directory moved to another path. */
 export async function rename(from: string, to: string): Promise<void> {
-  if (fs.renameSync(from, to) === 0) refused("rename", to);
+  if (fs.renameSync(from, to) === 0) refused("rename", to, !existsSync(from) ? "ENOENT" : "EACCES");
 }
 
 /** A file or directory removed. */
@@ -317,7 +350,8 @@ export async function rm(path: string, recursive: boolean, force: boolean): Prom
   // `force` removes a path that is not there as the success it is: a build
   // cleans a work directory that a previous step may already have emptied.
   if (force && !existsSync(path)) return;
-  if (fs.rmSync(path, recursive ? 1 : 0) === 0) refused("remove", path);
+  if (!existsSync(path)) refused("remove", path, "ENOENT");
+  if (fs.rmSync(path, recursive ? 1 : 0) === 0) refused("remove", path, "EACCES");
 }
 
 /**
@@ -334,7 +368,7 @@ export interface FileHandle {
 export async function open(path: string, _mode: string): Promise<FileHandle> {
   return {
     sync: async (): Promise<void> => {
-      fs.fsyncPath(path);
+      if (fs.fsyncPath(path) === 0) refused("sync", path, missingCode(path));
     },
     close: async (): Promise<void> => {
       return;
@@ -395,6 +429,17 @@ function findUp(start: string, marker: string): string {
   }
 }
 
+/** The repository root above `start`: the vendored deps and the compiler project beside them. */
+function findDataRoot(start: string): string {
+  let directory = normalizePath(start);
+  for (;;) {
+    if (existsSync(join(directory, "deps")) && existsSync(join(directory, "src/compiler/blaze.toml"))) return directory;
+    const parent = dirname(directory);
+    if (parent === directory) return "";
+    directory = parent;
+  }
+}
+
 /**
  * The directory a build reads its vendored sources from.
  *
@@ -410,13 +455,14 @@ export function compilerDataRoot(): string {
   if (named !== undefined && named !== "") return resolve(named);
   const executable = hostExecPath();
   if (executable !== "") {
-    const beside = findUp(dirname(executable), "deps");
+    const beside = findDataRoot(dirname(executable));
     if (beside !== "") return beside;
   }
   // A binary copied away from its tree still has the process's directory when
-  // that directory is the package: the marker is what makes it the right root,
-  // and a directory without it answers nothing rather than being taken as one.
-  return findUp(process.cwd(), "deps");
+  // that directory is the repository: the markers are what make it the right
+  // root, and a directory without them answers nothing rather than being taken
+  // as one.
+  return findDataRoot(process.cwd());
 }
 
 /** The compiler's own source package, which its fingerprint walks. */
@@ -561,15 +607,83 @@ export interface CommandResult {
 
 /** The name Node gives an errno the runtime answers as a number. */
 function errnoName(errnum: number): string {
-  if (errnum === 2) return "ENOENT";
-  if (errnum === 13) return "EACCES";
   if (errnum === 1) return "EPERM";
+  if (errnum === 2) return "ENOENT";
+  if (errnum === 3) return "ESRCH";
+  if (errnum === 4) return "EINTR";
+  if (errnum === 5) return "EIO";
+  if (errnum === 6) return "ENXIO";
+  if (errnum === 7) return "E2BIG";
   if (errnum === 8) return "ENOEXEC";
+  if (errnum === 9) return "EBADF";
+  if (errnum === 10) return "ECHILD";
+  if (errnum === 11) return "EAGAIN";
+  if (errnum === 12) return "ENOMEM";
+  if (errnum === 13) return "EACCES";
+  if (errnum === 14) return "EFAULT";
+  if (errnum === 16) return "EBUSY";
+  if (errnum === 17) return "EEXIST";
+  if (errnum === 18) return "EXDEV";
+  if (errnum === 19) return "ENODEV";
   if (errnum === 20) return "ENOTDIR";
   if (errnum === 21) return "EISDIR";
   if (errnum === 22) return "EINVAL";
+  if (errnum === 23) return "ENFILE";
+  if (errnum === 24) return "EMFILE";
+  if (errnum === 25) return "ENOTTY";
+  if (errnum === 26) return "ETXTBSY";
+  if (errnum === 27) return "EFBIG";
+  if (errnum === 28) return "ENOSPC";
+  if (errnum === 29) return "ESPIPE";
+  if (errnum === 30) return "EROFS";
+  if (errnum === 31) return "EMLINK";
+  if (errnum === 32) return "EPIPE";
+  if (errnum === 33) return "EDOM";
+  if (errnum === 34) return "ERANGE";
+  if (errnum === 35) return "EDEADLK";
+  if (errnum === 36) return "ENAMETOOLONG";
+  if (errnum === 37) return "ENOLCK";
+  if (errnum === 38) return "ENOSYS";
+  if (errnum === 39) return "ENOTEMPTY";
+  if (errnum === 40) return "ELOOP";
+  if (errnum === 42) return "ENOMSG";
+  if (errnum === 43) return "EIDRM";
+  if (errnum === 60) return "ENOSTR";
+  if (errnum === 61) return "ENODATA";
+  if (errnum === 62) return "ETIME";
+  if (errnum === 63) return "ENOSR";
+  if (errnum === 67) return "ENOLINK";
+  if (errnum === 71) return "EPROTO";
+  if (errnum === 72) return "EMULTIHOP";
+  if (errnum === 74) return "EBADMSG";
+  if (errnum === 75) return "EOVERFLOW";
+  if (errnum === 84) return "EILSEQ";
+  if (errnum === 88) return "ENOTSOCK";
+  if (errnum === 89) return "EDESTADDRREQ";
+  if (errnum === 90) return "EMSGSIZE";
+  if (errnum === 91) return "EPROTOTYPE";
+  if (errnum === 92) return "ENOPROTOOPT";
+  if (errnum === 93) return "EPROTONOSUPPORT";
+  if (errnum === 95) return "ENOTSUP";
+  if (errnum === 97) return "EAFNOSUPPORT";
+  if (errnum === 98) return "EADDRINUSE";
+  if (errnum === 99) return "EADDRNOTAVAIL";
+  if (errnum === 100) return "ENETDOWN";
+  if (errnum === 101) return "ENETUNREACH";
+  if (errnum === 102) return "ENETRESET";
+  if (errnum === 103) return "ECONNABORTED";
+  if (errnum === 104) return "ECONNRESET";
   if (errnum === 105) return "ENOBUFS";
+  if (errnum === 106) return "EISCONN";
+  if (errnum === 107) return "ENOTCONN";
   if (errnum === 110) return "ETIMEDOUT";
+  if (errnum === 111) return "ECONNREFUSED";
+  if (errnum === 113) return "EHOSTUNREACH";
+  if (errnum === 114) return "EALREADY";
+  if (errnum === 115) return "EINPROGRESS";
+  if (errnum === 116) return "ESTALE";
+  if (errnum === 122) return "EDQUOT";
+  if (errnum === 125) return "ECANCELED";
   return `E${errnum}`;
 }
 
@@ -591,10 +705,22 @@ function signalName(number: number): string | null {
   if (number === 13) return "SIGPIPE";
   if (number === 14) return "SIGALRM";
   if (number === 15) return "SIGTERM";
+  if (number === 16) return "SIGSTKFLT";
   if (number === 17) return "SIGCHLD";
   if (number === 18) return "SIGCONT";
   if (number === 19) return "SIGSTOP";
   if (number === 20) return "SIGTSTP";
+  if (number === 21) return "SIGTTIN";
+  if (number === 22) return "SIGTTOU";
+  if (number === 23) return "SIGURG";
+  if (number === 24) return "SIGXCPU";
+  if (number === 25) return "SIGXFSZ";
+  if (number === 26) return "SIGVTALRM";
+  if (number === 27) return "SIGPROF";
+  if (number === 28) return "SIGWINCH";
+  if (number === 29) return "SIGIO";
+  if (number === 30) return "SIGPWR";
+  if (number === 31) return "SIGSYS";
   return `SIG${number}`;
 }
 
@@ -790,18 +916,37 @@ export interface ParsedArguments {
   positionals: string[];
 }
 
+/** The declaration of one short option, as its long name. */
+function shortOptionKey(options: Record<string, OptionSpec>, short: string): string | undefined {
+  for (const candidate of Object.keys(options)) {
+    const declared = options[candidate] as unknown as Record<string, unknown> | undefined;
+    const declaredShort = declared === undefined ? undefined : declared["short"];
+    if (declaredShort !== undefined && String(declaredShort) === short) return candidate;
+  }
+  return undefined;
+}
+
+/** Whether a token after a value-taking option would be read as an option. */
+function looksLikeOption(token: string): boolean {
+  return token.startsWith("-") && token !== "-";
+}
+
 /**
  * Node's `parseArgs`, for the options the compiler's command line states.
  *
  * A long option is `--name value`, `--name=value` or, for a flag, `--name`;
- * a short option is `-h`. The first positional and everything after it are the
- * command and its arguments, and `--` ends the options.
+ * a short option is `-h`, a cluster of flags `-vf` or a value option with its
+ * value attached `-ox` or in the next token. The first positional and
+ * everything after it are the command and its arguments, and `--` ends the
+ * options.
  */
 export function parseArgs(
   args: readonly string[],
   optionTable: Record<string, OptionSpec> | undefined,
 ): ParsedArguments {
-  const values: Record<string, unknown> = {};
+  // Node's parseArgs keeps the values in a table with no prototype, so a
+  // value option named `__proto__` is data rather than a prototype write.
+  const values: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   const positionals: string[] = [];
   let options: Record<string, OptionSpec> = {};
   if (optionTable !== undefined) options = optionTable;
@@ -820,40 +965,53 @@ export function parseArgs(
       positionals.push(argument);
       continue;
     }
-    const long = argument.startsWith("--");
-    const body = long ? argument.slice(2) : argument.slice(1);
-    const equal = body.indexOf("=");
-    const name = equal < 0 ? body : body.slice(0, equal);
-    const inline = equal < 0 ? undefined : body.slice(equal + 1);
-    let key = name;
-    let spec = options[key];
-    if (spec === undefined && !long) {
-      for (const candidate of Object.keys(options)) {
-        const declared = options[candidate] as unknown as Record<string, unknown> | undefined;
-        const short = declared === undefined ? undefined : declared["short"];
-        if (short !== undefined && String(short) === name) {
-          key = candidate;
-          spec = declared as unknown as OptionSpec;
-          break;
-        }
+    if (argument.startsWith("--")) {
+      const body = argument.slice(2);
+      const equal = body.indexOf("=");
+      const name = equal < 0 ? body : body.slice(0, equal);
+      const inline = equal < 0 ? undefined : body.slice(equal + 1);
+      const spec = Object.hasOwn(options, name) ? options[name] : undefined;
+      if (spec === undefined) throw new Error(`unknown option ${argument}`);
+      if (String((spec as unknown as Record<string, unknown>)["type"]) === "boolean") {
+        if (inline !== undefined) throw new Error(`option ${argument} does not take a value`);
+        values[name] = true;
+        continue;
       }
-    }
-    // A name the command line does not state is a refusal, as Node's parser
-    // refuses it: a mistyped flag read as no flag is a build run with an option
-    // the source did not ask for.
-    if (spec === undefined) throw new Error(`unknown option ${argument}`);
-    if (String((spec as unknown as Record<string, unknown>)["type"]) === "boolean") {
-      if (inline !== undefined) throw new Error(`option ${argument} does not take a value`);
-      values[key] = true;
+      if (inline !== undefined) {
+        values[name] = inline;
+        continue;
+      }
+      if (at >= args.length) throw new Error(`option ${argument} needs a value`);
+      const next = args[at] as string;
+      if (looksLikeOption(next)) throw new Error(`option ${argument} has an ambiguous value`);
+      values[name] = next;
+      at += 1;
       continue;
     }
-    if (inline !== undefined) {
-      values[key] = inline;
-      continue;
+    const body = argument.slice(1);
+    let index = 0;
+    while (index < body.length) {
+      const character = body.charAt(index);
+      const key = shortOptionKey(options, character);
+      if (key === undefined) throw new Error(`unknown option -${character}`);
+      const spec = options[key] as unknown as Record<string, unknown>;
+      if (String(spec["type"]) === "boolean") {
+        values[key] = true;
+        index += 1;
+        continue;
+      }
+      const attached = body.slice(index + 1);
+      if (attached !== "") {
+        values[key] = attached;
+        break;
+      }
+      if (at >= args.length) throw new Error(`option ${argument} needs a value`);
+      const next = args[at] as string;
+      if (looksLikeOption(next)) throw new Error(`option ${argument} has an ambiguous value`);
+      values[key] = next;
+      at += 1;
+      break;
     }
-    if (at >= args.length) throw new Error(`option ${argument} needs a value`);
-    values[key] = args[at] as string;
-    at += 1;
   }
   return { values: values as unknown as Record<string, string | boolean>, positionals };
 }

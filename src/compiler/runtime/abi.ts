@@ -7977,9 +7977,20 @@ const char* blaze_rt_path_join(const char* left, const char* right) {
   return answer;
 }
 
+void blaze_error_set(const char* message);
+
 double blaze_rt_file_read(const char* path, const char* mode) {
   FILE* f = fopen(path, "rb");
-  if (!f) { blaze_rt_raise("file not found"); return 0.0; }
+  if (!f) {
+    /* A missing or unreadable file is a pending failure a catch arm reads,
+       carrying the Node-shaped code and path, rather than an exit from here. */
+    const int code = errno == 0 ? ENOENT : errno;
+    const char* name = code == ENOENT ? "ENOENT" : code == EACCES ? "EACCES" : code == EISDIR ? "EISDIR" : "EIO";
+    char message[4096];
+    snprintf(message, sizeof message, "%s: %s, open '%s'", name, strerror(code), path == NULL ? "" : path);
+    blaze_error_set(blaze_rt_string_new((const unsigned char*)message, strlen(message)));
+    return blaze_rt_box_string(blaze_rt_string_new((const unsigned char*)"", 0));
+  }
   /* A file that cannot be sought — a pipe, a terminal — has no length to ask
      for, and ftell answers -1 for it. Reading it as if it had a length read
      the whole stream into a block of no bytes at all, so the file is read in
@@ -8076,32 +8087,16 @@ double blaze_rt_dir_make(const char* path, double parents) {
   return made ? 1.0 : 0.0;
 }
 
+static int blaze_remove_tree(const char* path);
+
 double blaze_rt_file_remove(const char* path, double recursive) {
   if (path == NULL) return 0.0;
   if (recursive == 0.0) return remove(path) == 0 ? 1.0 : 0.0;
-  /* A link is removed as the link it is; stat followed it into the target and
-     a recursive remove emptied the directory the link named. */
+  /* The one recursive walk is blaze_remove_tree, which asks lstat, so a link
+     is removed as the link it is and the two remove services cannot drift. */
   struct stat info;
   if (lstat(path, &info) != 0) return 0.0;
-  if (S_ISDIR(info.st_mode)) {
-    DIR* dir = opendir(path);
-    if (dir == NULL) return 0.0;
-    struct dirent* entry;
-    int ok = 1;
-    while ((entry = readdir(dir)) != NULL) {
-      if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
-      size_t need = strlen(path) + strlen(entry->d_name) + 2;
-      char* child = (char*)malloc(need);
-      if (child == NULL) { ok = 0; break; }
-      snprintf(child, need, "%s/%s", path, entry->d_name);
-      if (blaze_rt_file_remove(child, 1.0) == 0.0) ok = 0;
-      free(child);
-      if (!ok) break;
-    }
-    closedir(dir);
-    if (!ok) return 0.0;
-  }
-  return remove(path) == 0 ? 1.0 : 0.0;
+  return blaze_remove_tree(path) ? 1.0 : 0.0;
 }
 
 double blaze_rt_file_rename(const char* from, const char* to) {
@@ -8305,6 +8300,7 @@ typedef struct blaze_command {
   char** env_values;
   size_t envc, envcap;
   char* input;
+  size_t input_length;
   char* out;
   size_t out_len, out_cap;
   char* err;
@@ -8358,7 +8354,7 @@ static void blaze_command_append(blaze_command* command, char** buffer, size_t* 
 /* The file a command names, searched for in PATH where it is a bare name: the
    child calls execve, which takes no search of its own. */
 static int blaze_command_resolve(const char* name, char* out, size_t room) {
-  if (name == NULL || name[0] == '\\0') return 0;
+  if (name == NULL || name[0] == '\\0') { errno = ENOENT; return 0; }
   if (strchr(name, '/') != NULL) {
     snprintf(out, room, "%s", name);
     return access(out, X_OK) == 0;
@@ -8366,15 +8362,19 @@ static int blaze_command_resolve(const char* name, char* out, size_t room) {
   const char* path = getenv("PATH");
   if (path == NULL) path = "/usr/local/bin:/usr/bin:/bin";
   const char* at = path;
+  int seen_eacces = 0;
   for (;;) {
     const char* colon = strchr(at, ':');
     size_t len = colon == NULL ? strlen(at) : (size_t)(colon - at);
     if (len == 0) snprintf(out, room, "./%s", name);
     else snprintf(out, room, "%.*s/%s", (int)len, at, name);
     if (access(out, X_OK) == 0) return 1;
+    if (errno == EACCES) seen_eacces = 1;
     if (colon == NULL) break;
     at = colon + 1;
   }
+  if (seen_eacces) errno = EACCES;
+  else if (errno == 0) errno = ENOENT;
   return 0;
 }
 
@@ -8456,7 +8456,19 @@ double blaze_rt_command_input(double handle, const char* text) {
   blaze_command* command = blaze_command_of(handle);
   if (command != NULL) {
     free(command->input);
-    command->input = text == NULL ? NULL : strdup(text);
+    command->input = NULL;
+    command->input_length = 0;
+    if (text != NULL) {
+      /* The input is a text with a length, and a zero byte in it is data a
+         child may read, as it is in a file write. */
+      const size_t length = blaze_rt_text_length(text);
+      char* copy = (char*)malloc(length + 1);
+      if (copy == NULL) blaze_rt_raise("out of memory");
+      if (length > 0) memcpy(copy, text, length);
+      copy[length] = '\\0';
+      command->input = copy;
+      command->input_length = length;
+    }
   }
   return handle;
 }
@@ -8478,9 +8490,10 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   command->status = 0;
   if (command->argc == 0) { command->status = -1; command->errnum = EINVAL; return -1.0; }
   char path[4096];
+  errno = 0;
   if (!blaze_command_resolve(command->args[0], path, sizeof path)) {
     command->status = -1;
-    command->errnum = ENOENT;
+    command->errnum = errno != 0 ? errno : ENOENT;
     return -1.0;
   }
   size_t environment_count = 0;
@@ -8502,6 +8515,11 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
     return -1.0;
   }
   fcntl(exec_pipe[1], F_SETFD, FD_CLOEXEC);
+  /* The deadline covers the fork, the exec handshake and the drain alike, so
+     its start is taken before the child is made. */
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  const long long started_ns = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
   pid_t child = fork();
   if (child < 0) {
     command->status = -1;
@@ -8534,31 +8552,40 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   close(out_pipe[1]); close(err_pipe[1]); close(exec_pipe[1]);
   if (wants_input) close(in_pipe[0]);
   size_t input_written = 0;
-  const size_t input_length = wants_input ? strlen(command->input) : 0;
+  const size_t input_length = wants_input ? command->input_length : 0;
   /* A child that exits before it reads its input closes the pipe, and a write
      to it raises SIGPIPE, which would end the compiler where the source asked
      for a child that failed. The write is part of the poll loop below: a child
      that fills its output pipe before reading its input would otherwise block
-     the parent's write while the parent blocks reading the output. */
+     the parent's write while the parent blocks reading the output. The input
+     end is non-blocking and each turn writes a bounded chunk, beside the
+     reads and the exec handshake, so neither side waits for the other. */
   void (*previous_pipe)(int) = signal(SIGPIPE, SIG_IGN);
   int exec_errno = 0;
-  ssize_t read_exec = read(exec_pipe[0], &exec_errno, sizeof exec_errno);
-  close(exec_pipe[0]);
-  struct pollfd fds[3];
+  int exec_failed = 0;
+  int exec_fd = exec_pipe[0];
+  int exec_flags = fcntl(exec_fd, F_GETFL, 0);
+  if (exec_flags >= 0) fcntl(exec_fd, F_SETFL, exec_flags | O_NONBLOCK);
+  int input_fd = wants_input ? in_pipe[1] : -1;
+  if (input_fd >= 0) {
+    int input_flags = fcntl(input_fd, F_GETFL, 0);
+    if (input_flags >= 0) fcntl(input_fd, F_SETFL, input_flags | O_NONBLOCK);
+  }
+  if (wants_input && input_length == 0) { close(input_fd); input_fd = -1; }
+  struct pollfd fds[4];
   fds[0].fd = out_pipe[0]; fds[0].events = POLLIN; fds[0].revents = 0;
   fds[1].fd = err_pipe[0]; fds[1].events = POLLIN; fds[1].revents = 0;
   fds[2].fd = -1; fds[2].events = POLLOUT; fds[2].revents = 0;
-  int input_fd = wants_input ? in_pipe[1] : -1;
-  if (wants_input && input_length == 0) { close(input_fd); input_fd = -1; }
+  fds[3].fd = exec_fd; fds[3].events = POLLIN; fds[3].revents = 0;
   int open_count = 2;
   int expired = 0;
-  struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  long long started_ns = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-  while (open_count > 0) {
+  while ((open_count > 0 || exec_fd >= 0) && !expired && !command->output_overflow) {
     fds[2].fd = input_fd;
     fds[2].events = POLLOUT;
     fds[2].revents = 0;
+    fds[3].fd = exec_fd;
+    fds[3].events = POLLIN;
+    fds[3].revents = 0;
     int wait_ms = -1;
     if (timeout_ms > 0.0) {
       clock_gettime(CLOCK_MONOTONIC, &now);
@@ -8567,13 +8594,28 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
       if (remaining_ms <= 0) { expired = 1; break; }
       wait_ms = (int)(remaining_ms > 1000 ? 1000 : remaining_ms);
     }
-    int ready = poll(fds, 3, wait_ms);
+    int ready = poll(fds, 4, wait_ms);
     if (ready < 0) {
       if (errno == EINTR) continue;
       break;
     }
-    for (int at = 0; at < 3; at += 1) {
+    for (int at = 0; at < 4; at += 1) {
       if (fds[at].fd < 0) continue;
+      if (at == 3) {
+        if ((fds[at].revents & (POLLIN | POLLHUP | POLLERR)) == 0) continue;
+        int code = 0;
+        ssize_t got_exec = read(exec_fd, &code, sizeof code);
+        if (got_exec > 0) {
+          exec_errno = code;
+          exec_failed = 1;
+          close(exec_fd);
+          exec_fd = -1;
+        } else if (got_exec == 0 || (errno != EINTR && errno != EAGAIN)) {
+          close(exec_fd);
+          exec_fd = -1;
+        }
+        continue;
+      }
       if (at == 2) {
         if ((fds[at].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
           close(fds[at].fd);
@@ -8581,7 +8623,9 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
           continue;
         }
         if ((fds[at].revents & POLLOUT) != 0 && input_written < input_length) {
-          ssize_t put = write(fds[at].fd, command->input + input_written, input_length - input_written);
+          const size_t remaining = input_length - input_written;
+          const size_t chunk = remaining > 16384 ? 16384 : remaining;
+          ssize_t put = write(fds[at].fd, command->input + input_written, chunk);
           if (put > 0) input_written += (size_t)put;
           else if (put < 0 && errno != EINTR && errno != EAGAIN) {
             close(fds[at].fd);
@@ -8619,6 +8663,7 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   if (fds[0].fd >= 0) close(fds[0].fd);
   if (fds[1].fd >= 0) close(fds[1].fd);
   if (input_fd >= 0) close(input_fd);
+  if (exec_fd >= 0) close(exec_fd);
   signal(SIGPIPE, previous_pipe);
   if (expired) {
     command->timed_out = 1;
@@ -8626,7 +8671,7 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   }
   int state = 0;
   while (waitpid(child, &state, 0) < 0 && errno == EINTR) { }
-  if (read_exec > 0) {
+  if (exec_failed) {
     command->status = -1;
     command->errnum = exec_errno;
   } else if (command->output_overflow) {
@@ -10507,14 +10552,32 @@ double blaze_rt_file_append(const char* path, const char* text) {
   return (double)written;
 }
 const char* blaze_rt_file_read_text(const char* path, const char* mode) {
-  const double boxed = blaze_rt_file_read(path, mode);
-  blaze_dyn* d = blaze_dyn_lookup(boxed);
-  if (d == NULL || d->kind != BLAZE_DYN_TEXT || d->text == NULL) {
-    return blaze_rt_string_new((const unsigned char*)"", 0);
+  /* A read that cannot open is the empty text and raises nothing, which is
+     what the service promises; the host adapter decides whether absence is a
+     refusal. The bytes keep their count, zero bytes included. */
+  if (path == NULL) return blaze_rt_string_new((const unsigned char*)"", 0);
+  FILE* f = fopen(path, "rb");
+  if (!f) return blaze_rt_string_new((const unsigned char*)"", 0);
+  size_t cap = 4096, len = 0;
+  char* buf = (char*)malloc(cap);
+  if (!buf) { fclose(f); blaze_rt_raise("out of memory"); return blaze_rt_string_new((const unsigned char*)"", 0); }
+  for (;;) {
+    if (len == cap) {
+      size_t grown_cap = cap * 2;
+      char* grown = (char*)realloc(buf, grown_cap);
+      if (!grown) { free(buf); fclose(f); blaze_rt_raise("out of memory"); return blaze_rt_string_new((const unsigned char*)"", 0); }
+      buf = grown;
+      cap = grown_cap;
+    }
+    size_t got = fread(buf + len, 1, cap - len, f);
+    len += got;
+    if (got == 0) break;
+    if (feof(f)) break;
   }
-  /* The box's text is the pool's bytes, not a registered string, so the length
-     it carries is put back into a text the length reader can answer. */
-  return blaze_rt_string_new((const unsigned char*)d->text, d->count);
+  fclose(f);
+  const char* answer = blaze_rt_string_new((const unsigned char*)buf, len);
+  free(buf);
+  return answer;
 }
 const char* blaze_rt_host_architecture(void) {
 #if defined(__x86_64__) || defined(_M_X64)

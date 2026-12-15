@@ -7142,6 +7142,27 @@ test("a module function reads a file the runtime opens, on both native backends"
   }
 });
 
+test("a missing file read is a catchable failure with the Node code", async () => {
+  // Node's readFileSync throws an error carrying ENOENT, which a catch arm
+  // reads; a compiled program leaves the failure pending instead of exiting
+  // the process before the arm can run.
+  const source = [
+    'const fs = require("fs");',
+    "function readMissing(): string {",
+    "  try {",
+    "    const text = fs.readFileSync(`/no/such/blaze-file`, `utf8`) as string;",
+    "    return `read:${text.length}`;",
+    "  } catch (e) {",
+    "    return `caught:${String(e).includes(`ENOENT`) ? `yes` : `no`}`;",
+    "  }",
+    "}",
+    "console.log(readMissing());",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "caught:yes");
+});
+
 test("a module function asks the host for the file services, on both native backends", async () => {
   // The compiler's own adapter writes its store, reads it back, lists it,
   // moves it and removes it, and each of those is a host service the runtime

@@ -14,10 +14,9 @@
  * the module reads it at the offsets the contract gives.
  */
 
-import { hostWasmFallback, readFile, stat, writeFile } from "../core/platform.ts";
+import { hostWasmFallback, readFile, stat, webAssemblyEngine, writeFile } from "../core/platform.ts";
 import { bufferElement, isSignedIntegerType, parseType, symbolOf, typeToString } from "../semantics/contract.ts";
 import { CompilerError } from "../core/errors.ts";
-import type { WebAssemblyEngine } from "../core/platform.ts";
 import { run } from "../core/process.ts";
 import type { FunctionContract, PrimitiveTypeName, Runner, TypeExpr } from "../core/types.ts";
 
@@ -143,11 +142,33 @@ export interface WasmBuildResult {
 }
 
 /**
+ * Refuses a wasm build before any child is started, where the host has no
+ * WebAssembly engine and no child that carries one. The boundary check and the
+ * delivered runner can only be answered by a host that can validate a module,
+ * so the refusal belongs to target resolution, not to a later step after the
+ * assembler has already run.
+ */
+export function assertWasmHost(): void {
+  if (webAssemblyEngine() === null && !hostWasmFallback()) {
+    throw new CompilerError(
+      "TargetError",
+      "target",
+      "this host cannot validate a WebAssembly module",
+      "the compiler was built for a host with no WebAssembly engine and no child with one; validate the module on a host with an engine",
+      "",
+      "",
+      "",
+    );
+  }
+}
+
+/**
  * Assembles WebAssembly text and checks the module boundary. The host provides
  * the memory, so a module that imports anything else is rejected before it can
  * reach a system interface.
  */
 export async function buildWasm(request: WasmBuildRequest): Promise<WasmBuildResult> {
+  assertWasmHost();
   // The prompt names the export as the symbol, so the module boundary is
   // checked against the symbol: a candidate that follows the prompt is the
   // one that gets through.
@@ -178,14 +199,9 @@ export async function buildWasm(request: WasmBuildRequest): Promise<WasmBuildRes
   const problems = boundaryProblems(await readFile(String(fieldOf(request, "modulePath")), "utf8") as unknown as Uint8Array, functionName);
   let detail: string[];
   if (problems === null) {
-    if (!hostWasmFallback()) {
-      throw wasmError(
-        "this host cannot validate a WebAssembly module",
-        "the compiler was built for a host with no WebAssembly engine and no child with one; build the target on a host with an engine",
-        functionName,
-        fieldOf(request, "candidate") as string | undefined,
-      );
-    }
+    // assertWasmHost ran before the first child; a null answer here is still
+    // only answered by a child with an engine.
+    if (!hostWasmFallback()) assertWasmHost();
     detail = await inspectInChild(String(fieldOf(request, "modulePath")), functionName);
   } else detail = problems;
   if (detail.length > 0) {
@@ -306,11 +322,10 @@ export function moduleServices(bytes: Uint8Array): string[] {
  * a system interface, and it is refused before it can.
  */
 export function boundaryProblems(bytes: Uint8Array, expected?: string): string[] | null {
-  // The compiler runs under a host that has WebAssembly, so a module's imports
-  // and exports are read here rather than deferred to a child the self-host
-  // subset cannot carry. A host without one still answers the unknown.
-  const engine = (globalThis as unknown as Record<string, unknown>)["WebAssembly"] as WebAssemblyEngine | undefined;
-  if (engine === undefined) return null;
+  // The boundary asks the host through the platform adapter rather than
+  // reading a global: a native compiler has no engine and answers null.
+  const engine = webAssemblyEngine();
+  if (engine === null) return null;
   if (!engine.validate(bytes)) return ["the module is not valid WebAssembly"];
   const module = new engine.Module(bytes);
   const problems: string[] = [];
