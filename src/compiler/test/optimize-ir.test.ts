@@ -799,8 +799,9 @@ test("a copy of a name a fill writes is left bound", () => {
       },
     ],
   }, F64, [values, total]);
-  assert.match(printed(fn), /let value\[\[f64; 4\]\] copy/, "the binding the fill names is kept");
-  assert.deepEqual(semanticFunctionProblems(fn), [], "the rewritten body still names what it declares");
+  const optimized = optimizeSemanticFunction(fn);
+  assert.match(printSemanticFunction(optimized), /let value\[\[f64; 4\]\] copy/, "the binding the fill names is kept");
+  assert.deepEqual(semanticFunctionProblems(optimized), [], "the rewritten body still names what it declares");
 });
 
 test("a copy of a copy is read as the name the first copy names", () => {
