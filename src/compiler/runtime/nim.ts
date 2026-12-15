@@ -2801,9 +2801,10 @@ proc blaze_rt_command_run*(handle: float64, timeoutMs: float64): float64 {.expor
     command.errnum = EINVAL
     return -1.0
   var path = ""
+  errno = 0
   if not blazeCommandResolve(command.args[0], path):
     command.status = -1
-    command.errnum = ENOENT
+    command.errnum = if errno != 0: int(errno) else: int(ENOENT)
     return -1.0
   let argv = allocCStringArray(command.args)
   let envp = allocCStringArray(blazeCommandEnvironment(command))
@@ -3235,9 +3236,10 @@ proc blaze_rt_command_run*(handle: float64, timeoutMs: float64): float64 {.expor
     command.errnum = EINVAL
     return -1.0
   var path = ""
+  errno = 0
   if not blazeCommandResolve(command.args[0], path):
     command.status = -1
-    command.errnum = ENOENT
+    command.errnum = if errno != 0: int(errno) else: int(ENOENT)
     return -1.0
   let argv = allocCStringArray(command.args)
   let envp = allocCStringArray(blazeCommandEnvironment(command))
