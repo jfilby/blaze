@@ -907,15 +907,20 @@ test("booleans box as booleans and JSON writes true, false and null", async () =
 test("a dynamic array element compares as the boolean it holds", async () => {
   const ANY: SemanticType = { kind: "ref", of: null };
   const VALUES: SemanticType = { kind: "slice", of: ANY };
-  for (const [truthValue, expected] of [[true, "1"], [false, "1"]] as const) {
+  for (const [leftTruth, rightTruth, expected] of [
+    [true, true, "1"],
+    [true, false, "0"],
+    [false, true, "0"],
+    [false, false, "1"],
+  ] as const) {
     const comparison: SemanticValue = {
       k: "compare", type: BOOL, op: "eq", operand: BOOL,
       left: { k: "element", type: ANY, of: local("values", VALUES), index: number("0") },
-      right: { k: "bool", type: BOOL, value: truthValue },
+      right: { k: "bool", type: BOOL, value: rightTruth },
     };
     const fn = subject(BOOL, handsBack(comparison), [{ kind: "value", name: "values", mutable: false, type: VALUES }]);
     const stdout = await lowered(fn, (name) =>
-      `double values[1] = { blaze_rt_box_bool(${truthValue ? 1 : 0}) }; printf("%d\\n", (int)${name}(values, 1));`,
+      `double values[1] = { blaze_rt_box_bool(${leftTruth ? 1 : 0}) }; printf("%d\\n", (int)${name}(values, 1));`,
     );
     assert.equal(stdout, `${expected}\n`);
   }
