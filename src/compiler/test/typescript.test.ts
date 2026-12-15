@@ -2559,6 +2559,21 @@ test("Array.isArray is settled where the type is written and asked where it is n
     "",
   ].join("\n"), "ask"));
   assert.doesNotMatch(settled, /blaze_rt_is_array/, "a list and a number are answered where they are read");
+  const settledIr = irOf(
+    "typescript",
+    {
+      "main.ts": [
+        "export function ask(list: number[], count: number): boolean {",
+        "  return Array.isArray(list) && !Array.isArray(count);",
+        "}",
+        'console.log("run");',
+        "",
+      ].join("\n"),
+    },
+    "main.ts",
+    "ask",
+  );
+  assert.match(settledIr, /return \[unary not\[bool\] const\[bool\] 0\]/, "the settled condition is true");
   const asked = JSON.stringify(analyzedBody(
     "export function ask(value: unknown): boolean { return Array.isArray(value); }",
     "ask",
