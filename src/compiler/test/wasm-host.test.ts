@@ -216,7 +216,7 @@ test("a raise stops the program with the message it names", async () => {
       statements: [
         {
           k: "raise",
-          message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", value: "stop" }] },
+          message: { k: "text", type: { kind: "text" }, parts: [{ k: "text", text: "stop" }] },
           line: 2,
         },
       ],
@@ -244,7 +244,7 @@ test("a raise stops the program with the message it names", async () => {
   });
   const result = run("node", [built.hostPath, built.modulePath], { input: "run\n\n", timeoutMs: 60_000 });
   assert.notEqual(result.code, 0, "a raise stops the program");
-  assert.match(result.stderr, /stop/, "the message the raise names is on the error stream");
+  assert.equal(result.stderr, "blaze: stop\n", "the message the raise names is on the error stream");
 });
 
 test("an object is laid out by the runtime and its fields are read back", async () => {
