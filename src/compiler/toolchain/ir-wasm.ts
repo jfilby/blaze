@@ -3529,26 +3529,13 @@ class Body {
       return;
     }
     if (callee === "Math.round") {
-      // `Math.round` rounds a half away from zero, and the module has no
-      // instruction that does. The two halves are computed with the
-      // instructions it does have — `floor(x + 0.5)` for a non-negative
-      // argument and `ceil(x - 0.5)` for a negative one — and the sign of
-      // the argument chooses between them.
-      const local = this.borrow(F64);
-      this.tee(local);
-      this.read(local);
+      // `Math.round` rounds a tie toward positive infinity: `floor(x + 0.5)`,
+      // including for negative halves (`-2.5` is `-2`, not `-3`). The module
+      // has no single rounding instruction for it, so it is the addition and
+      // the floor the language's own rule is written with.
       this.float(0.5, true);
       this.op(fieldOf(BINARY[String(F64)],"add") as number);
       this.op(0x9c); // floor
-      this.read(local);
-      this.float(0.5, true);
-      this.op(fieldOf(BINARY[String(F64)],"sub") as number);
-      this.op(0x9b); // ceil
-      this.read(local);
-      this.float(0, true);
-      this.op(fieldOf(BINARY[String(F64)],"ge") as number);
-      this.op(0x1b); // select
-      this.release(F64, local);
       return;
     }
     throw new CompilerError("TargetError", "compile", `a WebAssembly module cannot call ${callee}, in ${this.name}`, "this backend has no instruction for it", this.name, this.candidate, "");

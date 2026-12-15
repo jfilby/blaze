@@ -238,7 +238,8 @@ test("a maths builtin written for its effect is an instruction and not an empty 
 
 test("a maths builtin that rounds a half up is the instruction the source expects", async () => {
   await compute("n: number", ["  return Math.round(n);"], "run\n2.5\n\n", "RESULT 3\n");
-  await compute("n: number", ["  return Math.round(n);"], "run\n-2.5\n\n", "RESULT -3\n");
+  await compute("n: number", ["  return Math.round(n);"], "run\n-2.5\n\n", "RESULT -2\n");
+  await compute("n: number", ["  return Math.round(n);"], "run\n-1.5\n\n", "RESULT -1\n");
   await compute("n: number", ["  return Math.round(n);"], "run\n2.4\n\n", "RESULT 2\n");
 });
 
