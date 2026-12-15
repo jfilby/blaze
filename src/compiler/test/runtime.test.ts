@@ -1387,21 +1387,25 @@ test("a region left more often than it was entered does not underflow", async ()
   const probe = [
     "#include <stdio.h>",
     `#include "${RUNTIME_NAME}.h"`,
+    "static double* turn(void) {",
+    `  ${RUNTIME_NAME}_region_enter();`,
+    `  double* block = (double*)${RUNTIME_NAME}_array_new(4, sizeof(double));`,
+    "  if (block != NULL) block[0] = 1.0;",
+    `  ${RUNTIME_NAME}_region_leave();`,
+    "  return block;",
+    "}",
     "int main(void) {",
     `  ${RUNTIME_NAME}_initialize();`,
+    // One leave too many: the depth stays at zero rather than wrapping, so the
+    // two turns below are the outermost region's own and the second rewinds to
+    // the block the first used.
     `  ${RUNTIME_NAME}_region_enter();`,
     `  ${RUNTIME_NAME}_region_leave();`,
     `  ${RUNTIME_NAME}_region_leave();`,
-    `  ${RUNTIME_NAME}_region_enter();`,
-    `    double* a = (double*)${RUNTIME_NAME}_array_new(4, sizeof(double));`,
-    `    double* b = (double*)${RUNTIME_NAME}_array_new(4, sizeof(double));`,
-    "  if (a == NULL || b == NULL) return 1;",
-    "  a[0] = 1.0; b[0] = 2.0;",
-    `  ${RUNTIME_NAME}_region_leave();`,
-    "  a[0] = 5.0;",
-    `  double* c = (double*)${RUNTIME_NAME}_array_new(4, sizeof(double));`,
-    "  if (c == NULL) return 1;",
-    '  printf("%d\\n", c == a);',
+    "  double* first = turn();",
+    "  double* second = turn();",
+    "  if (first == NULL || second == NULL) return 1;",
+    '  printf("%d\\n", first == second);',
     `  ${RUNTIME_NAME}_finalize();`,
     "  return 0;",
     "}",
@@ -1418,7 +1422,7 @@ test("a region left more often than it was entered does not underflow", async ()
   assert.equal(built.code, 0, built.stderr);
   const result = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.stdout.trim(), "0", "the region is rewound, so the block after it is fresh memory");
+  assert.equal(result.stdout.trim(), "1", "the next region rewinds to the block the first turn used");
 });
 
 test("a region block released after its region closed is not handed out again by the slab", async (t) => {
