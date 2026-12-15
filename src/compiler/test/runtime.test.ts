@@ -491,10 +491,18 @@ test("the managed object representation is the same in the header and in the ada
   const adapter = generateRuntimeAdapterSource();
   assert.match(header, /#define BLAZE_RT_HEADER_SIZE 64u/);
   assert.match(adapter, /BlazeHeaderSize = 64'u64/);
-  for (const field of ["magic", "base", "length", "alignment", "descriptor"]) {
-    assert.ok(header.includes(field), `the header must describe ${field}`);
-    assert.ok(adapter.includes(field), `the adapter must keep ${field}`);
-  }
+  // The fields are the representation: their order and widths agree, so a
+  // block written by the C runtime reads the same in the Nim adapter.
+  assert.match(
+    header,
+    /typedef struct blaze_rt_header \{\s*uint64_t magic;[\s\S]*?void\* base;[\s\S]*?uint64_t length;[\s\S]*?uint64_t alignment;[\s\S]*?uint64_t references;[\s\S]*?uint64_t capacity;[\s\S]*?const char\* descriptor;[\s\S]*?uint64_t reserved;[\s\S]*?\} blaze_rt_header;/,
+    "the C header states the fields in the order the representation has",
+  );
+  assert.match(
+    adapter,
+    /BlazeHeader = object\n\s+magic: uint64\n\s+base: pointer\n\s+length: uint64\n\s+alignment: uint64\n\s+refs: uint64\n\s+capacity: uint64[^\n]*\n\s+descriptor: pointer[^\n]*\n\s+reserved: uint64[^\n]*/,
+    "the Nim adapter states the same fields at the same positions",
+  );
 });
 
 test("a review of a function that allocates names no runtime symbol", () => {
