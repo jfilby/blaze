@@ -962,7 +962,11 @@ export function elementOf(value: Inferred): TypeExpr {
 
 function elementOfType(type: TypeExpr): TypeExpr {
   const kind = String(fieldOf(type,"kind"));
-  if (kind === "primitive" || kind === "ref" || kind === "void" || kind === "text") return F64;
+  // An unshaped reference is a dynamic list whose elements cross as dynamic
+  // values: a loop or an element read takes the word the list holds, not a
+  // number the handle's bits were formatted as.
+  if (kind === "ref") return ANY_REF;
+  if (kind === "primitive" || kind === "void" || kind === "text") return F64;
   return (fieldOf(type,"of") as TypeExpr | null) ?? F64;
 }
 

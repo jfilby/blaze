@@ -8839,3 +8839,24 @@ test("a structural clone keeps text and nested record fields", async () => {
   );
   assert.equal(output, "let x 7\n", "the C backend keeps the cloned fields");
 });
+
+test("a loop over a dynamic list keeps the elements it holds", async () => {
+  // `chunks: any` is a dynamic list: its elements are the words it holds, not
+  // numbers. Formatting each element as a number turned every text chunk into
+  // `0` while the store laid its JSON down.
+  const output = await agreesWithNode(
+    [
+      "function join(chunks: any): string {",
+      "  let batch = ``;",
+      "  for (const chunk of chunks) batch += chunk;",
+      "  return batch;",
+      "}",
+      "function demo(): string { return join([`a`, `b`, `c`]); }",
+      "console.log(demo());",
+      "",
+    ].join("\n"),
+    {},
+    "c",
+  );
+  assert.equal(output, "abc\n", "the C backend reads the dynamic list's elements");
+});
