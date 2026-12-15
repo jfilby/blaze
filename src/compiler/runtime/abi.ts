@@ -8305,6 +8305,7 @@ typedef struct blaze_command {
   char** env_values;
   size_t envc, envcap;
   char* input;
+  size_t input_length;
   char* out;
   size_t out_len, out_cap;
   char* err;
@@ -8456,7 +8457,19 @@ double blaze_rt_command_input(double handle, const char* text) {
   blaze_command* command = blaze_command_of(handle);
   if (command != NULL) {
     free(command->input);
-    command->input = text == NULL ? NULL : strdup(text);
+    command->input = NULL;
+    command->input_length = 0;
+    if (text != NULL) {
+      /* The input is a text with a length, and a zero byte in it is data a
+         child may read, as it is in a file write. */
+      const size_t length = blaze_rt_text_length(text);
+      char* copy = (char*)malloc(length + 1);
+      if (copy == NULL) blaze_rt_raise("out of memory");
+      if (length > 0) memcpy(copy, text, length);
+      copy[length] = '\\0';
+      command->input = copy;
+      command->input_length = length;
+    }
   }
   return handle;
 }
@@ -8502,6 +8515,11 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
     return -1.0;
   }
   fcntl(exec_pipe[1], F_SETFD, FD_CLOEXEC);
+  /* The deadline covers the fork, the exec handshake and the drain alike, so
+     its start is taken before the child is made. */
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  const long long started_ns = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
   pid_t child = fork();
   if (child < 0) {
     command->status = -1;
@@ -8534,31 +8552,40 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   close(out_pipe[1]); close(err_pipe[1]); close(exec_pipe[1]);
   if (wants_input) close(in_pipe[0]);
   size_t input_written = 0;
-  const size_t input_length = wants_input ? strlen(command->input) : 0;
+  const size_t input_length = wants_input ? command->input_length : 0;
   /* A child that exits before it reads its input closes the pipe, and a write
      to it raises SIGPIPE, which would end the compiler where the source asked
      for a child that failed. The write is part of the poll loop below: a child
      that fills its output pipe before reading its input would otherwise block
-     the parent's write while the parent blocks reading the output. */
+     the parent's write while the parent blocks reading the output. The input
+     end is non-blocking and each turn writes a bounded chunk, beside the
+     reads and the exec handshake, so neither side waits for the other. */
   void (*previous_pipe)(int) = signal(SIGPIPE, SIG_IGN);
   int exec_errno = 0;
-  ssize_t read_exec = read(exec_pipe[0], &exec_errno, sizeof exec_errno);
-  close(exec_pipe[0]);
-  struct pollfd fds[3];
+  int exec_failed = 0;
+  int exec_fd = exec_pipe[0];
+  int exec_flags = fcntl(exec_fd, F_GETFL, 0);
+  if (exec_flags >= 0) fcntl(exec_fd, F_SETFL, exec_flags | O_NONBLOCK);
+  int input_fd = wants_input ? in_pipe[1] : -1;
+  if (input_fd >= 0) {
+    int input_flags = fcntl(input_fd, F_GETFL, 0);
+    if (input_flags >= 0) fcntl(input_fd, F_SETFL, input_flags | O_NONBLOCK);
+  }
+  if (wants_input && input_length == 0) { close(input_fd); input_fd = -1; }
+  struct pollfd fds[4];
   fds[0].fd = out_pipe[0]; fds[0].events = POLLIN; fds[0].revents = 0;
   fds[1].fd = err_pipe[0]; fds[1].events = POLLIN; fds[1].revents = 0;
   fds[2].fd = -1; fds[2].events = POLLOUT; fds[2].revents = 0;
-  int input_fd = wants_input ? in_pipe[1] : -1;
-  if (wants_input && input_length == 0) { close(input_fd); input_fd = -1; }
+  fds[3].fd = exec_fd; fds[3].events = POLLIN; fds[3].revents = 0;
   int open_count = 2;
   int expired = 0;
-  struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  long long started_ns = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-  while (open_count > 0) {
+  while ((open_count > 0 || exec_fd >= 0) && !expired && !command->output_overflow) {
     fds[2].fd = input_fd;
     fds[2].events = POLLOUT;
     fds[2].revents = 0;
+    fds[3].fd = exec_fd;
+    fds[3].events = POLLIN;
+    fds[3].revents = 0;
     int wait_ms = -1;
     if (timeout_ms > 0.0) {
       clock_gettime(CLOCK_MONOTONIC, &now);
@@ -8567,13 +8594,28 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
       if (remaining_ms <= 0) { expired = 1; break; }
       wait_ms = (int)(remaining_ms > 1000 ? 1000 : remaining_ms);
     }
-    int ready = poll(fds, 3, wait_ms);
+    int ready = poll(fds, 4, wait_ms);
     if (ready < 0) {
       if (errno == EINTR) continue;
       break;
     }
-    for (int at = 0; at < 3; at += 1) {
+    for (int at = 0; at < 4; at += 1) {
       if (fds[at].fd < 0) continue;
+      if (at == 3) {
+        if ((fds[at].revents & (POLLIN | POLLHUP | POLLERR)) == 0) continue;
+        int code = 0;
+        ssize_t got_exec = read(exec_fd, &code, sizeof code);
+        if (got_exec > 0) {
+          exec_errno = code;
+          exec_failed = 1;
+          close(exec_fd);
+          exec_fd = -1;
+        } else if (got_exec == 0 || (errno != EINTR && errno != EAGAIN)) {
+          close(exec_fd);
+          exec_fd = -1;
+        }
+        continue;
+      }
       if (at == 2) {
         if ((fds[at].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
           close(fds[at].fd);
@@ -8581,7 +8623,9 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
           continue;
         }
         if ((fds[at].revents & POLLOUT) != 0 && input_written < input_length) {
-          ssize_t put = write(fds[at].fd, command->input + input_written, input_length - input_written);
+          const size_t remaining = input_length - input_written;
+          const size_t chunk = remaining > 16384 ? 16384 : remaining;
+          ssize_t put = write(fds[at].fd, command->input + input_written, chunk);
           if (put > 0) input_written += (size_t)put;
           else if (put < 0 && errno != EINTR && errno != EAGAIN) {
             close(fds[at].fd);
@@ -8619,6 +8663,7 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   if (fds[0].fd >= 0) close(fds[0].fd);
   if (fds[1].fd >= 0) close(fds[1].fd);
   if (input_fd >= 0) close(input_fd);
+  if (exec_fd >= 0) close(exec_fd);
   signal(SIGPIPE, previous_pipe);
   if (expired) {
     command->timed_out = 1;
@@ -8626,7 +8671,7 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   }
   int state = 0;
   while (waitpid(child, &state, 0) < 0 && errno == EINTR) { }
-  if (read_exec > 0) {
+  if (exec_failed) {
     command->status = -1;
     command->errnum = exec_errno;
   } else if (command->output_overflow) {
