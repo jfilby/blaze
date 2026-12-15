@@ -935,7 +935,7 @@ test("a program's set is one handle on the runtime's dictionary", async () => {
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(delivered.code, 0, delivered.stderr);
   assert.equal(delivered.stdout, sourceRun.stdout);
-  assert.equal(binary !== undefined, true);
+  assert.equal(delivered.stdout, "3 true false\n2 false\n", "the set counts, answers and deletes through its handle");
 });
 
 test("a program runs the statements a function body is written in", () => {
