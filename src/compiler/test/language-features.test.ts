@@ -4571,17 +4571,16 @@ test("a closure is built where the arrow is written, not where it was declared",
 
 test("a closure captures a buffer and its length", async () => {
   // A buffer captured by a closure is two values — the block and its length —
-  // and both travel with it, so a callee that walks the array sees the whole
-  // of it.
+  // and both travel with it, so the closure can walk every element of it.
   const output = await agreesWithNode([
-    "function each(a: Float64Array, f: (x: number) => number): number {",
-    "  let total = 0;",
-    "  for (let i = 0; i < a.length; i++) total += f(a[i]);",
-    "  return total;",
-    "}",
+    "function apply(f: () => number): number { return f(); }",
     "function g(a: Float64Array, scale: number): number {",
-    "  const weight = (x: number): number => x * scale;",
-    "  return each(a, weight);",
+    "  const total = (): number => {",
+    "    let sum = 0;",
+    "    for (let i = 0; i < a.length; i++) sum += a[i] * scale;",
+    "    return sum;",
+    "  };",
+    "  return apply(total);",
     "}",
     "console.log(g(new Float64Array([1, 2, 3]), 3));",
     "",
