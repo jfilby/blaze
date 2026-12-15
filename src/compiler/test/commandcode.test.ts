@@ -16,6 +16,7 @@ import { runBuild } from "../compiler.ts";
 import { resolveModel } from "../ai/model.ts";
 import { COMMANDCODE_CLI_VERSION, createCommandCode } from "../ai/commandcode.ts";
 import { COMMANDCODE_BASE_URL } from "../ai/model.ts";
+import { buildSystemPrompt } from "../ai/review.ts";
 import type { SourceInput } from "../core/types.ts";
 import { z } from "zod";
 import { CompilerError } from "../core/errors.ts";
@@ -369,7 +370,13 @@ test("a project built on CommandCode produces the machine it asked for", async (
 
   assert.equal(outcome.build.status, "success");
   assert.equal(outcome.build.model, "commandcode/stealth/pixel-canary");
-  assert.equal(endpoint.requests[0]?.body.params?.system !== undefined, true);
-  assert.equal(endpoint.requests[0]?.body.params?.model, "stealth/pixel-canary");
+  assert.equal(outcome.outputKind, "machine", "the build delivers the output kind the project asked for");
+  assert.ok(outcome.outputPath !== null, "the build delivered a machine artifact");
+  const [request] = endpoint.requests;
+  assert.equal(request?.body.params?.model, "stealth/pixel-canary");
+  assert.equal(request?.body.params?.system, buildSystemPrompt(), "the provider receives the compiler's review prompt");
+  const prompt = request?.body.params?.messages?.[0]?.content ?? "";
+  assert.match(prompt, /THE SEMANTIC IR THE COMPILER RESOLVED THE SOURCE INTO/, "the request carries the IR review");
+  assert.match(prompt, /function square\(x: f64\) -> f64/, "the request carries the function under review");
 });
 
