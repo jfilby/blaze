@@ -346,7 +346,11 @@ test("a loop calling a function that spends its own parameter is marked", () => 
 
 test("a loop calling a function that declares and writes its own name is marked", () => {
   // A name the callee declares is its own on the same terms as a parameter.
-  const accumulator = callee("accumulator", [{ k: "let", line: 2, slot: { kind: "value", name: "held", mutable: true, type: F64 }, value: { k: "const", type: F64, text: "1" } }, chain(8)]);
+  const accumulator = callee("accumulator", [
+    { k: "let", line: 2, slot: { kind: "value", name: "held", mutable: true, type: F64 }, value: { k: "const", type: F64, text: "1" } },
+    { k: "set", line: 3, name: "held", op: "=", value: { k: "const", type: F64, text: "2" } },
+    chain(8),
+  ]);
   const fn = functionWith(countedLoop([call("accumulator"), chain(8)]));
   markParallelLoops(fn.entry, new Map([["accumulator", accumulator]]));
   assert.equal(onlyLoop(fn).parallel, true);
