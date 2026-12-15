@@ -536,7 +536,7 @@ test("reverse and fill write the list they were handed", () => {
   // `a.reverse()` is the list itself mirrored, and `a.fill(v)` is the list
   // with every element written: both are collection methods the frontend
   // writes a helper for, with no callback between them.
-  const source = [
+  const reversed = [
     "export function f(): string {",
     '  const names = [`aa`, `b`];',
     "  return names.reverse().join(`-`);",
@@ -544,7 +544,37 @@ test("reverse and fill write the list they were handed", () => {
     'console.log("run");',
     "",
   ].join("\n");
-  assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
+  const reverseRead = readTypeScriptModule(reversed, "main.ts", false);
+  assert.deepEqual(reverseRead.refused, []);
+  const reverseIr = irOf("typescript", { "main.ts": reversed }, "main.ts", "f");
+  assert.match(reverseIr, /__collect_main_0/, "reverse writes through a helper");
+  const reverseHelper = reverseRead.analysis.functions.find((fn) => fn.internal === true && fn.name.startsWith("__collect_"));
+  const reverseBody = JSON.stringify((reverseHelper?.handle as { body?: unknown } | undefined)?.body ?? []);
+  assert.match(reverseBody, /"kind":"while"/, "reverse walks from both ends");
+  assert.match(reverseBody, /"kind":"indexAssign"/, "reverse writes the swapped elements back");
+
+  const filled = [
+    "export function f(): number[] {",
+    "  const xs: number[] = [1, 2];",
+    "  xs.fill(7);",
+    "  return xs;",
+    "}",
+    'console.log("run");',
+    "",
+  ].join("\n");
+  const fillRead = readTypeScriptModule(filled, "main.ts", false);
+  assert.deepEqual(fillRead.refused, []);
+  const fillIr = irOf("typescript", { "main.ts": filled }, "main.ts", "f");
+  assert.match(
+    fillIr,
+    /call\[\[\]f64\] __collect_main_0 \[arg\[\[\]f64\] local\[\[\]f64\] xs arg\[f64\] const\[f64\] 7\]/,
+    "fill passes the value it writes to its helper",
+  );
+  const fillHelper = fillRead.analysis.functions.find((fn) => fn.internal === true && fn.name.startsWith("__collect_"));
+  const fillBody = (fillHelper?.handle as { body?: any[] } | undefined)?.body ?? [];
+  const fillLoop = fillBody.find((statement) => statement.kind === "loop");
+  assert.equal(fillLoop?.body?.[0]?.kind, "indexAssign", "fill writes every element");
+  assert.equal(fillLoop?.body?.[0]?.value?.name, "fn", "each element is written with the supplied value");
 });
 
 test("Math.max folds the arguments a spread stands beside", () => {
