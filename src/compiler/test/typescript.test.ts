@@ -2703,17 +2703,31 @@ test("the greatest of a list folds from negative infinity", () => {
   // A list may be empty, and no element is greatest then: the fold starts at
   // `-1 / 0`, which is the negative infinity, and every element is compared
   // against it. `Math.min` starts at the positive one.
-  const source = [
-    "export function f(values: number[]): number {",
-    "  return Math.max(...values);",
-    "}",
-    "",
-  ].join("\n");
-  const analysis = typescript.analyze(source, "main.ts");
-  assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
-  const helper = analysis.functions.find((declared) => declared.internal === true && declared.name.startsWith("__collect_"));
-  assert.ok(helper !== undefined, "the fold is a function of the file");
-  assert.deepEqual(helper.params.map((param) => param.name), ["numbers"]);
+  const foldOf = (source: string) => {
+    const analysis = typescript.analyze(source, "main.ts");
+    const helper = analysis.functions.find((declared) => declared.internal === true && declared.name.startsWith("__collect_"));
+    assert.ok(helper !== undefined, "the fold is a function of the file");
+    assert.deepEqual(helper.params.map((param) => param.name), ["numbers"]);
+    return (helper.handle as { body?: any[] }).body ?? [];
+  };
+  const greatest = foldOf(["export function f(values: number[]): number {", "  return Math.max(...values);", "}", ""].join("\n"));
+  const greatestInit = greatest[0]?.init;
+  assert.equal(greatestInit?.op, "/");
+  assert.equal(greatestInit?.left?.op, "-", "the greatest starts at negative infinity");
+  assert.equal(greatestInit?.left?.operand?.text, "1");
+  assert.equal(greatestInit?.right?.text, "0");
+  assert.equal(greatest[1]?.body?.[0]?.condition?.op, ">", "each element is compared with greater-than");
+  assert.equal(greatest[1]?.body?.[0]?.condition?.right?.name, "best");
+  assert.equal(greatest[2]?.value?.name, "best");
+
+  const smallest = foldOf(["export function g(values: number[]): number {", "  return Math.min(...values);", "}", ""].join("\n"));
+  const smallestInit = smallest[0]?.init;
+  assert.equal(smallestInit?.op, "/");
+  assert.equal(smallestInit?.left?.op, undefined, "the smallest starts at positive infinity");
+  assert.equal(smallestInit?.left?.text, "1");
+  assert.equal(smallestInit?.right?.text, "0");
+  assert.equal(smallest[1]?.body?.[0]?.condition?.op, "<", "each element is compared with less-than");
+  assert.equal(smallest[2]?.value?.name, "best");
 });
 
 test("a list's length is written by a compound assignment", () => {
