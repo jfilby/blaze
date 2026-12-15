@@ -56,7 +56,11 @@ test("a u256 bigint literal resolves as a wide number, not a machine word", () =
     phase.objectKeys,
   );
   const text = printSemanticProgram(program);
-  assert.match(text, /const\[u256\] 1234567890/, "the bigint literal is typed u256");
+  assert.match(
+    text,
+    /const\[u256\] 1234567890123456789012345678901234567890123456789012345678901234/,
+    "the whole bigint literal is kept, not a truncated prefix",
+  );
   assert.ok(!/const\[i64\] 1234567890/.test(text), "no bigint literal is typed as a machine word");
 });
 
