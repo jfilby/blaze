@@ -59,8 +59,16 @@ test("try/catch lowers to clear, body, error check and catch", () => {
     "}",
   ].join("\n");
   const ir = functionIr(source, "f");
-  assert.match(ir, /blaze_error_clear/);
-  assert.match(ir, /blaze_had_error/);
+  assert.match(ir, /call\[void\] blaze_error_clear \[\]/);
+  assert.match(ir, /if \[call\[f64\] blaze_had_error \[\]/);
+  assert.match(ir, /let text e mutable boxed = \[call\[text\] blaze_last_error \[\]/);
+  assert.match(ir, /return const\[f64\] 0/);
+  assert.match(ir, /return \[add\[f64\] local\[f64\] x const\[f64\] 1\]/);
+  const clear = ir.indexOf("blaze_error_clear");
+  const check = ir.indexOf("blaze_had_error");
+  const caught = ir.indexOf("blaze_last_error");
+  const catchReturn = ir.indexOf("return const[f64] 0");
+  assert.ok(clear >= 0 && clear < check && check < caught && caught < catchReturn, `clear, check, binding and catch arm in order:\n${ir}`);
 });
 
 test("try/catch/finally lowers finally after the check", () => {
@@ -76,8 +84,14 @@ test("try/catch/finally lowers finally after the check", () => {
     "}",
   ].join("\n");
   const ir = functionIr(source, "g");
-  assert.match(ir, /blaze_error_clear/);
-  assert.match(ir, /blaze_had_error/);
+  assert.match(ir, /call\[void\] blaze_error_clear \[\]/);
+  assert.match(ir, /if \[call\[f64\] blaze_had_error \[\]/);
+  const tryBody = ir.indexOf("let value[f64] y mutable = [add[f64] local[f64] x const[f64] 1] @3");
+  const check = ir.indexOf("blaze_had_error");
+  const caught = ir.indexOf("let value[f64] y mutable = const[f64] 0 @5");
+  const finallyBody = ir.indexOf("let value[f64] z mutable = const[f64] 9 @7");
+  assert.ok(tryBody >= 0 && tryBody < check, `the try body runs before the error check:\n${ir}`);
+  assert.ok(check < caught && caught < finallyBody, `catch runs on the check and finally runs after it:\n${ir}`);
 });
 
 test("a finally runs before the body returns", () => {
@@ -120,8 +134,13 @@ test("catch (e) binds e to blaze_last_error", () => {
   ].join("\n");
   const ir = functionIr(source, "h");
   assert.match(ir, /blaze_error_clear/);
-  assert.match(ir, /blaze_had_error/);
-  assert.match(ir, /blaze_last_error/);
+  assert.match(ir, /if \[call\[f64\] blaze_had_error \[\]/);
+  assert.match(ir, /let text e mutable boxed = \[call\[text\] blaze_last_error \[\]/);
+  assert.match(ir, /let text caught mutable boxed = local\[text\] e @5/);
+  const check = ir.indexOf("blaze_had_error");
+  const binding = ir.indexOf("let text e mutable boxed = [call[text] blaze_last_error");
+  const use = ir.indexOf("let text caught mutable boxed = local[text] e");
+  assert.ok(check >= 0 && check < binding && binding < use, `the catch parameter binds the last error before use:\n${ir}`);
 });
 
 test("a function with a try block is built and answers what the source answers", async () => {
