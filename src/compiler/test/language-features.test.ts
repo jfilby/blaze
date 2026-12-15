@@ -5718,16 +5718,16 @@ test("a list spread into a new one is a list of its own", async () => {
   // Two names that hold one block are one array, and a write through either is
   // a write both see: `[...a]` joins `a` against an empty list, which copies.
   const output = await agreesWithNode([
-    "function g(): number {",
+    "function g(): string {",
     "  const a: string[] = [`ab`, `cde`];",
     "  const b = [...a];",
     "  b[0] = `zz`;",
-    "  return a[0].length * 10 + b[0].length;",
+    "  return `${a[0]}|${b[0]}`;",
     "}",
     "console.log(g());",
     "",
   ].join("\n"));
-  assert.equal(output.trim(), "22");
+  assert.equal(output.trim(), "ab|zz");
 });
 
 test("a map holds a number under a text key", async () => {
