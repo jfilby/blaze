@@ -3559,12 +3559,12 @@ test("a comparison reads the element it is compared against where it lies", asyn
   // value that is not a number. A comparison against one is false whichever way
   // it is read, and `!=` is the operator where it really is different.
   const expected: Record<string, [number, number, string][]> = {
-    lt: [[1, 2, "1"], [2, 1, "0"], [1, 1, "0"], [0, 0, "0"]],
-    le: [[1, 2, "1"], [2, 1, "0"], [1, 1, "1"], [0, 0, "1"]],
-    gt: [[2, 1, "1"], [1, 2, "0"], [1, 1, "0"], [0, 0, "0"]],
-    ge: [[2, 1, "1"], [1, 2, "0"], [1, 1, "1"], [0, 0, "1"]],
-    eq: [[1, 1, "1"], [1, 2, "0"], [1, 2, "0"]],
-    ne: [[1, 1, "0"], [1, 2, "1"], [1, 2, "1"]],
+    lt: [[1, 2, "1"], [2, 1, "0"], [1, 1, "0"], [0, 0, "0"], [NaN, 0, "0"], [0, NaN, "0"]],
+    le: [[1, 2, "1"], [2, 1, "0"], [1, 1, "1"], [0, 0, "1"], [NaN, 0, "0"], [0, NaN, "0"]],
+    gt: [[2, 1, "1"], [1, 2, "0"], [1, 1, "0"], [0, 0, "0"], [NaN, 0, "0"], [0, NaN, "0"]],
+    ge: [[2, 1, "1"], [1, 2, "0"], [1, 1, "1"], [0, 0, "1"], [NaN, 0, "0"], [0, NaN, "0"]],
+    eq: [[1, 1, "1"], [1, 2, "0"], [NaN, 0, "0"], [0, NaN, "0"]],
+    ne: [[1, 1, "0"], [1, 2, "1"], [NaN, 0, "1"], [0, NaN, "1"]],
   };
   for (const [op, cases] of Object.entries(expected)) {
     for (const [left, right, answer] of cases) {
