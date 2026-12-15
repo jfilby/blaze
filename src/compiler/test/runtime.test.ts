@@ -98,6 +98,15 @@ test("every runtime the ABI describes is implemented on both sides of the bounda
     assert.ok(standalone.includes(`${item.symbol}(`), `${item.symbol} must be implemented by the compiler runtime`);
     assert.ok(adapter.includes(`proc ${item.symbol}*(`), `${item.symbol} must be implemented by the Nim adapter`);
   }
+  // A redefinition makes the Nim adapter fail to compile even though every
+  // name appears in its source, so the adapter defines each exported proc once.
+  const defined: string[] = [];
+  for (const line of adapter.split("\n")) {
+    const match = /^proc (\w+)\*/.exec(line);
+    if (match !== null) defined.push(match[1] as string);
+  }
+  const duplicates = defined.filter((name, at) => defined.indexOf(name) !== at);
+  assert.deepEqual(duplicates, [], "the Nim adapter defines every exported proc once");
 });
 
 test("the path functions resolve a POSIX path the way the host does", async () => {

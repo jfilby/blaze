@@ -1373,6 +1373,21 @@ function makeText(text) {
   return pointer;
 }
 
+/* A dynamic text handle carries the bytes of its text, not a decoded string:
+   a file can hold bytes that are not UTF-8, and a text is its bytes. Handles
+   the JSON services make from a JavaScript string carry that string instead,
+   so both shapes are read through these helpers. */
+function textHandleBytes(boxed) {
+  if (boxed === null || boxed === undefined) return new Uint8Array(0);
+  if (boxed.bytes !== undefined) return boxed.bytes;
+  return new TextEncoder().encode(typeof boxed.text === "string" ? boxed.text : "");
+}
+
+function textHandleString(boxed) {
+  if (boxed !== null && boxed !== undefined && typeof boxed.text === "string") return boxed.text;
+  return new TextDecoder().decode(textHandleBytes(boxed));
+}
+
 function dynRegister(value) {
   /* Handle 0 is not a dynamic value: it is the nothing a missing field
      answers. The slot stays reserved, the way the C runtime reserves it. */
@@ -1794,13 +1809,13 @@ export function blaze_rt_raise(message) {
     source: `
 export function blaze_rt_to_text(address) {
   const tagged = taggedValueAt(address);
-  if (tagged.kind === ${HANDLE_KINDS.string}) return makeText(new TextDecoder().decode(textBytes(tagged.payload)));
+  if (tagged.kind === ${HANDLE_KINDS.string}) return makeText(textBytes(tagged.payload));
   const value = tagged.payload;
   const boxed = dynLookup(value);
   if (boxed === null) return makeText(formatNumber(value));
   if (boxed.kind === "number") return makeText(formatNumber(boxed.number));
   if (boxed.kind === "bool") return makeText(boxed.number ? (textStyle === 1 ? "True" : "true") : (textStyle === 1 ? "False" : "false"));
-  if (boxed.kind === "text") return makeText(boxed.text);
+  if (boxed.kind === "text") return makeText(textHandleBytes(boxed));
   if (boxed.kind === "null") return makeText(textStyle === 1 ? "None" : "null");
   if (boxed.kind === "array") {
     const parts = boxed.items.map((item) => {
@@ -1864,7 +1879,7 @@ export function blaze_rt_to_number(value) {
     /* The number the text states, and zero where it states none: the C
        runtime reads it with atof, which reads the digits it finds and stops
        there, and answers zero for a text that holds no digits at all. */
-    const parsed = Number.parseFloat(boxed.text);
+    const parsed = Number.parseFloat(textHandleString(boxed));
     return Number.isNaN(parsed) ? 0 : parsed;
   }
   return value;
@@ -1958,7 +1973,7 @@ export function blaze_rt_json_parse(address) {
        the runtime boxed holds the handle its entry was registered under. */
     const boxed = dynLookup(tagged.payload);
     source = boxed !== null && boxed.kind === "text"
-      ? boxed.text
+      ? textHandleString(boxed)
       : new TextDecoder().decode(textBytes(tagged.payload));
   } else source = new TextDecoder().decode(textBytes(blaze_rt_to_text(address)));
   try {
@@ -2039,7 +2054,7 @@ export function blaze_rt_box_bool(truth) {
     service: "blaze_rt_box_string",
     source: `
 export function blaze_rt_box_string(value) {
-  const handle = dynRegister({ kind: "text", text: new TextDecoder().decode(textBytes(value)) });
+  const handle = dynRegister({ kind: "text", bytes: textBytes(value).slice() });
   return writeTaggedHandle(handle, ${HANDLE_KINDS.string});
 }
 `,
@@ -2112,7 +2127,7 @@ export function blaze_rt_length(value) {
       if (inner === null || typeof inner !== "object") return 0;
       return Object.keys(inner).length;
     }
-    if (boxed.kind === "text") return boxed.text.length;
+    if (boxed.kind === "text") return textHandleBytes(boxed).length;
     return 0;
   }
   if (Number(value) === 0) return 0;
@@ -2172,7 +2187,7 @@ export function blaze_rt_md5_digest(hasher) {
 export function blaze_rt_file_read_text(path, mode) {
   const name = new TextDecoder().decode(textBytes(path));
   try {
-    return makeText(readFileSync(name, "utf8"));
+    return makeText(new Uint8Array(readFileSync(name)));
   } catch {
     return makeText("");
   }
@@ -2492,7 +2507,7 @@ export function blaze_rt_file_write(path, text, append) {
 export function blaze_rt_file_read(path, mode) {
   const name = new TextDecoder().decode(textBytes(path));
   try {
-    return dynRegister({ kind: "text", text: readFileSync(name, "utf8") });
+    return dynRegister({ kind: "text", bytes: new Uint8Array(readFileSync(name)) });
   } catch (error) {
     blaze_rt_raise("file not found");
     return dynRegister({ kind: "null" });
@@ -3043,7 +3058,7 @@ function plainValue(boxed) {
   if (boxed === null || boxed === undefined) return null;
   if (boxed.kind === "number") return boxed.number;
   if (boxed.kind === "bool") return boxed.number !== 0;
-  if (boxed.kind === "text") return boxed.text;
+  if (boxed.kind === "text") return textHandleString(boxed);
   if (boxed.kind === "null") return null;
   if (boxed.kind === "array") return boxed.items.map((item) => plainValue(dynLookup(item)));
   if (boxed.kind === "value") return boxed.value;

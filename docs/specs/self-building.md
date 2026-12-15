@@ -1126,9 +1126,18 @@ both pipes completes on the program path"), and `runtime.test.ts`,
 `wasm-program.test.ts`, `tsc --noEmit` and the focused language-feature cases
 pass.
 
-Still open: the Nim mirror of the command and file services, the wasm host's
-lossy file read, stamping the host roots into a delivered binary, and the next
-stage-1 build/fixed-point run. The Python `{k,value}` layout blocker recorded at
+The wasm host's file services now carry dynamic text as raw bytes and return
+file bytes without a UTF-8 round trip, so a file holding bytes that are not
+UTF-8 is read, measured and written back byte for byte; the paired regression is
+in `test/wasm-program.test.ts` ("a file holding bytes that are not UTF-8 is read
+and written whole"). The Nim adapter's template carried a duplicated host
+service block that would have defined half its exported procs twice; the stale
+copy is removed and `runtime.test.ts` now asserts each exported Nim proc is
+defined once.
+
+Still open: the Nim command runner's bounded-input/deadline/cap mirror,
+stamping the host roots into a delivered binary, and the next stage-1
+build/fixed-point run. The Python `{k,value}` layout blocker recorded at
 `4dbf1fc` was answered by the named-reference layout fold (`42878eb`) and its
 boolean/named-reference regression (`5addbf7`); no stage-1 build has been run
 since that change and the subsequent critical-bug fixes, so the next stage-1

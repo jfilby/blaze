@@ -185,6 +185,36 @@ test("a program reads a file as a text and flushes it", async () => {
   assert.equal(result.stdout, "hello\n1\n");
 });
 
+test("a file holding bytes that are not UTF-8 is read and written whole", async () => {
+  // A text carries its bytes, not a UTF-8 decoding of them: a file may hold
+  // bytes that are not valid UTF-8, and reading then writing it must preserve
+  // every byte and answer its byte length.
+  const directory = await scratch("blaze-wasm-binary-");
+  const input = join(directory, "in.bin");
+  const output = join(directory, "out.bin");
+  const rawOutput = join(directory, "raw.bin");
+  const bytes = Uint8Array.from([0x61, 0x80, 0x00, 0xff, 0x62]);
+  await writeFile(input, bytes);
+  const files = {
+    "main.ts": [
+      "export function copy(): number {",
+      `  const text = fs.readFileSync(${JSON.stringify(input)}, "utf8") as string;`,
+      `  fs.writeFileSync(${JSON.stringify(output)}, text);`,
+      `  const raw = readTextFile(${JSON.stringify(input)}, "utf8");`,
+      `  fs.writeFileSync(${JSON.stringify(rawOutput)}, raw);`,
+      "  return text.length + raw.length;",
+      "}",
+      "console.log(copy());",
+      "",
+    ].join("\n"),
+  };
+  const result = await runProgram(files, "main.ts");
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, "10\n");
+  assert.deepEqual(new Uint8Array(await readFile(output)), bytes);
+  assert.deepEqual(new Uint8Array(await readFile(rawOutput)), bytes);
+});
+
 test("a program reads an environment variable", async () => {
   const files = { "main.ts": ['console.log(envGet("PATH"));', ""].join("\n") };
   const result = await runProgram(files, "main.ts");
