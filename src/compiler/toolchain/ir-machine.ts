@@ -4945,6 +4945,13 @@ class Machine {
           this.wideBind(name, this.bind(name, type), value);
           return;
         }
+        if (String(fieldOf(value, "k")) === "local" && String(fieldOf(value, "name")) !== name) {
+          const source = this.slot(String(fieldOf(value, "name")));
+          if (String(fieldOf(source, "register")) !== "null" && typeEquals(fieldOf(source, "type") as SemanticType, type)) {
+            const bound = this.bind(name, type);
+            if (this.copyBetween(value, bound)) return;
+          }
+        }
         this.at(value, type);
         const held = this.bind(name, type);
         if (name.startsWith("blaze_limb_")) {

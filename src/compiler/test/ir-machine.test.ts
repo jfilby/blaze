@@ -3496,6 +3496,14 @@ test("a name given the value another name holds is one copy", async () => {
   });
   const parameter = [{ kind: "value", name: "x", mutable: false, type: F64 }] as const;
   const withParameter = { ...copied, params: [...parameter] };
+  const instructions = await emitted(withParameter);
+  const directCopies = instructions.match(/\bmov(?:apd|sd)\s+%xmm[1-9]\d*,%xmm[1-9]\d*/g) ?? [];
+  assert.ok(directCopies.length >= 1, `the copy is a direct register move:\n${instructions}`);
+  assert.doesNotMatch(
+    instructions,
+    /\bmov(?:apd|sd)\s+%xmm[1-9]\d*,%xmm0\n[^\n]*\n[^\n]*mov(?:apd|sd)\s+%xmm0,%xmm[1-9]\d*/,
+    "the copy does not go through the accumulator",
+  );
   assert.equal(
     Number(await lowered(withParameter, (name) => `printf("%.17g", ${name}(2.5));`)),
     5,
