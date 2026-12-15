@@ -332,9 +332,12 @@ test("a rule aimed at a block that is not there is refused with the blocks that 
 });
 
 test("a rule aimed at a block the body does not have is refused, and the body is untouched", () => {
-  const before = printSemanticFunction(resolved("work"));
-  applyProposal(resolved("work"), proposalsIn(repaired("hoist-invariant b1"))[0] as Proposal, context);
-  assert.equal(printSemanticFunction(resolved("work")), before, "a refused proposal leaves the caller's tree alone");
+  const target = resolved("work");
+  const before = printSemanticFunction(target);
+  const outcome = applyProposal(target, proposalsIn(repaired("common-subexpression b9"))[0] as Proposal, context);
+  assert.ok("refused" in outcome, "the missing block is refused");
+  assert.match(outcome.refused, /no block is named b9/);
+  assert.equal(printSemanticFunction(target), before, "a refused proposal leaves the caller's tree alone");
 });
 
 // The two rules below used to hand back a function that computes something
