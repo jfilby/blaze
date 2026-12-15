@@ -577,7 +577,11 @@ async function lowered(fn: SemanticFunction, driver: (name: string) => string, s
     { timeoutMs: 120_000 },
   );
   assert.equal(built.code, 0, `the lowered C must build:\n${built.stderr}`);
-  return run(binary, [], { timeoutMs: 60_000 }).stdout;
+  const ran = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(ran.code, 0, `the lowered C must run:\n${ran.stdout}${ran.stderr}`);
+  assert.equal(ran.timedOut, false, "the lowered C must finish before its deadline");
+  assert.equal(ran.spawnError, undefined, "the lowered C must start");
+  return ran.stdout;
 }
 
 test("the C code asks the host the kind of a path", async () => {
