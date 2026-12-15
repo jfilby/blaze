@@ -4928,7 +4928,10 @@ test("an export list may rename the name it offers", () => {
     "export function f(): number { return 1; }",
     "",
   ].join("\n");
-  assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
+  const read = readTypeScriptModule(source, "main.ts", false);
+  assert.deepEqual(read.refused, []);
+  assert.deepEqual(read.analysis.exportNames, [{ local: "sleep", exported: "setTimeout" }], "the rename is recorded");
+  assert.ok((read.analysis.exportedNames as string[]).includes("setTimeout"), "the alias is offered");
 });
 
 test("an arrow's parameter takes a default a call may leave out", () => {
