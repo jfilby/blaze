@@ -137,7 +137,7 @@ int main(void) {
   // A released promise fails validation; awaiting it answers zero rather than
   // reading the memory its entry no longer owns.
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /^5 /);
+  assert.equal(result.stdout.trim(), "5 0");
 });
 
 test("the machine backend marshals promise values through the tagged ABI", async () => {
