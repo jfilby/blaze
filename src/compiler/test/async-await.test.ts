@@ -261,15 +261,28 @@ test("an async function is a function that answers a promise", () => {
   assert.ok(declared !== undefined, "the function is declared");
   if (declared === undefined) throw new Error("expected a function");
   assert.equal(declared.async, true, "the function is async as it was written");
+  const printed = body.find((statement) => statement.kind === "print") as
+    | { values: { k?: string; function?: string; args?: { function?: string }[] }[] }
+    | undefined;
+  assert.ok(printed !== undefined, "the await is a statement of the program");
+  assert.equal(printed.values[0]?.k, "call");
+  assert.equal(printed.values[0]?.function, "Promise.await", "the await is the promise reader");
+  assert.equal(printed.values[0]?.args?.[0]?.function, "f", "the await reads the promise the call answers");
 });
 
 test("an async arrow is an arrow that answers a promise", () => {
-  const body = typeScriptFrontend.analyze("const f = async (n) => n;\n", "main.ts").body;
+  const analysis = typeScriptFrontend.analyze("const f = async (n) => n;\n", "main.ts");
+  const body = analysis.body;
   const declare = body.find((statement) => statement.kind === "declare");
   assert.ok(declare !== undefined, "the arrow is declared");
   if (declare === undefined) throw new Error("expected a declaration");
   assert.equal(declare.value.k, "arrow");
   assert.equal(declare.value.k === "arrow" ? declare.value.async : false, true);
+  const lifted = analysis.functions.find((fn) => fn.name.startsWith("__closure_main_")) as
+    | { returns?: { kind?: string } }
+    | undefined;
+  assert.ok(lifted !== undefined, "the arrow is lifted into a function");
+  assert.equal(lifted.returns?.kind, "ref", "the lifted arrow answers a promise handle");
 });
 
 test("an async function of a module answers a promise carrying what it returns", () => {
