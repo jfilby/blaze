@@ -384,22 +384,24 @@ test("a request the provider failed is asked for again", async (t) => {
 
 test("a review of the IR and a review of the target each regenerate the artifact", async (t) => {
   // One function, two reviews: the IR is reviewed before it is lowered, and
-  // the target the compiler lowered it into is reviewed afterwards. Both are
-  // asked of the same model and both are answered from the same queue, and the
-  // first one is what changed.
+  // the target the compiler lowered it into is reviewed afterwards. Each
+  // proposes a different division to turn into a multiplication, so both
+  // reviews have something left to change and the record shows both rewrites.
   const reduction = [
     "export function square(values: Float64Array, n: number): number {",
     "  let total = 0;",
     "  for (let i = 0; i < n; i++) {",
-    "    total += (i * n) / (n * n) + (i * n) / (n * n);",
+    "    total += values[i] / 4;",
     "  }",
-    "  return total;",
+    "  return total / 2;",
     "}",
     "",
   ].join("\n");
+  const fromIr = "verdict: repaired\nreason: the loop divides by four\nproposal: reciprocal-multiply b1";
+  const fromTarget = "verdict: repaired\nreason: the result divides by two\nproposal: reciprocal-multiply entry";
   const { directory, chat } = await projectAnswering(
     t,
-    [HOISTED],
+    [fromIr, fromTarget],
     { maxCandidates: 1, maxAttempts: 1 },
     {},
     reduction,
@@ -412,19 +414,36 @@ test("a review of the IR and a review of the target each regenerate the artifact
   assert.match(chat.prompts[0] ?? "", /THE SEMANTIC IR THE COMPILER RESOLVED THE SOURCE INTO/);
   assert.match(chat.prompts[1] ?? "", /THE TARGET CODE THE COMPILER LOWERED THE IR INTO/);
 
-  const [candidate] = outcome.candidates.square;
-  assert.ok(candidate !== undefined);
-  // The deterministic pass hoists a loop body invariant on its own now, so
-  // `n * n` is bound above the loop before the model is asked and the proposal
-  // it answers with has nothing left to hoist: the artifact is the folded one
-  // and the candidate records no proposal, because none changed anything.
-  assert.equal(candidate.proposals, undefined, "the review changed nothing the rules had not already done");
-  assert.match(candidate.text, /invariant\d+/, "the artifact is the one the compiler's own rewrites produced");
-  assert.match(candidate.text, /let value\[f64\] invariant\d+ immutable = \[mul\[f64\] local\[f64\] n local\[f64\] n\]/, "`n * n` is bound above the loop");
-  assert.match(candidate.text, /set total \+= \[add\[f64\] local\[f64\] common\w+ local\[f64\] common\w+\]/, "the body reads the bound name and one name for the expression it computes twice");
-  // The second review proposed the same rule for the same loop, and there was
-  // nothing left for it to hoist, so it changed nothing and the candidate is
-  // the one the first review produced.
-  assert.equal(outcome.candidates.square.length, 1);
+  const candidates = outcome.candidates.square;
+  assert.equal(candidates.length, 2, "both reviews regenerated a candidate");
+  const [irCandidate, targetCandidate] = candidates;
+  assert.ok(irCandidate !== undefined && targetCandidate !== undefined);
+  assert.deepEqual(
+    irCandidate.proposals,
+    ["`reciprocal-multiply b1`: turned 1 division(s) in b1 into a multiplication by their reciprocal"],
+    "the IR review's rewrite is recorded",
+  );
+  assert.match(
+    irCandidate.text,
+    /set total \+= \[mul\[f64\] \[element\[f64\] local\[\[\]f64\] values local\[i64\] i\] const\[f64\] 0\.25\]/,
+    "the loop body computes the reciprocal multiplication",
+  );
+  assert.match(
+    irCandidate.text,
+    /return \[div\[f64\] local\[f64\] total const\[f64\] 2\]/,
+    "the target's division is still the one the IR review left",
+  );
+  assert.deepEqual(
+    targetCandidate.proposals,
+    ["`reciprocal-multiply entry`: turned 1 division(s) in entry into a multiplication by their reciprocal"],
+    "the target review's rewrite is recorded",
+  );
+  assert.match(
+    targetCandidate.text,
+    /return \[mul\[f64\] local\[f64\] total const\[f64\] 0\.5\]/,
+    "the target review turned the result's division into a multiplication",
+  );
+  assert.doesNotMatch(targetCandidate.text, /\[div\[f64\]/, "no division is left after both reviews");
+  assert.equal(outcome.build.selectedCandidates?.square, targetCandidate.id, "the regenerated candidate is the one selected");
 });
 
