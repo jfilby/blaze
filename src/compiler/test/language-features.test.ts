@@ -8658,3 +8658,24 @@ test("a file holding a zero byte is read and written whole", async () => {
   const bytes = await readFile(output);
   assert.deepEqual([...bytes], [0x61, 0x00, 0x62], "the file holds the bytes the text holds");
 });
+
+test("a command whose child fills both pipes completes on the program path", async () => {
+  // The program's `runCommand` runner writes its input beside reading the two
+  // output streams. Writing the whole input first deadlocks against a child
+  // that fills its output pipe before reading stdin, and a blocking input
+  // pipe hangs as soon as the input is larger than the pipe's capacity.
+  const big = "x".repeat(200000);
+  const source = [
+    "export function run(): number {",
+    "  const text = fs.readFileSync(`input.txt`, `utf8`) as string;",
+    '  const result = runCommand("yes x | head -c 200000; cat >/dev/null; printf done", text, 10000, "");',
+    "  return result.length;",
+    "}",
+    "console.log(run());",
+    "",
+  ].join("\n");
+  const { binary } = await build(source, "c", { "input.txt": big }, false, false, false);
+  const printed = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(printed.code, 0, `the program exits cleanly: ${printed.stderr}`);
+  assert.equal(printed.stdout.trim(), "700075", "the child drained both its input and its output");
+});

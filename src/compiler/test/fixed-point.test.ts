@@ -106,11 +106,16 @@ function ir(compiler: string[], fn: string): string {
 }
 
 /** A source fixture and the project file that turns it into a build. */
-function fixture(directory: string, source: string, files: Readonly<Record<string, string | Uint8Array>> = {}): { cwd: string; name: string } {
+function fixture(
+  directory: string,
+  source: string,
+  files: Readonly<Record<string, string | Uint8Array>> = {},
+  project?: readonly string[],
+): { cwd: string; name: string } {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "main.ts"), source, "utf8");
   for (const [name, bytes] of Object.entries(files)) writeFileSync(join(directory, name), bytes);
-  writeFileSync(join(directory, "blaze.toml"), [
+  writeFileSync(join(directory, "blaze.toml"), (project ?? [
     'language = "typescript"',
     'sourceFile = "main.ts"',
     // The deliverable compiler is built through the C backend, so the programs
@@ -121,7 +126,7 @@ function fixture(directory: string, source: string, files: Readonly<Record<strin
     "verifyCandidates = false",
     "benchmarkCandidates = false",
     "",
-  ].join("\n"), "utf8");
+  ]).join("\n"), "utf8");
   return { cwd: directory, name: projectIdFor(join(directory, "blaze.toml")) };
 }
 
@@ -241,6 +246,75 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
     for (const compiler of compilers.slice(1)) {
       assert.deepEqual(fixtureAnswer(compiler as string[], zeroByte, "run"), zeroExpected, "the zero-byte answer changed between stages");
     }
+
+    // A project file whose strings carry escapes: the Node adapter reads them
+    // with smol-toml and a native stage reads them with the compiler's own
+    // parser. Both must name the same source file and deliver the same output.
+    const tomlEscape = fixture(join(scratch, "toml-escape"), [
+      "export function answer(): number { return 7; }",
+      "console.log(answer());",
+      "",
+    ].join("\n"), {}, [
+      'language = "typescript"',
+      'sourceFile = "m\\u0061in.ts"',
+      'output = "\\u0063"',
+      'backend = "\\u0063"',
+      "verifyProgram = false",
+      "verifyCandidates = false",
+      "benchmarkCandidates = false",
+      "",
+    ]);
+    const tomlExpected = fixtureAnswer(compilers[0] as string[], tomlEscape, "answer");
+    assert.equal(tomlExpected.program.stdout, "7\n", "the escaped project names its source and output");
+    for (const compiler of compilers.slice(1)) {
+      assert.deepEqual(fixtureAnswer(compiler as string[], tomlEscape, "answer"), tomlExpected, "the escaped project answer changed between stages");
+    }
+
+    // A child that fills its output pipe before reading its stdin, while the
+    // compiler feeds it more input than a pipe holds. Writing the whole input
+    // first deadlocks; the runner has to write beside reading.
+    const spawnPipes = fixture(join(scratch, "spawn-pipes"), [
+      "export function run(): number {",
+      "  const text = fs.readFileSync(`input.txt`, `utf8`) as string;",
+      '  const result = runCommand("yes x | head -c 200000; cat >/dev/null; printf done", text, 10000, "");',
+      "  return result.length;",
+      "}",
+      "console.log(run());",
+      "",
+    ].join("\n"), { "input.txt": "x".repeat(200000) });
+    const spawnExpected = fixtureAnswer(compilers[0] as string[], spawnPipes, "run");
+    assert.equal(spawnExpected.program.stdout, "700075\n", "the fixture child drained both pipes");
+    for (const compiler of compilers.slice(1)) {
+      assert.deepEqual(fixtureAnswer(compiler as string[], spawnPipes, "run"), spawnExpected, "the spawn-pipe answer changed between stages");
+    }
+
+    // A native compiler has no WebAssembly engine and no child with one, so a
+    // wasm target is refused at target resolution before the assembler or the
+    // compiler binary itself is spawned. The three native stages answer the
+    // same refusal; Node starts with an engine and is not part of this compare.
+    const wasmTarget = fixture(join(scratch, "wasm-target"), [
+      "export function answer(): number { return 42; }",
+      "console.log(answer());",
+      "",
+    ].join("\n"), {}, [
+      'language = "typescript"',
+      'sourceFile = "main.ts"',
+      'output = "wasm"',
+      "verifyProgram = false",
+      "verifyCandidates = false",
+      "benchmarkCandidates = false",
+      "",
+    ]);
+    const wasmRefusals: CommandResult[] = [];
+    for (const compiler of compilers.slice(1)) {
+      rmSync(join(wasmTarget.cwd, ".blaze"), { recursive: true, force: true });
+      const refusedWasm = command(compiler as string[], ["build", "blaze.toml", "--recompile", "--verify", "none"], wasmTarget.cwd, 10 * 60 * 1000);
+      assert.notEqual(refusedWasm.code, 0, "a native stage refuses a wasm target");
+      assert.match(refusedWasm.stderr, /this host cannot validate a WebAssembly module/, "the refusal names the missing engine");
+      wasmRefusals.push(refusedWasm);
+    }
+    assert.deepEqual(wasmRefusals[1], wasmRefusals[0], "the wasm refusal changed between stage 1 and stage 2");
+    assert.deepEqual(wasmRefusals[2], wasmRefusals[1], "the wasm refusal changed between stage 2 and stage 3");
 
     const refusal = fixture(join(scratch, "refusal"), [
       "export function unknown(n: number): number { return missing + n; }",

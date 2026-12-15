@@ -1104,3 +1104,32 @@ part and the semantic value. The next fix is to keep those shapes apart — a
 distinct field name per frontend type, as the semantic part already uses `text`
 and `of` — and then rerun the smoke set.
 
+
+## Status at the slice-4 fixtures
+
+The fixed-point harness now carries the remaining audit-residual fixtures on
+top of the zero-byte and refusal fixtures: a project whose `blaze.toml` spells
+its source file, output and backend with escapes; a program whose child fills
+both output pipes before reading stdin while the compiler feeds it more than a
+pipe holds; and a wasm target on an engineless native host, where stages 1, 2
+and 3 must answer the same `TargetError` refusal. The build-record snapshot was
+already taken from each stage when that stage finished (`9052d41`).
+
+The both-pipes fixture exposed the same finding 12 shape on the program
+`runCommand` path (`runtime/abi.ts:blaze_rt_process_run`), which the earlier
+audit had only fixed in the command services. It now takes the text's length
+rather than `strlen`, makes stdin non-blocking, writes bounded chunks beside the
+output reads, starts the deadline before the fork, ignores SIGPIPE only for the
+parent run and restores the child's default disposition. The paired C-program
+regression is in `test/language-features.test.ts` ("a command whose child fills
+both pipes completes on the program path"), and `runtime.test.ts`,
+`wasm-program.test.ts`, `tsc --noEmit` and the focused language-feature cases
+pass.
+
+Still open: the Nim mirror of the command and file services, the wasm host's
+lossy file read, stamping the host roots into a delivered binary, and the next
+stage-1 build/fixed-point run. The Python `{k,value}` layout blocker recorded at
+`4dbf1fc` was answered by the named-reference layout fold (`42878eb`) and its
+boolean/named-reference regression (`5addbf7`); no stage-1 build has been run
+since that change and the subsequent critical-bug fixes, so the next stage-1
+failure is still unnamed.

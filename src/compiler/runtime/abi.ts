@@ -10636,20 +10636,23 @@ const char* blaze_rt_process_run(const char* command, const char* input, double 
   static const char* empty = "{\\"code\\":-1,\\"signal\\":0,\\"timedOut\\":0,\\"overflow\\":0,\\"stdout\\":\\"\\",\\"stderr\\":\\"\\"}";
   // A child that exits before it reads all of its input closes the pipe, and
   // the write that follows would end this process too unless the signal is
-  // ignored.
-  signal(SIGPIPE, SIG_IGN);
+  // ignored for the run and restored afterwards.
+  void (*previous_pipe)(int) = signal(SIGPIPE, SIG_IGN);
   blaze_run_buffer out, err;
   if (!blaze_run_buffer_init(&out) || !blaze_run_buffer_init(&err)) {
     if (out.data != NULL) free(out.data);
     if (err.data != NULL) free(err.data);
+    signal(SIGPIPE, previous_pipe);
     return blaze_rt_string_new((const unsigned char*)empty, strlen(empty));
   }
   int out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1}, in_pipe[2] = {-1, -1};
   int spawn_failed = command == NULL || pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(in_pipe) != 0;
+  const double deadline = timeout_ms > 0.0 ? blaze_monotonic_ms() + timeout_ms : 0.0;
   pid_t pid = -1;
   if (!spawn_failed) {
     pid = fork();
     if (pid == 0) {
+      signal(SIGPIPE, SIG_DFL);
       dup2(in_pipe[0], STDIN_FILENO);
       dup2(out_pipe[1], STDOUT_FILENO);
       dup2(err_pipe[1], STDERR_FILENO);
@@ -10675,12 +10678,12 @@ const char* blaze_rt_process_run(const char* command, const char* input, double 
     close(err_pipe[1]); err_pipe[1] = -1;
     fcntl(out_pipe[0], F_SETFL, O_NONBLOCK);
     fcntl(err_pipe[0], F_SETFL, O_NONBLOCK);
+    fcntl(in_pipe[1], F_SETFL, O_NONBLOCK);
     const char* text = input != NULL ? input : "";
-    const size_t text_length = strlen(text);
+    const size_t text_length = input != NULL ? blaze_rt_text_length(input) : 0;
     size_t written = 0;
     int out_open = 1, err_open = 1, in_open = text_length > 0;
     if (!in_open) { close(in_pipe[1]); in_pipe[1] = -1; }
-    const double deadline = timeout_ms > 0.0 ? blaze_monotonic_ms() + timeout_ms : 0.0;
     int timed_out = 0, overflow = 0;
     while (out_open || err_open || in_open) {
       struct pollfd fds[3];
@@ -10719,10 +10722,16 @@ const char* blaze_rt_process_run(const char* command, const char* input, double 
           close(err_pipe[0]); err_pipe[0] = -1; err_open = 0;
         }
       }
-      if (in_at >= 0 && (fds[in_at].revents & (POLLOUT | POLLERR | POLLHUP))) {
-        const ssize_t put = write(in_pipe[1], text + written, text_length - written);
+      if (in_at >= 0 && (fds[in_at].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+        close(in_pipe[1]); in_pipe[1] = -1; in_open = 0;
+      } else if (in_at >= 0 && (fds[in_at].revents & POLLOUT)) {
+        const size_t remaining = text_length - written;
+        const size_t chunk = remaining > 16384 ? 16384 : remaining;
+        const ssize_t put = write(in_pipe[1], text + written, chunk);
         if (put > 0) written += (size_t)put;
-        if (written >= text_length || put < 0) {
+        if (written >= text_length) {
+          close(in_pipe[1]); in_pipe[1] = -1; in_open = 0;
+        } else if (put < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
           close(in_pipe[1]); in_pipe[1] = -1; in_open = 0;
         }
       }
@@ -10731,22 +10740,23 @@ const char* blaze_rt_process_run(const char* command, const char* input, double 
     if (out_pipe[0] >= 0) close(out_pipe[0]);
     if (err_pipe[0] >= 0) close(err_pipe[0]);
     if (in_pipe[1] >= 0) close(in_pipe[1]);
-    if (timed_out) kill(pid, SIGKILL);
+    if (timed_out || overflow) kill(pid, SIGKILL);
     int status = 0;
     waitpid(pid, &status, 0);
     const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    const int signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+    const int signal_number = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     const size_t capacity = 6 * (out.length + err.length) + 512;
     char* json = (char*)malloc(capacity);
     if (json == NULL) {
       free(out.data); free(err.data);
+      signal(SIGPIPE, previous_pipe);
       return blaze_rt_string_new((const unsigned char*)empty, strlen(empty));
     }
     size_t at = 0;
     at += (size_t)sprintf(
       json + at,
       "{\\"code\\":%d,\\"signal\\":%d,\\"timedOut\\":%d,\\"overflow\\":%d,\\"stdout\\":\\"",
-      code, signal, timed_out, overflow);
+      code, signal_number, timed_out, overflow);
     at += blaze_json_escape(json + at, out.data != NULL ? out.data : "", out.length);
     memcpy(json + at, "\\",\\"stderr\\":\\"", 12);
     at += 12;
@@ -10755,10 +10765,12 @@ const char* blaze_rt_process_run(const char* command, const char* input, double 
     at += 2;
     const char* answer = blaze_rt_string_new((const unsigned char*)json, at);
     free(json); free(out.data); free(err.data);
+    signal(SIGPIPE, previous_pipe);
     return answer;
   }
   free(out.data);
   free(err.data);
+  signal(SIGPIPE, previous_pipe);
   return blaze_rt_string_new((const unsigned char*)empty, strlen(empty));
 }
 const char* blaze_rt_read_line(void) {
