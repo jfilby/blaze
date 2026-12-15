@@ -896,8 +896,9 @@ test("a minimum and a maximum are the smaller and the larger, numbers and floats
   const floats: [string, string, string, string][] = [
     ["1.5", "2.5", "1.5", "2.5"],
     ["2.5", "1.5", "1.5", "2.5"],
-    ["-0.0", "0.0", "0", "0"],
-    ["NaN", "2", "2", "2"],
+    ["-0.0", "0.0", "-0", "0"],
+    ["0.0", "-0.0", "-0", "0"],
+    ["NaN", "2", "nan", "nan"],
     ["2", "NaN", "nan", "nan"],
   ];
   for (const [left, right, min, max] of floats) {

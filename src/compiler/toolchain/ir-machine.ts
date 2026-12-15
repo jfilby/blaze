@@ -10089,17 +10089,66 @@ class Machine {
       return;
     }
     const end = this.code.label("Lpick");
-    const keep = this.code.label("Lkeep");
-    // The comparison is a value of its own, so the arm it answers with is read
-    // again rather than kept in a register through it.
+    const keepLow = this.code.label("Lkeep");
+    const keepHigh = this.code.label("Lhigh");
+    const lowNan = this.code.label("Lnanlow");
+    const highNan = this.code.label("Lnanhigh");
+    const single = widthOf(type) === 4;
+    // A comparison is a value of its own, so each side is read through it.
+    // Either NaN propagates, as the language does for both `Math.min` and
+    // `Math.max`, rather than selecting the other side.
+    this.load(low);
+    this.compare(type, "ne", low);
+    this.code.test(RAX, true);
+    this.code.jcc("ne", lowNan);
+    this.load(high);
+    this.compare(type, "ne", high);
+    this.code.test(RAX, true);
+    this.code.jcc("ne", highNan);
+    // The strict ordering picks the ordered smaller/larger side.
     this.load(low);
     this.compare(type, smaller ? "lt" : "gt", high);
-    this.code.test(RAX);
-    this.code.jcc("ne", keep);
+    this.code.test(RAX, true);
+    this.code.jcc("ne", keepLow);
     this.load(high);
-    this.code.jmp(end);
-    this.code.bind(keep);
+    this.compare(type, smaller ? "lt" : "gt", low);
+    this.code.test(RAX, true);
+    this.code.jcc("ne", keepHigh);
+    // Equal values: only opposite-signed zeros need a rule. A nonzero equal
+    // pair is the same number whichever side is answered with.
     this.load(low);
+    this.compare(type, "eq", 0);
+    this.code.test(RAX, true);
+    this.code.jcc("e", keepLow);
+    this.code.movdReg(RAX, XMM0);
+    this.code.shiftImm("shr", RAX, single ? 31 : 63, true);
+    this.code.aluImm("and", RAX, 1, true);
+    this.scratchFrom(high);
+    this.code.movdReg(RCX, XMM1);
+    this.code.shiftImm("shr", RCX, single ? 31 : 63, true);
+    this.code.aluImm("and", RCX, 1, true);
+    if (smaller) {
+      // `min` of opposite-signed zeros is the negative zero.
+      this.code.test(RAX, true);
+      this.code.jcc("ne", keepLow);
+      this.code.test(RCX, true);
+      this.code.jcc("ne", keepHigh);
+      this.code.jmp(keepLow);
+    } else {
+      // `max` of opposite-signed zeros is the positive zero.
+      this.code.test(RAX, true);
+      this.code.jcc("e", keepLow);
+      this.code.test(RCX, true);
+      this.code.jcc("e", keepHigh);
+      this.code.jmp(keepLow);
+    }
+    this.code.bind(lowNan);
+    this.code.bind(keepLow);
+    this.load(low);
+    this.code.jmp(end);
+    this.code.bind(highNan);
+    this.code.bind(keepHigh);
+    this.load(high);
     this.code.bind(end);
   }
 
