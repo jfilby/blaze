@@ -1048,13 +1048,19 @@ test("a switch runs the case its value matches, and falls through the cases that
 
 test("a nullish write keeps a value the target already holds", async () => {
   // `value ??= x` is `value = value ?? x`, and zero is a value the target
-  // holds rather than the absence of one.
+  // holds rather than the absence of one. A name that is absent takes the
+  // write, and one that is there keeps what it held.
   const output = await agreesWithNode([
     "function fill(value: number, x: number): number { value ??= x; return value; }",
-    "console.log(fill(0, 4), fill(9, 4));",
+    "function choose(name: string | undefined, x: string): string {",
+    "  let current: string | undefined = name;",
+    "  current ??= x;",
+    '  return `${current} ${current === undefined ? `none` : `has`}`;',
+    "}",
+    'console.log(fill(0, 4), fill(9, 4), choose(undefined, `x`), choose(`a`, `x`));',
     "",
   ].join("\n"));
-  assert.equal(output.trim(), "0 9");
+  assert.equal(output.trim(), "0 9 x has a has");
 });
 
 test("an object literal names a field by the name it holds", async () => {
