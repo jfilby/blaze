@@ -932,7 +932,9 @@ export function parseArgs(
   args: readonly string[],
   optionTable: Record<string, OptionSpec> | undefined,
 ): ParsedArguments {
-  const values: Record<string, unknown> = {};
+  // Node's parseArgs keeps the values in a table with no prototype, so a
+  // value option named `__proto__` is data rather than a prototype write.
+  const values: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   const positionals: string[] = [];
   let options: Record<string, OptionSpec> = {};
   if (optionTable !== undefined) options = optionTable;
