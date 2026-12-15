@@ -157,6 +157,41 @@ function lastElementModuleBytes(exportName: string, scale: number, load: readonl
   ]);
 }
 
+/**
+ * A module that reads both buffers and the count it is handed, so the host's
+ * argument placement is what the result depends on. It answers `a[0] + b[0] +
+ * n` as an f32.
+ */
+function argumentReadingModuleBytes(exportName: string): Uint8Array {
+  const utf8 = (text: string): number[] => [...text].map((character) => character.charCodeAt(0));
+  const bytes = (items: number[]): number[] => [items.length, ...items];
+  const section = (id: number, body: number[]): number[] => [id, body.length, ...body];
+
+  const types = section(1, [1, 0x60, 0x03, 0x7f, 0x7f, 0x7e, 0x01, 0x7d]);
+  const imports = section(2, [1, ...bytes(utf8("env")), ...bytes(utf8("memory")), 0x02, 0x00, 0x04]);
+  const functions = section(3, [1, 0x00]);
+  const exports = section(7, [1, ...bytes(utf8(exportName)), 0x00, 0x00]);
+  const body = [
+    0x00,
+    0x20, 0x00, 0x2a, 0x02, 0x00,
+    0x20, 0x01, 0x2a, 0x02, 0x00,
+    0x92,
+    0x20, 0x02, 0xb4,
+    0x92,
+    0x0b,
+  ];
+  const code = section(10, [1, body.length, ...body]);
+
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...types,
+    ...imports,
+    ...functions,
+    ...exports,
+    ...code,
+  ]);
+}
+
 test("a buffer of a narrow element is laid out one element to its own width", async () => {
   const cases: { type: string; returns: string; scale: number; load: number[]; values: string[] }[] = [
     { type: "ptr<u8>", returns: "u8", scale: 1, load: [0x2d, 0x00, 0x00], values: ["1", "2", "250"] },
@@ -233,9 +268,9 @@ test("the hand assembled module satisfies the host import and export contract", 
   );
 });
 
-test("the host calls the module, places buffers in its memory and prints results", async () => {
+test("the host calls the module, places buffers in its memory and prints what it reads", async () => {
   const directory = await scratch("blaze-wasm-");
-  const [hostPath, modulePath] = await hostIn(directory, CONTRACT, constantModuleBytes("dotProduct"));
+  const [hostPath, modulePath] = await hostIn(directory, CONTRACT, argumentReadingModuleBytes("dotProduct"));
 
   const vector: TestVector = {
     id: "two-elements",
@@ -248,7 +283,7 @@ test("the host calls the module, places buffers in its memory and prints results
   });
 
   assert.equal(execution.code, 0, execution.stderr);
-  assert.equal(execution.stdout.trim(), "RESULT 42");
+  assert.equal(execution.stdout.trim(), "RESULT 5.5", "a[0] + b[0] + n is read from the placed arguments");
 });
 
 test("the host reports a module that does not export the contracted function", async () => {
