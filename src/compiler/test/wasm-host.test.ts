@@ -54,6 +54,7 @@ async function compute(
     hostPath: join(directory, "host.mjs"),
   });
   const result = run("node", [built.hostPath, built.modulePath], { input: vectors, timeoutMs: 60_000 });
+  assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout, expected, result.stderr);
   return { stdout: result.stdout, stderr: result.stderr, code: result.code ?? 0 };
 }
@@ -256,9 +257,9 @@ test("a typed array is laid out by the runtime and its elements are read back", 
 
 test("a whole number that is not a float is printed from the integer itself", async () => {
   // A double holds every whole number only up to 2^53, so a larger one lost
-  // its last digits on the way out. The runtime prints a whole number from the
-  // integer it is.
-  await compute("n: number", ["  let x = 9007199254740993;", "  console.log(x);", "  return n;"], "run\n0\n\n", "9007199254740992\nRESULT 0\n");
+  // its last digits on the way out. A bigint literal is a whole number the
+  // module carries as an integer, and the runtime prints that integer itself.
+  await compute("n: number", ["  let x = 9007199254740993n;", "  console.log(x);", "  return n;"], "run\n0\n\n", "9007199254740993\nRESULT 0\n");
 });
 
 test("two texts are compared by what they say and not by where they are", async () => {
