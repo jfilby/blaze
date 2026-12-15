@@ -592,7 +592,11 @@ test("a map and a set narrow through instanceof", () => {
   const fn = read.analysis.functions.find((one) => one.name === "read");
   const handle = fn?.handle as { body?: unknown } | undefined;
   const body = JSON.stringify(handle?.body ?? []);
-  assert.match(body, /entryPairs|__entries|__pairs/, "map entries are read as pairs");
+  assert.doesNotMatch(body, /__refused_/, "neither branch has a refusal hole");
+  assert.match(body, /"name":"__collect_module_0"/, "the map branch is lowered to a collection helper");
+  assert.match(body, /blaze_rt_dict_key_at|blaze_rt_dict_value_at_ref/, "the map entries are read as key/value pairs");
+  assert.match(body, /"name":"__collect_module_1"/, "the set branch is lowered to a collection helper");
+  assert.match(body, /"element":"text"/, "the set branch collects texts");
 });
 
 test("a number added to or compared with a text writes as text", () => {
