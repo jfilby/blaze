@@ -2386,15 +2386,31 @@ test("a loop that never ends ends the block it is written in", () => {
   assert.deepEqual(semanticIrProblems(program), []);
 });
 
-test("the left arm of a logical operator that calls is written once", () => {
-  // The left arm of a logical operator decides first, and the source form of
-  // these operators writes that arm out twice, so a call in it is written under
-  // a name. The length of a buffer is asked of the runtime, and an arm that
-  // asks is an arm that cannot be written twice.
-  const program = resolved({
-    "main.ts": ["const a = new Float64Array(3);", "if (a.length > 0 && a.length < 5) { console.log('yes'); }", ""].join("\n"),
-  });
-  assert.deepEqual(semanticIrProblems(program), []);
+test("the left arm of a logical operator that calls is written once", async () => {
+  // The left arm of a logical operator decides first, and is also the value
+  // the operator hands back when it decides the result. A call in that arm is
+  // evaluated once, not once for the test and again for the answer.
+  const source = [
+    "function yes(): boolean {",
+    "  console.log(`yes-called`);",
+    "  return true;",
+    "}",
+    "function no(): boolean {",
+    "  console.log(`no-called`);",
+    "  return false;",
+    "}",
+    'if (yes() || false) { console.log(`chosen`); }',
+    'if (no() && true) { console.log(`never`); } else { console.log(`other`); }',
+    "",
+  ].join("\n");
+  const resolvedProgram = resolved({ "main.ts": source });
+  assert.deepEqual(semanticIrProblems(resolvedProgram), []);
+  const { directory, binary } = await program(source);
+  const sourceRun = run("node", ["main.ts"], { cwd: directory, timeoutMs: 60_000 });
+  const delivered = run(binary, [], { timeoutMs: 60_000 });
+  assert.equal(delivered.code, 0, delivered.stderr);
+  assert.equal(delivered.stdout, sourceRun.stdout);
+  assert.equal(delivered.stdout, "yes-called\nchosen\nno-called\nother\n", "each left arm's call runs once");
 });
 
 test("a loop that stops at a fraction stops where the language stops it", async () => {

@@ -730,6 +730,11 @@ ${anchor}
     return `(if ${condition}: ${then} else: ${otherwise})`;
   }
 
+  bound(name: string, type: SemanticType, value: string, expression: string): string {
+    const declared = isTextType(type) ? "string" : nimParameter(type);
+    return `(block: let ${name}: ${declared} = ${value}; ${expression})`;
+  }
+
   discard(expression: string, returnsNothing: boolean): string {
     return returnsNothing ? expression : `discard ${expression}`;
   }

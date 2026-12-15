@@ -249,6 +249,8 @@ export interface ProgramTarget {
   continueLine(): string;
   /** One of two values, chosen by a condition. */
   conditional(condition: string, then: string, otherwise: string): string;
+  /** One expression whose value is named once and used in another expression. */
+  bound(name: string, type: SemanticType, value: string, expression: string): string;
   /** A call kept for what it does, which may return nothing at all. */
   discard(expression: string, returnsNothing: boolean): string;
 
@@ -1555,9 +1557,13 @@ class ProgramEmitter {
     const leftValue = fieldOf(value, "left") as SemanticValue;
     const rightValue = fieldOf(value, "right") as SemanticValue;
     const resultType = fieldOf(value, "type") as SemanticType;
-    const left = this.expression(leftValue, fieldOf(leftValue, "type") as SemanticType);
     const leftType = fieldOf(leftValue, "type") as SemanticType;
-    const test = String((fieldOf(this.target, "condition") as (...args: any[]) => any).call(this.target, left, valueKind(leftValue), leftType));
+    // The deciding arm is both the test and, when it settles the operator,
+    // the value the operator hands back. It is named once so a call in it
+    // runs once instead of once per use in the target's conditional.
+    const armName = this.names.reserve("blaze_arm");
+    const left = this.expression(leftValue, leftType);
+    const test = String((fieldOf(this.target, "condition") as (...args: any[]) => any).call(this.target, armName, valueKind(leftValue), leftType));
     const rightIsText = rightValue.k === "text" || (rightValue.k === "const" && isTextType(fieldOf(rightValue, "type") as SemanticType));
     const leftIsAny = leftType.kind === "ref" && fieldOf(leftType, "of") === null && fieldOf(leftType, "name") === undefined;
     const right = rightIsText && leftIsAny
@@ -1572,9 +1578,10 @@ class ProgramEmitter {
       return written;
     };
     const op = String(fieldOf(value, "op"));
-    return op === "and"
-      ? String((fieldOf(this.target, "conditional") as (...args: any[]) => any).call(this.target, test, answer(rightValue, right), answer(leftValue, left)))
-      : String((fieldOf(this.target, "conditional") as (...args: any[]) => any).call(this.target, test, answer(leftValue, left), answer(rightValue, right)));
+    const branches = op === "and"
+      ? String((fieldOf(this.target, "conditional") as (...args: any[]) => any).call(this.target, test, answer(rightValue, right), answer(leftValue, armName)))
+      : String((fieldOf(this.target, "conditional") as (...args: any[]) => any).call(this.target, test, answer(leftValue, armName), answer(rightValue, right)));
+    return String((fieldOf(this.target, "bound") as (...args: any[]) => any).call(this.target, armName, leftType, left, branches));
   }
 
   private coalesce(value: SemanticValue & { k: "coalesce" }): string {

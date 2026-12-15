@@ -1042,6 +1042,10 @@ ${httpHeader}${httpDefault}${sqliteHeader}${tritonHeader}${objects === "" ? "" :
     return `((${condition}) ? (${then}) : (${otherwise}))`;
   }
 
+  bound(name: string, type: SemanticType, value: string, expression: string): string {
+    return `({ ${declaredType(type)} ${name} = ${value}; ${expression}; })`;
+  }
+
   discard(expression: string, _returnsNothing: boolean): string {
     return `${expression};`;
   }
