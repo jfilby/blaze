@@ -1398,7 +1398,7 @@ test("a Record argument keeps a key that is not an identifier", async () => {
     "    const declared = options[candidate];",
     "    if (declared !== undefined && declared.short === `h`) found = candidate;",
     "  }",
-    "  return found;",
+    "  return `${found} ${Object.keys(options).join(`,`) }`;",
     "}",
     "function demo(): string {",
     "  return read({ help: { type: `boolean`, short: `h` }, \"max-candidates\": { type: `string` } });",
@@ -1409,7 +1409,7 @@ test("a Record argument keeps a key that is not an identifier", async () => {
   const { binary } = await build(source, "c", {}, false, false);
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(delivered.code, 0, delivered.stderr);
-  assert.equal(delivered.stdout.trim(), "help");
+  assert.equal(delivered.stdout.trim(), "help help,max-candidates");
 });
 
 test("a record read from a dynamic field keeps its layout at the cast", async () => {
