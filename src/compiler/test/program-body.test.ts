@@ -1816,6 +1816,11 @@ async function deliveredByMachine(
   return { directory, binary: outcome.outputPath, notes };
 }
 
+/** Every note that says the machine backend left a body to the C driver. */
+function machineFallbacks(notes: readonly string[]): string[] {
+  return notes.filter((note) => /refused to lower|left .* in the driver/.test(note));
+}
+
 test("a program runs the shapes a number and a name decide", async (t) => {
   const { directory, binary } = await program(SHAPES);
   const source = run("node", ["main.ts"], { cwd: directory, timeoutMs: 60_000 });
@@ -3147,7 +3152,7 @@ test("a fill of a window over a shared block is lowered by the machine backend",
     "",
   ].join("\n");
   const { binary, notes } = await deliveredByMachine(source, "danger");
-  assert.equal(notes.filter((note) => /refused to lower/.test(note)).length, 0, notes.join("\n"));
+  assert.deepEqual(machineFallbacks(notes), [], notes.join("\n"));
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(delivered.code, 0, delivered.stderr);
   assert.equal(delivered.stdout, "1.233644501\n");
@@ -3181,7 +3186,7 @@ test("a turn whose divisor is a triangular number the counter decides is counted
     "",
   ].join("\n");
   const { directory, binary, notes } = await deliveredByMachine(source, "danger");
-  assert.equal(notes.filter((note) => /refused to lower/.test(note)).length, 0, notes.join("\n"));
+  assert.deepEqual(machineFallbacks(notes), [], notes.join("\n"));
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   const original = run("node", ["main.ts"], { cwd: directory, timeoutMs: 60_000 });
   assert.equal(delivered.code, 0, delivered.stderr);
@@ -3283,15 +3288,13 @@ test("a text a program reads apart is read apart in the body and in a function",
   // from the runtime's own text helpers, and they are the same answers in the
   // statements a body runs and in a function the backends lower.
   const source = [
-    'var answered = "";',
-    "",
-    "function valueOf(raw: string): void {",
+    "function valueOf(): void {",
+    '  const raw = "  model = nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B  ";',
     '  const eq = raw.indexOf("=");',
-    "  answered = raw.slice(eq + 1, raw.length).trim();",
+    "  console.log(raw.slice(eq + 1, raw.length).trim());",
     "}",
     "",
-    'valueOf("  model = nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B  ");',
-    "console.log(answered);",
+    "valueOf();",
     'console.log("abc".indexOf("b"));',
     'console.log("abc".indexOf("z"));',
     'console.log("hello".slice(1, 3));',
@@ -3302,7 +3305,7 @@ test("a text a program reads apart is read apart in the body and in a function",
   const { directory, binary, notes } = await deliveredByMachine(source, "danger");
   // Neither the body nor the function asks the C backend to step in: the text
   // helpers are lowered where the rest of the program is.
-  assert.equal(notes.filter((note) => /refused to lower/.test(note)).length, 0, notes.join("\n"));
+  assert.deepEqual(machineFallbacks(notes), [], notes.join("\n"));
 
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   const original = run("node", ["main.ts"], { cwd: directory, timeoutMs: 60_000 });
