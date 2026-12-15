@@ -413,7 +413,7 @@ test("a function that states no result is typed by the returns it has", () => {
   // A return over two `u256` names is a `u256`, which is what lets `invert`
   // answer a wide number without the source writing the annotation.
   const source = [
-    "function half(n: u256, d: u256): u256 { return n % d; }",
+    "function half(n: u256, d: u256) { return n % d; }",
     "console.log(half(7n, 2n).toString(16));",
     "",
   ].join("\n");
