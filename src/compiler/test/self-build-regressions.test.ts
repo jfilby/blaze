@@ -245,14 +245,14 @@ test("a rest function type is called at the arity the source wrote", () => {
   assert.equal(read.count, 0, read.refused.map((one) => `${one.line}: ${one.message}`).join("; "));
   const fn = read.analysis.functions.find((one) => one.name === "demo");
   const handle = fn?.handle as { body?: unknown } | undefined;
-  const invokes: { args: unknown[]; params: unknown[] }[] = [];
+  const invokes: { args: unknown[]; params: { kind?: string; of?: unknown }[] }[] = [];
   const arityOf = (value: unknown): void => {
     if (Array.isArray(value)) {
       for (const one of value) arityOf(one);
       return;
     }
     if (value === null || typeof value !== "object") return;
-    const call = value as { k?: string; args?: unknown[]; params?: unknown[] };
+    const call = value as { k?: string; args?: unknown[]; params?: { kind?: string; of?: unknown }[] };
     if (call.k === "invoke" && call.args !== undefined) {
       invokes.push({ args: call.args, params: call.params ?? [] });
     }
@@ -261,10 +261,14 @@ test("a rest function type is called at the arity the source wrote", () => {
   arityOf(handle?.body ?? []);
   assert.equal(invokes.length, 1, "the call is through the function value");
   for (const invoke of invokes) {
-    // A rest signature states one list for every argument the call writes, so
-    // the invoke has one parameter type and six argument values.
-    assert.ok(invoke.params.length === invoke.args.length || invoke.params.length === 1, "the invoke states a type for each argument or one rest list");
+    // The rest signature states the unknown element type for each argument the
+    // call writes, so the invoke has the same six parameters as arguments.
+    assert.equal(invoke.params.length, 6, "the invoke states one parameter per argument");
     assert.equal(invoke.args.length, 6, "six arguments were written");
+    for (const parameter of invoke.params) {
+      assert.equal(parameter.kind, "ref");
+      assert.equal(parameter.of, null, "each parameter is the unknown reference type");
+    }
   }
 });
 
