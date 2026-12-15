@@ -1531,14 +1531,14 @@ test("a static member write on a Record is a dictionary entry", async () => {
   const source = [
     "function keep(value: unknown): Record<string, unknown> {",
     "  const copy: Record<string, unknown> = {};",
-    "  copy[`error`] = value;",
     "  copy.error = value;",
     "  return copy;",
     "}",
     "function main(): void {",
     "  const copy = keep({ code: `bad` });",
     "  const fields = copy as Record<string, unknown>;",
-    "  console.log(typeof fields[`error`] === `object` ? `object` : `other`);",
+    "  const error = fields[`error`] as { code: string };",
+    "  console.log(error.code === `bad` ? `bad` : `other`);",
     "}",
     "main();",
     "",
@@ -1546,7 +1546,7 @@ test("a static member write on a Record is a dictionary entry", async () => {
   const { binary } = await build(source, "c", {}, false, false);
   const delivered = run(binary, [], { timeoutMs: 60_000 });
   assert.equal(delivered.code, 0, delivered.stderr);
-  assert.equal(delivered.stdout.trim(), "object");
+  assert.equal(delivered.stdout.trim(), "bad");
 });
 
 test("a dictionary value read at a text is the text the value prints as", async () => {
