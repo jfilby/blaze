@@ -5028,7 +5028,16 @@ test("padEnd and padStart are the text repeated to the width it is short by", ()
   ].join("\n");
   assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
   const ir = irOf("typescript", { "main.ts": `${source}\nconsole.log(f(\"a\"));\n` }, "main.ts", "f");
-  assert.match(ir, /sub\[f64\] const\[f64\] 8 \[length\[usize\] local\[text\] name\]/, "the padding is the width short by the text");
+  assert.match(
+    ir,
+    /\[concat\[text\] local\[text\] name \[call\[text\] __collect_main_0 \[arg\[text\] \[text " "\] arg\[f64\] \[sub\[f64\] const\[f64\] 8 \[length\[usize\] local\[text\] name\]\]\]/,
+    "padEnd repeats a space and appends it after the text",
+  );
+  assert.match(
+    ir,
+    /\[concat\[text\] \[call\[text\] __collect_main_0 \[arg\[text\] \[text "0"\] arg\[f64\] \[sub\[f64\] const\[f64\] 4 \[length\[usize\] local\[text\] name\]\]\] ownership=none retain=no\] local\[text\] name\]/,
+    "padStart repeats the fill and prepends it before the text",
+  );
 });
 
 test("a list method that keeps its elements keeps their shape", () => {
