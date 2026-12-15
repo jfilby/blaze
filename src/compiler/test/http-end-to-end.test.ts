@@ -296,7 +296,7 @@ function resolved(source: string) {
   return resolveProgram(phase.body, phase.program, phase.objectNames, phase.objectLayouts, phase.objectKeys);
 }
 
-modelTest("a response that ends with no body answers with the empty text", () => {
+test("a response that ends with no body answers with the empty text", () => {
   // `res.end()` is the empty response a 204 is answered with. It used to take
   // exactly two arguments, so the form Node programs are written with was
   // refused for the body it did not write.
@@ -307,7 +307,7 @@ modelTest("a response that ends with no body answers with the empty text", () =>
   assert.match(written, /blaze_http_resp_complete/, "the response is completed");
 });
 
-modelTest("server.listen starts the event loop in the background and server.close stops the held server", () => {
+test("server.listen starts the event loop in the background and server.close stops the held server", () => {
   const source = `const port = 18090;\n` +
     `const server = http.createServer((req, res) => { res.writeHead(200); res.end("closed\n"); });\n` +
     `server.listen(port, "127.0.0.1", () => { server.close(); });\n` +
@@ -318,7 +318,7 @@ modelTest("server.listen starts the event loop in the background and server.clos
   assert.match(written, /blaze_http_server_stop\(blaze_http_server_held\(\)\)/, "server.close stops the server the adapter holds");
 });
 
-modelTest("server.listen hands the host it was given to the runtime", () => {
+test("server.listen hands the host it was given to the runtime", () => {
   const source = `const port = 18115;\n` +
     `const server = http.createServer((req, res) => { res.writeHead(200); res.end("ok\\n"); });\n` +
     `server.listen(port, "::1", () => {});\n`;
@@ -330,13 +330,13 @@ modelTest("server.listen hands the host it was given to the runtime", () => {
   );
 });
 
-modelTest("http.request lowers to blaze_http_client_request", () => {
+test("http.request lowers to blaze_http_client_request", () => {
   const source = `const body = http.request("http://127.0.0.1:8080/", "GET", "", "");\nconsole.log(body);\n`;
   const written = generateProgramDriver(resolved(source), true);
   assert.match(written, /blaze_http_client_request/, "http.request lowers to the client runtime call");
 });
 
-modelTest("fetch lowers to blaze_http_client_request", () => {
+test("fetch lowers to blaze_http_client_request", () => {
   const source = `const body = fetch("http://127.0.0.1:8080/", "GET", "", "");\nconsole.log(body);\n`;
   const written = generateProgramDriver(resolved(source), true);
   assert.match(written, /blaze_http_client_request/, "fetch lowers to the client runtime call");
@@ -354,7 +354,7 @@ function clientRequestSource(port: number): string {
     `req.end();\n`;
 }
 
-modelTest("http.request in the callback form opens a buffered request", () => {
+test("http.request in the callback form opens a buffered request", () => {
   const written = generateProgramDriver(resolved(clientRequestSource(18085)), true);
   assert.match(written, /blaze_http_client_open/, "the callback form opens a buffered request");
   assert.match(written, /blaze_http_client_method/, "the method the options name is written on the request");
@@ -374,7 +374,7 @@ function capturingClientSource(port: number): string {
     `req.end();\n`;
 }
 
-modelTest("every value a client callback captured is carried to the callback", () => {
+test("every value a client callback captured is carried to the callback", () => {
   // The adapter is handed the handler of a request and the values the handler
   // captured. It had room for one of them, so a callback that captured two was
   // given the first and read the second out of nothing.
@@ -440,7 +440,7 @@ function numberCapturingClientSource(port: number): string {
     `req.end();\n`;
 }
 
-modelTest("a number a callback captured is carried to it as the number it is", () => {
+test("a number a callback captured is carried to it as the number it is", () => {
   // A capture used to be carried to the callback as a pointer, and a number
   // carried as a pointer is rounded to a whole number on the way: a callback
   // that captured 1.5 was given 1.
@@ -502,7 +502,7 @@ modelTest("machine backend answers a request made in the callback form", async (
   }
 });
 
-modelTest("a request that cannot be made rejects the promise the executor holds", () => {
+test("a request that cannot be made rejects the promise the executor holds", () => {
   const source = `const req = http.request("http://127.0.0.1:1/", { method: "GET" }, (res) => {\n` +
     `  res.on("error", (err) => { console.log("failed"); });\n` +
     `});\n` +
@@ -571,7 +571,7 @@ modelTest("a string is handed to a function of a program and the request it make
   }
 });
 
-modelTest("the request a program makes carries the body it wrote", async () => {
+test("the request a program makes carries the body it wrote", async () => {
   // The body of a request is written after the headers, and the headers end
   // where the length of the body begins: a blank line between them ends the
   // header block, and the server reads the length of the body as the body.
