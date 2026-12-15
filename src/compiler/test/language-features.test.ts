@@ -4175,6 +4175,20 @@ test("an optional element is read once and holds the element's type", async () =
   assert.equal(output.trim(), "1\n0\n0");
 });
 
+test("JSON.stringify reads a dynamic handle through the text wrapper on both backends", async () => {
+  const source = [
+    "export function demo(): string {",
+    "  return JSON.stringify(JSON.parse(`{\"a\":1}`));",
+    "}",
+    "console.log(demo());",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), '{"a":1}', `the ${backend} backend stringifies a dynamic value`);
+  }
+});
+
 test("JSON writes a value as the text it is", async () => {
   // `JSON.stringify` is a text in the language: a map key, a template and a
   // concatenation all read it as one. A list and an object written where the

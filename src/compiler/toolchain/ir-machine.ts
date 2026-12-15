@@ -12009,7 +12009,10 @@ class Machine {
       this.callSymbol("blaze_rt_json_stringify", [held], NUMBER);
       const json = this.hold(NUMBER, "blaze_json");
       this.store(json);
-      this.callSymbol("blaze_rt_to_text", [json], TEXT);
+      // The scalar entry answers the handle as a double; read its text through
+      // the handle wrapper, not the tagged function that takes a BlazeValue by
+      // value and would read the handle bits as a struct.
+      this.callSymbol("blaze_rt_to_text_from_handle", [json], TEXT);
       return;
     }
     if (callee === "Date.parse" && argument !== undefined) {
