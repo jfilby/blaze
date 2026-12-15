@@ -49,17 +49,50 @@ async function compilerSources(): Promise<string[]> {
   return found;
 }
 
-/** The Node modules one source imports, as the import declarations state them. */
+/** The Node modules one source imports, as every form of import states them. */
 function nodeImports(path: string, source: string): string[] {
   const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const modules: string[] = [];
-  for (const statement of parsed.statements) {
-    if (!ts.isImportDeclaration(statement)) continue;
-    const specifier = statement.moduleSpecifier;
-    if (ts.isStringLiteral(specifier) && specifier.text.startsWith("node:")) modules.push(specifier.text);
-  }
+  const add = (specifier: ts.Node | undefined): void => {
+    if (specifier !== undefined && ts.isStringLiteral(specifier) && specifier.text.startsWith("node:")) {
+      modules.push(specifier.text);
+    }
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      add(node.moduleSpecifier);
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      add(node.moduleReference.expression);
+    } else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const dynamic = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const required = ts.isIdentifier(callee) && callee.text === "require";
+      if ((dynamic || required) && node.arguments.length > 0) add(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(parsed);
   return modules;
 }
+
+test("the boundary scan sees every form of import and not a string that spells one", () => {
+  const source = [
+    'import { readFileSync } from "node:fs";',
+    'export { spawn } from "node:child_process";',
+    'import path = require("node:path");',
+    'const os = import("node:os");',
+    'const util = require("node:util");',
+    'const held = `import { createHash } from "node:crypto"`;',
+    "",
+  ].join("\n");
+  assert.deepEqual(nodeImports("sample.ts", source), [
+    "node:fs",
+    "node:child_process",
+    "node:path",
+    "node:os",
+    "node:util",
+  ]);
+});
 
 test("the compiler names a Node module only in the platform adapter", async () => {
   const offenders: string[] = [];
