@@ -7977,9 +7977,20 @@ const char* blaze_rt_path_join(const char* left, const char* right) {
   return answer;
 }
 
+void blaze_error_set(const char* message);
+
 double blaze_rt_file_read(const char* path, const char* mode) {
   FILE* f = fopen(path, "rb");
-  if (!f) { blaze_rt_raise("file not found"); return 0.0; }
+  if (!f) {
+    /* A missing or unreadable file is a pending failure a catch arm reads,
+       carrying the Node-shaped code and path, rather than an exit from here. */
+    const int code = errno == 0 ? ENOENT : errno;
+    const char* name = code == ENOENT ? "ENOENT" : code == EACCES ? "EACCES" : code == EISDIR ? "EISDIR" : "EIO";
+    char message[4096];
+    snprintf(message, sizeof message, "%s: %s, open '%s'", name, strerror(code), path == NULL ? "" : path);
+    blaze_error_set(blaze_rt_string_new((const unsigned char*)message, strlen(message)));
+    return blaze_rt_box_string(blaze_rt_string_new((const unsigned char*)"", 0));
+  }
   /* A file that cannot be sought — a pipe, a terminal — has no length to ask
      for, and ftell answers -1 for it. Reading it as if it had a length read
      the whole stream into a block of no bytes at all, so the file is read in
@@ -8076,32 +8087,16 @@ double blaze_rt_dir_make(const char* path, double parents) {
   return made ? 1.0 : 0.0;
 }
 
+static int blaze_remove_tree(const char* path);
+
 double blaze_rt_file_remove(const char* path, double recursive) {
   if (path == NULL) return 0.0;
   if (recursive == 0.0) return remove(path) == 0 ? 1.0 : 0.0;
-  /* A link is removed as the link it is; stat followed it into the target and
-     a recursive remove emptied the directory the link named. */
+  /* The one recursive walk is blaze_remove_tree, which asks lstat, so a link
+     is removed as the link it is and the two remove services cannot drift. */
   struct stat info;
   if (lstat(path, &info) != 0) return 0.0;
-  if (S_ISDIR(info.st_mode)) {
-    DIR* dir = opendir(path);
-    if (dir == NULL) return 0.0;
-    struct dirent* entry;
-    int ok = 1;
-    while ((entry = readdir(dir)) != NULL) {
-      if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
-      size_t need = strlen(path) + strlen(entry->d_name) + 2;
-      char* child = (char*)malloc(need);
-      if (child == NULL) { ok = 0; break; }
-      snprintf(child, need, "%s/%s", path, entry->d_name);
-      if (blaze_rt_file_remove(child, 1.0) == 0.0) ok = 0;
-      free(child);
-      if (!ok) break;
-    }
-    closedir(dir);
-    if (!ok) return 0.0;
-  }
-  return remove(path) == 0 ? 1.0 : 0.0;
+  return blaze_remove_tree(path) ? 1.0 : 0.0;
 }
 
 double blaze_rt_file_rename(const char* from, const char* to) {
@@ -10552,14 +10547,32 @@ double blaze_rt_file_append(const char* path, const char* text) {
   return (double)written;
 }
 const char* blaze_rt_file_read_text(const char* path, const char* mode) {
-  const double boxed = blaze_rt_file_read(path, mode);
-  blaze_dyn* d = blaze_dyn_lookup(boxed);
-  if (d == NULL || d->kind != BLAZE_DYN_TEXT || d->text == NULL) {
-    return blaze_rt_string_new((const unsigned char*)"", 0);
+  /* A read that cannot open is the empty text and raises nothing, which is
+     what the service promises; the host adapter decides whether absence is a
+     refusal. The bytes keep their count, zero bytes included. */
+  if (path == NULL) return blaze_rt_string_new((const unsigned char*)"", 0);
+  FILE* f = fopen(path, "rb");
+  if (!f) return blaze_rt_string_new((const unsigned char*)"", 0);
+  size_t cap = 4096, len = 0;
+  char* buf = (char*)malloc(cap);
+  if (!buf) { fclose(f); blaze_rt_raise("out of memory"); return blaze_rt_string_new((const unsigned char*)"", 0); }
+  for (;;) {
+    if (len == cap) {
+      size_t grown_cap = cap * 2;
+      char* grown = (char*)realloc(buf, grown_cap);
+      if (!grown) { free(buf); fclose(f); blaze_rt_raise("out of memory"); return blaze_rt_string_new((const unsigned char*)"", 0); }
+      buf = grown;
+      cap = grown_cap;
+    }
+    size_t got = fread(buf + len, 1, cap - len, f);
+    len += got;
+    if (got == 0) break;
+    if (feof(f)) break;
   }
-  /* The box's text is the pool's bytes, not a registered string, so the length
-     it carries is put back into a text the length reader can answer. */
-  return blaze_rt_string_new((const unsigned char*)d->text, d->count);
+  fclose(f);
+  const char* answer = blaze_rt_string_new((const unsigned char*)buf, len);
+  free(buf);
+  return answer;
 }
 const char* blaze_rt_host_architecture(void) {
 #if defined(__x86_64__) || defined(_M_X64)

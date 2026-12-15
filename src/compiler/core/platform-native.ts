@@ -174,21 +174,40 @@ export const posix = { sep };
 /* Files                                                                       */
 /* -------------------------------------------------------------------------- */
 
+/** A host operation the filesystem refused, carrying a Node-shaped code. */
+class HostRefusal extends Error {
+  code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = "Error";
+    this.code = code;
+  }
+}
+
 /** A host operation the filesystem refused, written loudly and stopped. */
-function refused(operation: string, path: string): void {
-  hostWriteError(`${operation} failed: ${path}\n`);
-  throw new Error(operation);
+function refused(operation: string, path: string, code?: string): void {
+  const kind = code === undefined ? "EIO" : code;
+  const message = `${operation} failed: ${path} (${kind})`;
+  hostWriteError(`${message}\n`);
+  throw new HostRefusal(message, kind);
+}
+
+/** The Node code a missing read or write path names. */
+function missingCode(path: string): string {
+  return existsSync(path) ? "EACCES" : "ENOENT";
 }
 
 /** The text of a file, as the mode asks. */
 export async function readFile(path: string, _mode?: string): Promise<string> {
-  if (isDirectoryPath(path)) refused("read", path);
+  if (isDirectoryPath(path)) refused("read", path, "EISDIR");
+  if (!existsSync(path)) refused("read", path, "ENOENT");
   return readTextFile(path, "utf8");
 }
 
 /** Puts a file on the disk rather than in the page cache. */
 export async function syncFile(path: string): Promise<void> {
-  if (fs.fsyncPath(path) === 0) refused("sync", path);
+  if (fs.fsyncPath(path) === 0) refused("sync", path, missingCode(path));
 }
 
 /** A file written with the text, replacing what it held. */
@@ -201,18 +220,22 @@ export async function appendFile(path: string, text: string, _mode?: string): Pr
   const written = appendPath(path, text);
   // An empty append writes no bytes and still makes the file where it is not
   // there; a zero answer is a failure only where the file is not there after.
-  if (written === 0 && !existsSync(path)) refused("append", path);
+  if (written === 0 && !existsSync(path)) refused("append", path, missingCode(path));
 }
 
 /** The text of a file, read without a child process. */
 export function readFileSync(path: string, _mode?: string): string {
-  if (isDirectoryPath(path)) refused("read", path);
+  if (isDirectoryPath(path)) refused("read", path, "EISDIR");
+  if (!existsSync(path)) refused("read", path, "ENOENT");
   return readTextFile(path, "utf8");
 }
 
 /** Writes a file without a child process. */
 export function writeFileSync(path: string, text: string, _mode?: string): void {
-  if (fs.writeFileSync(path, text) === 0) refused("write", path);
+  if (fs.writeFileSync(path, text) === 0) {
+    const code = isDirectoryPath(path) ? "EISDIR" : missingCode(path);
+    refused("write", path, code);
+  }
 }
 
 /** Whether the path names anything. */
@@ -224,7 +247,10 @@ export function existsSync(path: string): boolean {
 export function readdir(path: string): string[] {
   const names: string[] = [];
   const count = fs.dirCountSync(path);
-  if (count < 0) refused("read directory", path);
+  if (count < 0) {
+    const code = !existsSync(path) ? "ENOENT" : !isDirectoryPath(path) ? "ENOTDIR" : "EACCES";
+    refused("read directory", path, code);
+  }
   for (let at = 0; at < count; at += 1) names[names.length] = fs.dirNameSync(path, at);
   return names;
 }
@@ -233,7 +259,10 @@ export function readdir(path: string): string[] {
 export async function readdirEntries(path: string): Promise<DirectoryEntry[]> {
   const found: DirectoryEntry[] = [];
   const count = fs.dirCountSync(path);
-  if (count < 0) refused("read directory", path);
+  if (count < 0) {
+    const code = !existsSync(path) ? "ENOENT" : !isDirectoryPath(path) ? "ENOTDIR" : "EACCES";
+    refused("read directory", path, code);
+  }
   for (let at = 0; at < count; at += 1) {
     const name = fs.dirNameSync(path, at);
     const directory = fs.dirIsDirSync(path, at) !== 0;
@@ -259,7 +288,7 @@ export function isFilePath(path: string): boolean {
 /** What a file is: its size in bytes, and whether it is a file or a directory. */
 export async function stat(path: string): Promise<FileInfo> {
   const kind = fs.fileKindSync(path);
-  if (kind === 0) refused("stat", path);
+  if (kind === 0) refused("stat", path, missingCode(path));
   return {
     size: fs.fileSizeSync(path),
     isFile: (): boolean => kind === 1,
@@ -285,7 +314,11 @@ export async function statOrNull(path: string): Promise<FileInfo | null> {
 
 /** A directory and the directories above it. */
 export async function mkdir(path: string, options?: { recursive?: boolean }): Promise<void> {
-  if (fs.mkdirSync(path, options !== undefined && options.recursive === true ? 1 : 0) === 0) refused("make directory", path);
+  if (fs.mkdirSync(path, options !== undefined && options.recursive === true ? 1 : 0) === 0) {
+    const recursive = options !== undefined && options.recursive === true;
+    const code = existsSync(path) ? "EEXIST" : !recursive && !existsSync(dirname(path)) ? "ENOENT" : "EACCES";
+    refused("make directory", path, code);
+  }
 }
 
 /** A directory made for one writer, named by the prefix and a unique suffix. */
@@ -298,18 +331,18 @@ export async function mkdtemp(prefix: string): Promise<string> {
     const path = `${prefix}${processIdText()}-${attempt}`;
     if (fs.mkdirSync(path, 0) !== 0) return path;
   }
-  refused("make temporary directory", prefix);
+  refused("make temporary directory", prefix, "EEXIST");
   return prefix;
 }
 
 /** A file copied to another path. */
 export async function copyFile(from: string, to: string): Promise<void> {
-  if (fs.copyFileSync(from, to) === 0) refused("copy", to);
+  if (fs.copyFileSync(from, to) === 0) refused("copy", to, !existsSync(from) ? "ENOENT" : "EACCES");
 }
 
 /** A file or directory moved to another path. */
 export async function rename(from: string, to: string): Promise<void> {
-  if (fs.renameSync(from, to) === 0) refused("rename", to);
+  if (fs.renameSync(from, to) === 0) refused("rename", to, !existsSync(from) ? "ENOENT" : "EACCES");
 }
 
 /** A file or directory removed. */
@@ -317,7 +350,8 @@ export async function rm(path: string, recursive: boolean, force: boolean): Prom
   // `force` removes a path that is not there as the success it is: a build
   // cleans a work directory that a previous step may already have emptied.
   if (force && !existsSync(path)) return;
-  if (fs.rmSync(path, recursive ? 1 : 0) === 0) refused("remove", path);
+  if (!existsSync(path)) refused("remove", path, "ENOENT");
+  if (fs.rmSync(path, recursive ? 1 : 0) === 0) refused("remove", path, "EACCES");
 }
 
 /**
@@ -334,7 +368,7 @@ export interface FileHandle {
 export async function open(path: string, _mode: string): Promise<FileHandle> {
   return {
     sync: async (): Promise<void> => {
-      fs.fsyncPath(path);
+      if (fs.fsyncPath(path) === 0) refused("sync", path, missingCode(path));
     },
     close: async (): Promise<void> => {
       return;

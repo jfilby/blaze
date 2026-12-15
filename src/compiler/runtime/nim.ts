@@ -1254,6 +1254,14 @@ proc blazeTextOf(text: string): cstring =
     return blaze_rt_string_new(nil, 0)
   blaze_rt_string_new(cast[pointer](unsafeAddr text[0]), csize_t(text.len))
 
+proc blazeTextString(text: cstring): string =
+  ## The bytes of a text at the length it carries, zero bytes included.
+  if text == nil: return ""
+  let length = int(blaze_rt_text_length(text))
+  if length <= 0: return ""
+  result = newString(length)
+  copyMem(addr result[0], cast[pointer](text), length)
+
 proc blazeNumberText(value: float64): cstring =
   ## A number as the language writes it, in a block of its own.
   var buffer: array[64, uint8]
@@ -2353,8 +2361,10 @@ proc blaze_rt_file_read*(path: cstring, mode: cstring): float64 {.exportc, cdecl
   ## The file's text, boxed as the dynamic value the runtime carries.
   if path == nil: return blaze_rt_box_string("")
   try:
-    blaze_rt_box_string(readFile($path))
+    let content = readFile($path)
+    blaze_rt_box_string(blazeTextOf(content))
   except CatchableError:
+    blazeErrorSet("ENOENT: no such file or directory, open 'file'")
     blaze_rt_box_string("")
 
 proc blaze_rt_file_read_text*(path: cstring, mode: cstring): cstring {.exportc, cdecl.} =
@@ -2466,16 +2476,12 @@ proc blaze_rt_file_append*(path, text: cstring): float64 {.exportc, cdecl.} =
   ## Appends text to a file, making the file where it is not there yet, and
   ## answers the bytes appended.
   if path == nil: return 0.0
-  let content = if text == nil: "" else: $text
-  try:
-    let stream = open($path, fmAppend)
-    try:
-      stream.write(content)
-    finally:
-      stream.close()
-  except CatchableError:
-    return 0.0
-  float64(content.len)
+  let stream = c_fopen(path, "ab")
+  if stream == nil: return 0.0
+  let length = if text == nil: 0 else: blaze_rt_text_length(text)
+  let written = if length == 0: 0 else: c_fwrite(cast[pointer](text), 1, length, stream)
+  discard c_fclose(stream)
+  float64(written)
 
 proc blaze_rt_path_rename*(fromPath, toPath: cstring): float64 {.exportc, cdecl.} =
   ## Moves a file or directory to another path, and answers whether it moved.
@@ -2525,17 +2531,12 @@ proc blaze_rt_path_exists*(path: cstring): float64 {.exportc, cdecl.} =
 ## listing answers is a managed text that outlives the walk.
 proc blaze_rt_file_write*(path: cstring, text: cstring, append: float64): float64 {.exportc, cdecl.} =
   if path == nil: return 0.0
-  try:
-    let body = if text == nil: "" else: $text
-    if append != 0.0:
-      var handle = open($path, fmAppend)
-      handle.write(body)
-      handle.close()
-    else:
-      writeFile($path, body)
-    1.0
-  except CatchableError:
-    0.0
+  let stream = c_fopen(path, if append != 0.0: "ab" else: "wb")
+  if stream == nil: return 0.0
+  let length = if text == nil: 0 else: blaze_rt_text_length(text)
+  let wrote = if length == 0: 0 else: c_fwrite(cast[pointer](text), 1, length, stream)
+  let closed = c_fclose(stream)
+  if wrote == length and closed == 0: 1.0 else: 0.0
 
 proc blaze_rt_file_exists*(path: cstring): float64 {.exportc, cdecl.} =
   if path == nil: return 0.0
@@ -2572,12 +2573,15 @@ proc blaze_rt_file_remove*(path: cstring, recursive: float64): float64 {.exportc
   if path == nil: return 0.0
   let name = $path
   try:
-    if dirExists(name):
+    # A link is removed as the link it is, before dirExists follows it.
+    if symlinkExists(name):
+      removeFile(name)
+    elif dirExists(name):
       if recursive != 0.0:
         removeDir(name)
       elif posix.rmdir(name) != 0:
         return 0.0
-    elif fileExists(name) or symlinkExists(name):
+    elif fileExists(name):
       removeFile(name)
     if fileExists(name) or dirExists(name) or symlinkExists(name): 0.0 else: 1.0
   except CatchableError:
@@ -2774,7 +2778,7 @@ proc blaze_rt_command_env*(handle: float64, name, value: cstring): float64 {.exp
 proc blaze_rt_command_input*(handle: float64, text: cstring): float64 {.exportc, cdecl.} =
   let command = blazeCommandOf(handle)
   if command != nil:
-    command.input = if text == nil: "" else: $text
+    command.input = blazeTextString(text)
     command.hasInput = text != nil
   handle
 
@@ -2959,17 +2963,12 @@ proc blaze_rt_sleep_ms*(milliseconds: float64): float64 {.exportc, cdecl.} =
 ## listing answers is a managed text that outlives the walk.
 proc blaze_rt_file_write*(path: cstring, text: cstring, append: float64): float64 {.exportc, cdecl.} =
   if path == nil: return 0.0
-  try:
-    let body = if text == nil: "" else: $text
-    if append != 0.0:
-      var handle = open($path, fmAppend)
-      handle.write(body)
-      handle.close()
-    else:
-      writeFile($path, body)
-    1.0
-  except CatchableError:
-    0.0
+  let stream = c_fopen(path, if append != 0.0: "ab" else: "wb")
+  if stream == nil: return 0.0
+  let length = if text == nil: 0 else: blaze_rt_text_length(text)
+  let wrote = if length == 0: 0 else: c_fwrite(cast[pointer](text), 1, length, stream)
+  let closed = c_fclose(stream)
+  if wrote == length and closed == 0: 1.0 else: 0.0
 
 proc blaze_rt_file_exists*(path: cstring): float64 {.exportc, cdecl.} =
   if path == nil: return 0.0
@@ -3006,12 +3005,15 @@ proc blaze_rt_file_remove*(path: cstring, recursive: float64): float64 {.exportc
   if path == nil: return 0.0
   let name = $path
   try:
-    if dirExists(name):
+    # A link is removed as the link it is, before dirExists follows it.
+    if symlinkExists(name):
+      removeFile(name)
+    elif dirExists(name):
       if recursive != 0.0:
         removeDir(name)
       elif posix.rmdir(name) != 0:
         return 0.0
-    elif fileExists(name) or symlinkExists(name):
+    elif fileExists(name):
       removeFile(name)
     if fileExists(name) or dirExists(name) or symlinkExists(name): 0.0 else: 1.0
   except CatchableError:
@@ -3215,7 +3217,7 @@ proc blaze_rt_command_env*(handle: float64, name, value: cstring): float64 {.exp
 proc blaze_rt_command_input*(handle: float64, text: cstring): float64 {.exportc, cdecl.} =
   let command = blazeCommandOf(handle)
   if command != nil:
-    command.input = if text == nil: "" else: $text
+    command.input = blazeTextString(text)
     command.hasInput = text != nil
   handle
 

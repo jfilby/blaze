@@ -181,6 +181,8 @@ test("the file services write, list, move and remove what the host does", async 
     "  if (blaze_rt_cpu_count() < 1.0) return 33;",
     '  if (blaze_rt_file_remove("tree", 1.0) != 1.0) return 18;',
     '  if (blaze_rt_file_exists("tree") != 0.0) return 19;',
+    '  const char* absent = blaze_rt_file_read_text("no-such-file", "utf8");',
+    "  if (absent == NULL || blaze_rt_text_length(absent) != 0) return 34;",
     "  if (blaze_rt_current_dir()[0] == 0) return 20;",
     "  if (blaze_rt_temp_dir()[0] == 0) return 21;",
     "  if (blaze_rt_process_id() <= 0.0) return 22;",
