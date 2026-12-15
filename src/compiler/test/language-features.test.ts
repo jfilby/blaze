@@ -8709,3 +8709,133 @@ test("a command whose child fills both pipes completes on the program path", asy
   assert.equal(printed.code, 0, `the program exits cleanly: ${printed.stderr}`);
   assert.equal(printed.stdout.trim(), "700075", "the child drained both its input and its output");
 });
+
+test("a primitive wrapper instanceof test is false for language values", async () => {
+  // The subset has no boxed String, Number or Boolean objects: a text is the
+  // primitive, and a number is the number. Folding all three tests to "the
+  // value is there" sent every object down the wrapper branch of a JSON walk.
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(
+      [
+        "function tag(value: unknown): string {",
+        "  if (value instanceof String || value instanceof Number || value instanceof Boolean) return `boxed`;",
+        "  return `plain`;",
+        "}",
+        "console.log(tag(`x`), tag(1), tag({ a: 1 }), tag([1]));",
+        "",
+      ].join("\n"),
+      {},
+      backend,
+    );
+    assert.equal(output, "plain plain plain plain\n", `the ${backend} backend keeps wrapper tests false`);
+  }
+});
+
+test("a typed empty list keeps its element type through array annotations", async () => {
+  // `number[]` is the annotation the program reads for an empty block: the
+  // suffix was erased, so the declaration was checked as a bare number and the
+  // empty list was rebuilt as a dynamic array whose length could not be read.
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(
+      [
+        "function count(x: number): number {",
+        "  const values: number[] = [];",
+        "  values.push(x);",
+        "  return values.length;",
+        "}",
+        "const a: number[] = [];",
+        "console.log(a.length, count(3));",
+        "",
+      ].join("\n"),
+      {},
+      backend,
+    );
+    assert.equal(output, "0 1\n", `the ${backend} backend reads the length of an empty typed list`);
+  }
+});
+
+test("an absent optional field renders undefined while null renders null", async () => {
+  // A conditional spread that writes nothing leaves the field undefined, and
+  // an explicit null writes the boxed null value. String and interpolation see
+  // the two words the source does, which the compiler's own optional checks
+  // rely on.
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(
+      [
+        "interface P { name: string; type: string | null; default?: unknown }",
+        "function fieldOf(value: unknown, key: string): any { return (value as Record<string, unknown>)[key]; }",
+        "function make(omitted: unknown): P {",
+        '  return { name: "a", type: null, ...(omitted === undefined ? {} : { default: omitted }) };',
+        "}",
+        "function demo(): string {",
+        "  const a = make(undefined);",
+        "  const b = make(7);",
+        '  return `${String(fieldOf(a, "type"))}|${String(fieldOf(a, "default"))}|${String(fieldOf(b, "type"))}|${String(fieldOf(b, "default"))}`;',
+        "}",
+        "console.log(demo());",
+        "",
+      ].join("\n"),
+      {},
+      backend,
+    );
+    assert.equal(output, "null|undefined|null|7\n", `the ${backend} backend keeps undefined distinct from null`);
+  }
+});
+
+test("a record crossing a dynamic boundary keeps its identity and field writes land", async () => {
+  // The view of a record at the layout it already has is that record, not a
+  // copy, and a dynamic write of a number stores the number rather than the
+  // boxed handle's bits. A copied view lost the write and a boxed write left
+  // the field holding a handle as a double.
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(
+      [
+        "interface Box { value: number }",
+        "function fieldOf(value: any, key: any): any { return value[key]; }",
+        "function setField(value: any, key: string, next: any): void { value[key] = next; }",
+        "function make(): Box { return { value: 1 }; }",
+        "function first(items: any): Box { return (fieldOf(items, 0) as unknown) as Box; }",
+        "function demo(): number {",
+        "  const box = make();",
+        "  const list = [box];",
+        "  const item = first(list);",
+        '  setField(item, "value", 7);',
+        "  return box.value;",
+        "}",
+        "console.log(demo());",
+        "",
+      ].join("\n"),
+      {},
+      backend,
+    );
+    assert.equal(output, "7\n", `the ${backend} backend writes the record the view names`);
+  }
+});
+
+test("a structural clone keeps text and nested record fields", async () => {
+  // Cloning through a dynamic object rebuilds nested records from the layout
+  // registered under the field type, and the text conversion reads the
+  // registered string handle a record field carries.
+  const output = await agreesWithNode(
+    [
+      "interface Slot { kind: string; name: string }",
+      "interface Box { k: string; slot: Slot; line: number }",
+      "function copy(node: Box): Box {",
+      "  const made: Record<string, unknown> = {};",
+      "  for (const name of Object.keys(node)) made[name] = (node as unknown as Record<string, unknown>)[name];",
+      "  return made as unknown as Box;",
+      "}",
+      'function makeOne(): Box { return { k: "let", slot: { kind: "value", name: "x" }, line: 7 }; }',
+      "function demo(): string {",
+      "  const one = makeOne();",
+      "  const two = copy(one);",
+      "  return `${two.k} ${two.slot.name} ${two.line}`;",
+      "}",
+      "console.log(demo());",
+      "",
+    ].join("\n"),
+    {},
+    "c",
+  );
+  assert.equal(output, "let x 7\n", "the C backend keeps the cloned fields");
+});

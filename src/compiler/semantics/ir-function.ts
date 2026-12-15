@@ -1514,7 +1514,7 @@ class FunctionBody {
         return { value: { k: "local", type: slotType(fieldOfValue(held, "slot") as SemanticSlot), name: String(fieldOfValue(held, "name")) }, inferred: fieldOfValue(held, "inferred") as Inferred };
       }
       case "null":
-        return { value: { k: "nothing", type: referenceAt(expect) ?? REF_NULL }, inferred: ANY };
+        return { value: { k: "nothing", type: referenceAt(expect) ?? REF_NULL, ...(fieldOfValue(expression, "absent") === true ? { absent: true as const } : {}) }, inferred: ANY };
       case "argv":
         // `process.argv` itself is a count of the arguments the program was
         // given, and one of them is a number.

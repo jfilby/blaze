@@ -1064,13 +1064,22 @@ class ProgramParser {
       this.skipAngles();
       name = "any";
     }
-    // A union, an intersection, an array suffix and an object arm are part of
-    // the same annotation, and the program erases them with the name.
+    // An array suffix is the one part of an annotation the program does read:
+    // an empty list has no element type of its own, and `number[]` is what
+    // says the block holds numbers. The suffix travels with the name.
+    let suffix = "";
+    while (this.at("[")) {
+      this.next();
+      this.expect("]");
+      suffix += "[]";
+    }
+    // A union, an intersection and an object arm are part of the same
+    // annotation, and the program erases them with the name.
     this.skipType(new Set([",", ")", "=", ";", "}", "{"]));
     // A class names a value the program holds as a reference, which is the one
     // type the source needs no fields spelled for.
     if (classTableHas(this.classTable, fieldOf(token, "text"))) return "any";
-    return name;
+    return `${name}${suffix}`;
   }
 
   /**

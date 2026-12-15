@@ -1658,6 +1658,41 @@ entry(
     { tags: ["object"] },
   ),
   entry(
+    "blaze_rt_named_layout_register",
+    "void",
+    [
+      ["name", "const char*"],
+      ["descriptor", "const char*"],
+    ],
+    "Registers the layout descriptor of a named record type.",
+    "A nested record converted from a dynamic object finds the layout its field type names here.",
+    { tags: ["object"] },
+  ),
+  entry(
+    "blaze_rt_named_layout_descriptor",
+    "const char*",
+    [["name", "const char*"]],
+    "The layout descriptor registered for a named record type, or NULL.",
+    "The name is the type as a field's `ref<...>` kind writes it.",
+    { tags: ["object"] },
+  ),
+  entry(
+    "blaze_rt_descriptor_size",
+    "size_t",
+    [["descriptor", "const char*"]],
+    "The byte size of a layout descriptor.",
+    "Includes the tail padding the C struct of the layout has.",
+    { tags: ["object"] },
+  ),
+  entry(
+    "blaze_rt_descriptor_alignment",
+    "size_t",
+    [["descriptor", "const char*"]],
+    "The alignment a layout descriptor requires.",
+    "The largest alignment of the fields it names.",
+    { tags: ["object"] },
+  ),
+  entry(
     "blaze_rt_number_of_ref",
     "double",
     [["ref", "BlazeValue"]],
@@ -2492,6 +2527,8 @@ double blaze_rt_pointer_or_handle(double handle);
 double blaze_rt_handle_of_pointer(void* pointer);
 const char* blaze_rt_to_text_or_absent(double handle);
 const char* blaze_rt_text_of_word(double word);
+const char* blaze_rt_string_of_word(double word);
+const char* blaze_rt_record_descriptor(double handle);
 double blaze_rt_dynamic_get_ref(double base, double key);
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
 double blaze_rt_object_set_dynamic_from_handle(double handle, const char* field, double value);
@@ -5475,6 +5512,92 @@ void blaze_rt_object_describe(void* object, const char* descriptor) {
   entry->descriptor = descriptor;
 }
 
+/* Named layouts: a record type's descriptor is registered the first time a
+   value of it is laid out, so a nested record rebuilt from a dynamic object can
+   find the layout its field type names without every translation unit carrying
+   a table of the whole program. The buckets keep the lookup constant for the
+   many views a build makes. */
+typedef struct blaze_rt_named_layout_s {
+  const char* name;
+  const char* descriptor;
+  struct blaze_rt_named_layout_s* next;
+} blaze_rt_named_layout;
+#define BLAZE_NAMED_LAYOUT_BUCKETS 4096u
+static blaze_rt_named_layout* blaze_rt_named_layout_buckets[BLAZE_NAMED_LAYOUT_BUCKETS];
+
+static uint32_t blaze_rt_named_layout_hash(const char* name) {
+  uint32_t hash = 2166136261u;
+  for (const unsigned char* at = (const unsigned char*)name; at != NULL && *at != 0; at += 1) {
+    hash ^= *at;
+    hash *= 16777619u;
+  }
+  return hash & (BLAZE_NAMED_LAYOUT_BUCKETS - 1u);
+}
+
+void blaze_rt_named_layout_register(const char* name, const char* descriptor) {
+  if (name == NULL || descriptor == NULL) return;
+  const uint32_t bucket = blaze_rt_named_layout_hash(name);
+  for (blaze_rt_named_layout* at = blaze_rt_named_layout_buckets[bucket]; at != NULL; at = at->next) {
+    if (strcmp(at->name, name) == 0) {
+      at->descriptor = descriptor;
+      return;
+    }
+  }
+  blaze_rt_named_layout* entry = (blaze_rt_named_layout*)malloc(sizeof(blaze_rt_named_layout));
+  if (entry == NULL) return;
+  entry->name = name;
+  entry->descriptor = descriptor;
+  entry->next = blaze_rt_named_layout_buckets[bucket];
+  blaze_rt_named_layout_buckets[bucket] = entry;
+}
+
+const char* blaze_rt_named_layout_descriptor(const char* name) {
+  if (name == NULL) return NULL;
+  const uint32_t bucket = blaze_rt_named_layout_hash(name);
+  for (blaze_rt_named_layout* at = blaze_rt_named_layout_buckets[bucket]; at != NULL; at = at->next) {
+    if (strcmp(at->name, name) == 0) return at->descriptor;
+  }
+  return NULL;
+}
+
+static size_t blaze_rt_descriptor_field_alignment(const char* kind) {
+  if (strcmp(kind, "f32") == 0 || strcmp(kind, "i32") == 0 || strcmp(kind, "u32") == 0) return 4;
+  if (strcmp(kind, "i16") == 0 || strcmp(kind, "u16") == 0) return 2;
+  if (strcmp(kind, "i8") == 0 || strcmp(kind, "u8") == 0 || strcmp(kind, "bool") == 0) return 1;
+  return sizeof(void*);
+}
+
+size_t blaze_rt_descriptor_alignment(const char* descriptor) {
+  size_t alignment = 1;
+  const char* at = descriptor;
+  while (at != NULL && at[0] != '\0') {
+    at += strlen(at) + 1;
+    at += strlen(at) + 1;
+    const char* kind = at;
+    at += strlen(at) + 1;
+    const size_t field = blaze_rt_descriptor_field_alignment(kind);
+    if (field > alignment) alignment = field;
+  }
+  return alignment;
+}
+
+size_t blaze_rt_descriptor_size(const char* descriptor) {
+  const size_t alignment = blaze_rt_descriptor_alignment(descriptor);
+  size_t size = 0;
+  const char* at = descriptor;
+  while (at != NULL && at[0] != '\0') {
+    at += strlen(at) + 1;
+    const size_t offset = (size_t)strtoull(at, NULL, 10);
+    at += strlen(at) + 1;
+    const char* kind = at;
+    at += strlen(at) + 1;
+    const size_t end = offset + blaze_rt_descriptor_field_alignment(kind);
+    if (end > size) size = end;
+  }
+  if (alignment > 1) size = (size + alignment - 1) & ~(alignment - 1);
+  return size;
+}
+
 double blaze_rt_object_has_field(const void* object, const char* field) {
   if (object == NULL || field == NULL) return 0.0;
   const BlazeValue value = blaze_pointer_value(object);
@@ -5610,6 +5733,12 @@ static const char* blaze_rt_record_layout(double handle) {
   const char* layout = NULL;
   blaze_rt_record_object(handle, &layout);
   return layout;
+}
+
+/* The layout descriptor a record handle names, for the C view that decides
+   whether a value is already the record layout a use asks for. */
+const char* blaze_rt_record_descriptor(double handle) {
+  return blaze_rt_record_layout(handle);
 }
 
 /* How many fields the layout of a record names. */
@@ -6007,6 +6136,13 @@ static int blaze_rt_record_set_value(BlazeValue dictValue, const char* key, doub
       memcpy(field, &stored, sizeof stored);
       return 1;
     }
+    if (strcmp(kind, "ref<any>") == 0) {
+      // An unshaped reference field holds the dynamic word itself: a handle
+      // stays a handle and a number stays its bits. Converting it to a pointer
+      // made the reader rebuild a number from the address's bits.
+      memcpy(field, &value, sizeof value);
+      return 1;
+    }
     if (strncmp(kind, "ref", 3) == 0 || strncmp(kind, "slice", 5) == 0 ||
         strncmp(kind, "array", 5) == 0 || strncmp(kind, "ptr", 3) == 0) {
       // A field holds the address itself. A dynamic value that names a
@@ -6046,22 +6182,23 @@ static int blaze_rt_record_set_value(BlazeValue dictValue, const char* key, doub
       memcpy(field, &stored, sizeof stored);
       return 1;
     }
+    const double number = blaze_rt_to_number(value);
     if (strcmp(kind, "bool") == 0) {
-      const unsigned char truth = value != 0.0 ? 1 : 0;
+      const unsigned char truth = number != 0.0 ? 1 : 0;
       memcpy(field, &truth, sizeof truth);
       return 1;
     }
     if (strcmp(kind, "f32") == 0) {
-      const float narrowed = (float)value;
+      const float narrowed = (float)number;
       memcpy(field, &narrowed, sizeof narrowed);
       return 1;
     }
     if (strcmp(kind, "i32") == 0 || strcmp(kind, "u32") == 0) {
-      const uint32_t narrowed = (uint32_t)value;
+      const uint32_t narrowed = (uint32_t)number;
       memcpy(field, &narrowed, sizeof narrowed);
       return 1;
     }
-    memcpy(field, &value, sizeof value);
+    memcpy(field, &number, sizeof number);
     return 1;
   }
   return 1;
@@ -6229,11 +6366,13 @@ const char* blaze_rt_dict_get_text(BlazeValue dictValue, const char* key) {
   if (d == NULL || key == NULL) return "";
   blaze_rt_dict_entry* e = blaze_rt_dict_find(d, key);
   if (e == NULL) return "";
-  /* A program value written into a dictionary is a boxed handle, while the
-     text setter stores the pointer itself. A boxed value is written as the
-     text the language would print for it; a raw pointer is the text it is. */
-  blaze_dyn* held = blaze_dyn_lookup(e->value);
-  if (held != NULL) return blaze_rt_to_text(blaze_value_from_dynamic(e->value));
+  /* A program value written into a dictionary is a registered handle, while
+     the text setter stores the pointer itself. A registered value is written
+     as the text the language would print for it; a raw pointer is the text it
+     is. A text handle registered from a record's field is not a boxed dynamic
+     value, so the registry entry is what tells the two apart. */
+  const BlazeValue held = blaze_value_from_dynamic(e->value);
+  if (held.tag == BLAZE_VALUE_HANDLE || held.tag == BLAZE_VALUE_EXTERNAL) return blaze_rt_to_text(held);
   return (const char*)(uintptr_t)e->value;
 }
 
@@ -7616,6 +7755,28 @@ const char* blaze_rt_text_of_word(double word) {
        pool's. A caller that measures the text, or writes it to a file, needs a
        string whose length reader answers that count; the raw pool pointer has
        no registration and would be measured to its first zero byte. */
+    if (value.kind == BLAZE_HANDLE_STRING) {
+      blaze_dyn* boxed = blaze_dyn_lookup(blaze_dyn_untagged(value));
+      if (boxed != NULL && boxed->kind == BLAZE_DYN_TEXT && boxed->text != NULL) {
+        return blaze_rt_string_new((const unsigned char*)boxed->text, boxed->count);
+      }
+    }
+    return blaze_rt_to_text(value);
+  }
+  return (const char*)(uintptr_t)word;
+}
+
+/* The text a value is written as by the source's String and interpolation: an
+   absent word is undefined, a null value is null, and every other value is the
+   text it prints as. Unlike text_of_word this keeps the absence as words
+   instead of a null pointer, because a rendered value is always there. */
+const char* blaze_rt_string_of_word(double word) {
+  if (word == 0.0) return "undefined";
+  if (word != word) return "NaN";
+  const BlazeValue value = blaze_value_from_dynamic(word);
+  if (value.tag == BLAZE_VALUE_NULL) return "null";
+  if (value.tag == BLAZE_VALUE_HANDLE) {
+    if (value.kind == BLAZE_HANDLE_NIL) return "null";
     if (value.kind == BLAZE_HANDLE_STRING) {
       blaze_dyn* boxed = blaze_dyn_lookup(blaze_dyn_untagged(value));
       if (boxed != NULL && boxed->kind == BLAZE_DYN_TEXT && boxed->text != NULL) {

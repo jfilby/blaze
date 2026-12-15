@@ -428,8 +428,10 @@ export function printSemanticValue(value: SemanticValue): string {
     }
     case "bool":
       return `bool[${typeText(fieldOf(value, "type") as SemanticType)}] ${fieldOf(value, "value") === true ? "true" : "false"}`;
-    case "nothing":
-      return `nothing[${typeText(fieldOf(value, "type") as SemanticType)}]`;
+    case "nothing": {
+      const type = typeText(fieldOf(value, "type") as SemanticType);
+      return fieldOf(value, "absent") === true ? `undefined[${type}]` : `nothing[${type}]`;
+    }
     case "functionRef": {
       const captures = fieldOf(value, "captures") as readonly CaptureRef[];
       const held = captures.length > 0 ? ":" + captures.map(captureText).join(",") : "";
@@ -1368,6 +1370,8 @@ class IrScanner {
       }
       case "nothing":
         return this.bare(bracketed, { k: "nothing", type: this.typed() });
+      case "undefined":
+        return this.bare(bracketed, { k: "nothing", type: this.typed(), absent: true });
       case "functionRef": {
         this.expect("[");
         const name = this.word();

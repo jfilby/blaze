@@ -580,6 +580,24 @@ proc blaze_rt_object_describe*(target: pointer, descriptor: cstring) {.exportc, 
     return
   headerOf(target)[].descriptor = cast[pointer](descriptor)
 
+proc blaze_rt_named_layout_register*(name, descriptor: cstring) {.exportc, cdecl.} =
+  ## The Nim host keeps no record layout table; the C view resolves the
+  ## descriptors it needs itself.
+  discard name
+  discard descriptor
+
+proc blaze_rt_named_layout_descriptor*(name: cstring): cstring {.exportc, cdecl.} =
+  discard name
+  nil
+
+proc blaze_rt_descriptor_size*(descriptor: cstring): csize_t {.exportc, cdecl.} =
+  discard descriptor
+  0
+
+proc blaze_rt_descriptor_alignment*(descriptor: cstring): csize_t {.exportc, cdecl.} =
+  discard descriptor
+  1
+
 proc blaze_rt_number_of_ref*(value: BlazeValue): float64 {.exportc, cdecl.} = blazeDynamicFromValue(value)
 
 proc blaze_rt_object_set_from_handle*(handle: float64, field: cstring, value: float64): float64 {.exportc, cdecl.} =

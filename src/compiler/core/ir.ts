@@ -58,7 +58,7 @@ export type Expression =
   | { k: "global"; text: string; id: string; slot: number | null }
   | { k: "bigint"; text: string }
   | { k: "ident"; name: string }
-  | { k: "null" }
+  | { k: "null"; absent?: true }
   /** `process.argv`, or one of its arguments. */
   | { k: "argv"; index: Expression | null }
   | { k: "length"; buffer: string }

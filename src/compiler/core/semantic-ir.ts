@@ -468,7 +468,7 @@ export type SemanticValue =
   | { k: "text"; type: TextType; parts: SemanticTextPart[] }
   | { k: "bool"; type: TypeExpr; value: boolean }
   /** Nothing: a null reference, a null string, a value nothing types. */
-  | { k: "nothing"; type: SemanticType }
+  | { k: "nothing"; type: SemanticType; absent?: true }
   /** A value the program declared, read by the name it was declared as. */
   | { k: "local"; type: SemanticType; name: string }
   /**

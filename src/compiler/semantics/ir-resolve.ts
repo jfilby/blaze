@@ -2868,7 +2868,8 @@ class ProgramResolver {
       case "fill":
         if (value.k === "buffer" &&
             Array.isArray(fieldOf(value.held, "values")) &&
-            (fieldOf(value.held, "values") as DraftValue[]).length === 0) {
+            (fieldOf(value.held, "values") as DraftValue[]).length === 0 &&
+            annotation !== null && annotation.kind === "ref" && annotation.of === null && annotation.name === undefined) {
           const emptyArrayValue = this.value({ k: "call", function: "array.new", args: [] }, annotation, declLine);
           const held = { kind: "object", mutable, type: { kind: "ref", of: null } as TypeExpr } as any;
           const declared = this.declareName(declName, declLine, held);

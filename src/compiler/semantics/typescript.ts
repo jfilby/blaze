@@ -1088,6 +1088,9 @@ export function mapTypeScriptType(text: string, _position: string, wideBigint = 
   if (source === "bigint" && wideBigint) return parseType("u256");
   if (source in PRIMITIVES) return parseType(PRIMITIVES[source]);
   if (source in TYPED_ARRAYS) return { kind: "slice", of: parseType(TYPED_ARRAYS[source]) };
+  // `T[]` is the list of T the source writes with a suffix. The annotation
+  // reader keeps the suffix so an empty list is laid out at its element type.
+  if (source.endsWith("[]")) return { kind: "slice", of: mapTypeScriptType(source.slice(0, -2), _position, wideBigint) };
   // `Array<T>` and the names that walk the same list are a block of T: a
   // program walks a list, and `Iterable<T>` is the list a loop or a spread
   // over it holds.
@@ -5533,6 +5536,10 @@ class TypeScriptParser {
     if (type.kind === "slice" || type.kind === "array") {
       return { k: "buffer", element: typeToString(type.of), values: [] };
     }
+    // An unshaped reference is a dynamic value, and the absence of one is the
+    // undefined word a missing field or uninitialised name holds: it is not the
+    // boxed null value a source writes as `null`.
+    if (type.kind === "ref" && type.of === null && type.name === undefined) return { k: "null", absent: true };
     return { k: "null" };
   }
 
@@ -13093,7 +13100,10 @@ class TypeScriptParser {
       // holds, so none of them has a runtime kind a question could ask. What the
       // source says the value is settles the answer where it says anything; an
       // untyped value is one of them when it is there at all, which is the same
-      // answer the other built-in classes give.
+      // answer the other built-in classes give. The wrapper classes are the
+      // exception: the language has no boxed wrapper objects, so a value the
+      // type does not name is never one of them.
+      const wrapper = name.text === "String" || name.text === "Number" || name.text === "Boolean";
       const known = local || ["Error", "Date", "String", "Number", "Boolean", "Map", "Set", "WeakMap", "WeakSet"].includes(name.text) || dotted;
       if (!known) {
         this.report("instanceof names a class of this module", `near "${name.text}"`, name);
@@ -13108,7 +13118,7 @@ class TypeScriptParser {
       const isDate = name.text === "Date" && held !== null && this.classExtendsDate(held);
       const isOne = held !== null && (held === name.text || isDate || (name.text === "Error" && this.classNamed(held)?.base === "Error"));
       left =
-        held === null
+        held === null && !wrapper
           ? { k: "binary", op: "!==", left, right: { k: "null" } }
           : {
               k: "binary",
@@ -13116,7 +13126,7 @@ class TypeScriptParser {
               left: { k: "literal", text: isOne ? "1" : "0" },
               right: { k: "literal", text: "1" },
             };
-      if (held === null) this.instanceofTests.set(left, { value: subject, name: name.text });
+      if (held === null && !wrapper) this.instanceofTests.set(left, { value: subject, name: name.text });
     }
     return left;
   }
@@ -23116,7 +23126,8 @@ class TypeScriptParser {
    * collection that is a handle — is refused rather than guessed.
    */
   private absenceExpression(type: ResolvedType): Expression | null {
-    if (type.kind === "ref" || type.kind === "record" || type.kind === "any") return { k: "null" };
+    if (type.kind === "any" || (type.kind === "ref" && type.name === null)) return { k: "null", absent: true };
+    if (type.kind === "ref" || type.kind === "record") return { k: "null" };
     // A function is a closure, which is a reference: the zero of one is the
     // null closure, which is what a field a source never wrote holds.
     if (type.kind === "function") return { k: "null" };

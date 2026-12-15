@@ -151,6 +151,19 @@ function absenceOf(type: SemanticType | null): string {
 }
 
 /**
+ * The C word a nothing value is written as. A dynamic value written as `null`
+ * is the boxed null handle the String conversion renders as null; an absence
+ * the source left out, such as an unwritten optional field, is undefined, the
+ * raw zero word, which renders as undefined. Other types have one zero.
+ */
+function nothingOf(value: SemanticValue, type: SemanticType | null): string {
+  const unshaped = type !== null && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined;
+  if (unshaped && fieldOf(value,"absent") === true) return "0.0";
+  if (unshaped) return `${RUNTIME_NAME}_box_null()`;
+  return absenceOf(type);
+}
+
+/**
  * The compound assignment as C spells it. C has no `>>>=` — an unsigned right
  * shift is `>>=` over an unsigned type, which is what the binary form already
  * lowers to, so it is the same here. `**=` is handled by the caller, which
@@ -805,7 +818,32 @@ static size_t blaze_whole_text(int negative, unsigned long long magnitude, char*
  * layout descriptor states. A value that is already a record of that shape is
  * the pointer it is, so the view costs nothing where the source passed one.
  */
-const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t size, size_t alignment, const char* descriptor) {
+const RECORD_VIEW_HELPER = `static int blaze_record_next_equal(const char** left, const char** right) {
+  const char* a = *left;
+  const char* b = *right;
+  while (a[0] != '\\0' && b[0] != '\\0' && a[0] == b[0]) {
+    a += 1;
+    b += 1;
+  }
+  if (a[0] != '\\0' || b[0] != '\\0') return 0;
+  *left = a + 1;
+  *right = b + 1;
+  return 1;
+}
+
+static int blaze_record_descriptor_same(const char* left, const char* right) {
+  if (left == right) return 1;
+  if (left == NULL || right == NULL) return 0;
+  while (left[0] != '\\0' || right[0] != '\\0') {
+    if (left[0] == '\\0' || right[0] == '\\0') return 0;
+    if (!blaze_record_next_equal(&left, &right)) return 0;
+    if (!blaze_record_next_equal(&left, &right)) return 0;
+    if (!blaze_record_next_equal(&left, &right)) return 0;
+  }
+  return 1;
+}
+
+static void* blaze_record_view(double handle, size_t size, size_t alignment, const char* descriptor) {
   /* An absent reference is the zero word, and it names no record. The caller
      reads the null it asked for; a record of no fields would be a value. */
   if (handle == 0.0) return NULL;
@@ -818,6 +856,17 @@ const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t
       (source.kind == BLAZE_HANDLE_RECORD || source.kind == BLAZE_HANDLE_OBJECT)) {
     void* object = blaze_pointer_of_handle(blaze_dynamic_from_value(source));
     if (object != NULL) return object;
+  }
+  /* A value that already is a record of this layout is that record, not a
+     copy. A reader that writes a field through the view writes the value the
+     program holds, the way an object crossing a dynamic boundary does in the
+     source language. */
+  if (source.tag == BLAZE_VALUE_HANDLE && source.kind == BLAZE_HANDLE_RECORD) {
+    const char* existingLayout = blaze_rt_record_descriptor(blaze_dynamic_from_value(source));
+    if (existingLayout != NULL && blaze_record_descriptor_same(existingLayout, descriptor)) {
+      void* existing = (void*)(uintptr_t)blaze_rt_pointer_or_handle(blaze_dynamic_from_value(source));
+      if (existing != NULL) return existing;
+    }
   }
   /* A record of another shape is not this record: its fields sit at the
      offsets its own layout gives them, and returning its pointer let the
@@ -846,12 +895,30 @@ const RECORD_VIEW_HELPER = `static void* blaze_record_view(double handle, size_t
       double reference = blaze_rt_dict_get_ref(source, name);
       // A reference the source left unshaped is the handle itself. A named
       // reference is the pointer the handle names: the field is read as the
-      // record it is, and the handle's bits are not that address.
+      // record it is, and the handle's bits are not that address. A dictionary
+      // handle is a record built dynamically, such as a structural clone; the
+      // layout registered under the field's type turns it into that record.
       if (strncmp(kind, "ref<any>", 8) == 0) {
         memcpy(field, &reference, sizeof reference);
       } else {
-        void* pointer = (void*)(uintptr_t)blaze_rt_pointer_or_handle(reference);
-        memcpy(field, &pointer, sizeof pointer);
+        char nestedName[160];
+        size_t nestedLength = 0;
+        for (const char* type = kind + 4; type[0] != '\0' && type[0] != '>' && nestedLength + 1 < sizeof nestedName; type += 1) {
+          nestedName[nestedLength] = type[0];
+          nestedLength += 1;
+        }
+        nestedName[nestedLength] = '\0';
+        const char* nestedLayout = blaze_rt_named_layout_descriptor(nestedName);
+        const BlazeValue heldRef = blaze_value_from_dynamic(reference);
+        if (nestedLayout != NULL && heldRef.tag == BLAZE_VALUE_HANDLE &&
+            (heldRef.kind == BLAZE_HANDLE_DICTIONARY || heldRef.kind == BLAZE_HANDLE_OBJECT)) {
+          void* converted = blaze_record_view(reference,
+            blaze_rt_descriptor_size(nestedLayout), blaze_rt_descriptor_alignment(nestedLayout), nestedLayout);
+          memcpy(field, &converted, sizeof converted);
+        } else {
+          void* pointer = (void*)(uintptr_t)blaze_rt_pointer_or_handle(reference);
+          memcpy(field, &pointer, sizeof pointer);
+        }
       }
       continue;
     }
@@ -2257,8 +2324,16 @@ class FunctionEmitter {
       : `${described
           .map((field) => `${cStringLiteral(String(fieldOf(field,"name")))} "\\000" ${cStringLiteral(String(fieldOf(field,"offset")))} "\\000" ${cStringLiteral(String(fieldOf(field,"type")))} "\\000"`)
           .join(" ")} "\\000"`;
+    const fullFields = layout === undefined
+      ? ""
+      : `${layout.fields
+          .map((field) => `${cStringLiteral(String(fieldOf(field,"name")))} "\\000" ${cStringLiteral(String(fieldOf(field,"offset")))} "\\000" ${cStringLiteral(String(fieldOf(field,"type")))} "\\000"`)
+          .join(" ")} "\\000"`;
+    const register = layout === undefined
+      ? ""
+      : `static int ${name}_layout_registered = 0; if (!${name}_layout_registered) { ${name}_layout_registered = 1; ${RUNTIME_NAME}_named_layout_register(${cStringLiteral(layoutName)}, ${fullFields}); } `;
     const describe = layout === undefined ? "" : ` ${RUNTIME_NAME}_object_describe(${name}, ${fields});`;
-    return `({ struct ${layoutName}* ${name} = (struct ${layoutName}*)${allocation};${describe} ${written.join(" ")} ${name}; })`;
+    return `({ ${register}struct ${layoutName}* ${name} = (struct ${layoutName}*)${allocation};${describe} ${written.join(" ")} ${name}; })`;
   }
 
   /**
@@ -2295,7 +2370,8 @@ class FunctionEmitter {
     const fields = layout.fields
       .map((field) => `${cStringLiteral(field.name)} "\\000" ${cStringLiteral(String(field.offset))} "\\000" ${cStringLiteral(field.type)} "\\000"`)
       .join(" ");
-    return `(${declaredType(type)})blaze_record_view((double)(${written}), sizeof(struct ${name}), _Alignof(struct ${name}), ${fields === "" ? "\"\\000\"" : `${fields} "\\000"`})`;
+    const descriptor = fields === "" ? "\"\\000\"" : `${fields} "\\000"`;
+    return `(${declaredType(type)})({ static int blaze_view_layout_registered = 0; if (!blaze_view_layout_registered) { blaze_view_layout_registered = 1; ${RUNTIME_NAME}_named_layout_register(${cStringLiteral(String(name))}, ${descriptor}); } blaze_record_view((double)(${written}), sizeof(struct ${name}), _Alignof(struct ${name}), ${descriptor}); })`;
   }
 
   /**
@@ -2378,7 +2454,7 @@ class FunctionEmitter {
     // An absence read at a type is the zero of *that* type: a field of a text
     // the literal left out is the null pointer, and the handle of an unshaped
     // reference is the number zero, whichever type the null was written at.
-    if (String(fieldOf(value,"k")) === "nothing" && as !== null) return absenceOf(as);
+    if (String(fieldOf(value,"k")) === "nothing" && as !== null) return nothingOf(value, as);
     // A call that answers nothing is still a call: a use that reads it at
     // another type takes the absence the call answered *after* it runs, so the
     // call is not dropped from the program by the conversion.
@@ -2624,7 +2700,7 @@ class FunctionEmitter {
     const wanted = as ?? value.type;
     const wantedDynamic = String(fieldOf(wanted,"kind")) === "ref" && fieldOf(wanted,"of") === null && fieldOf(wanted,"name") === undefined;
     const arm = (one: SemanticValue): string => {
-      if (String(fieldOf(one,"k")) === "nothing") return absenceOf(wanted);
+      if (String(fieldOf(one,"k")) === "nothing") return nothingOf(one, wanted);
       // A text is boxed only where the choice is the dynamic word. A shaped
       // reference stores a pointer, and the text the read gave is the same
       // word the other layout named a record with.
@@ -2666,7 +2742,7 @@ class FunctionEmitter {
         // zero of the representation the value is carried in is the absence of
         // every value but a pointer, whose zero is `NULL`. A wide number is
         // four limbs, so its zero is the four limbs of nothing.
-        return absenceOf(fieldOf(value,"type") as SemanticType);
+        return nothingOf(value, fieldOf(value,"type") as SemanticType);
       case "functionRef":
         return cSymbolName(String(fieldOf(value,"symbol") ?? fieldOf(value,"name")));
       case "local":
@@ -3724,7 +3800,7 @@ class FunctionEmitter {
         continue;
       }
       const name = this.temporary("blaze_part");
-      const length = this.asText(fieldOf(part,"of"), depth, name);
+      const length = this.asText(fieldOf(part,"of"), depth, name, true);
       this.write([`${pad(depth)}${RUNTIME_NAME}_print_text_n(${name}, ${length});`]);
     }
   }
@@ -3754,7 +3830,7 @@ class FunctionEmitter {
     const joined = this.temporary("blaze_text");
     for (const [index, part] of (fieldOf(value,"parts") as SemanticTextPart[]).entries()) {
       if (String(fieldOf(part,"k")) === "text") this.pending.push(`const char* ${parts[index]} = ${cStringLiteral(fieldOf(part,"text"))};`);
-      else this.asText(fieldOf(part,"of"), depth, parts[index]);
+      else this.asText(fieldOf(part,"of"), depth, parts[index], true);
     }
     const lines: string[] = [];
     // The first part becomes the string the rest are appended to, and it is
@@ -3788,7 +3864,7 @@ class FunctionEmitter {
    * each other in C: a value the IR calls would run once per copy, or not at
    * all, depending on which way the compiler read them.
    */
-  private asText(value: SemanticValue, depth: number, name: string): string {
+  private asText(value: SemanticValue, depth: number, name: string, display = false): string {
     // A number written at a fixed count of digits or in base sixteen is not the
     // shortest text of it: the value expression already writes the digits the
     // source asked for, and the text it answers is what this reads.
@@ -3806,7 +3882,7 @@ class FunctionEmitter {
     if (String(fieldOf(fieldOf(value,"type"),"kind")) === "ref" && fieldOf(fieldOf(value,"type"),"of") === null && fieldOf(fieldOf(value,"type"),"name") === undefined) {
       const handle = this.temporary("blaze_handle");
       this.pending.push(`double ${handle} = ${this.expression(value, fieldOf(value,"type"), depth)};`);
-      this.pending.push(`const char* ${name} = ${RUNTIME_NAME}_text_of_word(${handle});`);
+      this.pending.push(`const char* ${name} = ${display ? `${RUNTIME_NAME}_string_of_word` : `${RUNTIME_NAME}_text_of_word`}(${handle});`);
       return `${RUNTIME_NAME}_text_length(${name})`;
     }
     if (isTextType(fieldOf(value,"type"))) {
