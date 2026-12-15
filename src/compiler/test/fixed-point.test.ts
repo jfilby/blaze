@@ -143,7 +143,9 @@ function fixtureAnswer(compiler: string[], at: { cwd: string; name: string }, fn
   // is put back here rather than left to the host's copy.
   chmodSync(binary, 0o755);
   const printed = command(compiler, ["ir", "blaze.toml", "--function", fn], at.cwd);
+  assert.equal(printed.code, 0, `fixture IR failed:\n${printed.stderr}\n${printed.stdout}`);
   const program = command([binary], [], at.cwd);
+  assert.equal(program.code, 0, `fixture program failed:\n${program.stderr}\n${program.stdout}`);
   return { ...built, ir: printed.stdout, program };
 }
 
@@ -221,6 +223,7 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
     ].join("\n"));
     const compilers = [node, one, two, [stage3]];
     const expected = fixtureAnswer(compilers[0] as string[], program, "double");
+    assert.equal(expected.program.stdout, "42\n", "the fixture program prints what the source prints");
     for (const compiler of compilers.slice(1)) {
       assert.deepEqual(fixtureAnswer(compiler as string[], program, "double"), expected, "a fixture answer changed between stages");
     }
@@ -234,7 +237,7 @@ test("the native compiler reaches a fixed point over the compiler tree", { skip:
       "",
     ].join("\n"), { "data.bin": Uint8Array.from([0x61, 0x00, 0x62]) });
     const zeroExpected = fixtureAnswer(compilers[0] as string[], zeroByte, "run");
-    assert.deepEqual(zeroExpected.program.stdout.trim(), "3", "the fixture text holds its zero byte");
+    assert.equal(zeroExpected.program.stdout, "3\n", "the fixture text holds its zero byte");
     for (const compiler of compilers.slice(1)) {
       assert.deepEqual(fixtureAnswer(compiler as string[], zeroByte, "run"), zeroExpected, "the zero-byte answer changed between stages");
     }
