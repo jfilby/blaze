@@ -1115,6 +1115,8 @@ test("a name written again before anything reads it is written once", () => {
     ],
   }, F64, [a]));
   assert.equal(after.match(/set a = /g)?.length ?? 0, 1, `the dead store survives:\n${after}`);
+  assert.match(after, /set a = const\[f64\] 2\b/, `the surviving store is the second one:\n${after}`);
+  assert.doesNotMatch(after, /const\[f64\] 1\b/, `the dead value is gone:\n${after}`);
 });
 
 test("a compound assignment reads the name it writes", () => {
