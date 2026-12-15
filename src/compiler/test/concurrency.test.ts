@@ -58,12 +58,14 @@ test("a bound wider than the work starts every item at once", async () => {
 
 test("an item that fails is reported by its place, and no new item starts after it", async () => {
   const started: number[] = [];
+  const finished: number[] = [];
   const failure = await mapConcurrent(Array.from({ length: 8 }, (_, index) => index), 2, async (item) => {
     started.push(item);
     // The third item fails at once, and the items after it must not be started:
     // a set of sources that does not compile is not worth compiling the rest of.
     if (item === 2) throw new Error(`item ${item} failed`);
     await after(10);
+    finished.push(item);
     return item;
   }).then(
     () => undefined,
@@ -71,8 +73,9 @@ test("an item that fails is reported by its place, and no new item starts after 
   );
 
   assert.equal(failure?.message, "item 2 failed");
-  assert.ok(!started.includes(3), `nothing after the failure started, but ${started.join(", ")} did`);
-  assert.ok(started.includes(0) && started.includes(1), "the items already running were run to their end");
+  assert.ok(started.every((item) => item <= 2), `nothing after the failure started, but ${started.join(", ")} did`);
+  assert.deepEqual([...started].sort((left, right) => left - right), [0, 1, 2], "the items already running and the failing item started");
+  assert.deepEqual([...finished].sort((left, right) => left - right), [0, 1], "the items already running were run to their end");
 });
 
 test("the earliest failure is the one reported, whatever order the failures happened in", async () => {
