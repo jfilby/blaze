@@ -27,6 +27,7 @@ import { buildObject, describeMachineObject } from "../toolchain/ir-machine.ts";
 import { buildStandaloneRuntime } from "../runtime/standalone.ts";
 import { optimizeSemanticFunction } from "../semantics/optimize-ir.ts";
 import { NO_CALLEES } from "../semantics/parallel.ts";
+import { semanticFunctionProblems } from "../semantics/ir-validate.ts";
 import { run } from "../core/process.ts";
 import { scratch } from "./scratch.ts";
 import { symbolOf } from "../semantics/contract.ts";
@@ -553,11 +554,11 @@ test("a break out of a loop inside a region leaves the region open", async () =>
       // what is under test is the jump, not the loop.
       condition: { k: "compare", type: { kind: "primitive", name: "bool" }, op: "ge", operand: I64, left: local("i", I64), right: number("0", I64) },
       header: "h2",
-      exit: "b3",
+      exit: "b1",
       body: {
         id: "b3",
         releases: [],
-        terminator: { k: "jump", target: "b3", releases: [] },
+        terminator: { k: "jump", target: "b1", releases: [] },
         statements: [],
       },
     },
@@ -576,6 +577,7 @@ test("a break out of a loop inside a region leaves the region open", async () =>
       loop,
     ],
   };
+  assert.deepEqual(semanticFunctionProblems(subject(body, PARAMS)), [], "the fixture is valid IR before lowering");
   const ran = await runOver(body, PARAMS, 9);
   const entered = (ran.listing.match(/blaze_rt_region_enter/g) ?? []).length;
   const left = (ran.listing.match(/blaze_rt_region_leave/g) ?? []).length;
