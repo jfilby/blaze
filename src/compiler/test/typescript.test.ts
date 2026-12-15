@@ -4759,6 +4759,9 @@ test("a key held in a name is asked of a record's fields", () => {
   assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
   const ir = irOf("typescript", { "main.ts": `${source}\nconsole.log(f("add"));\n` }, "main.ts", "f");
   assert.match(ir, /select/, "the question is the chain of the names the record wrote");
+  assert.match(ir, /\[eq\[bool\] text local\[text\] operation \[text "add"\]\]/, "the first field is tested");
+  assert.match(ir, /\[eq\[bool\] text local\[text\] operation \[text "sub"\]\]/, "the second field is tested");
+  assert.match(ir, /const\[f64\] 1 .*const\[f64\] 0\]/, "the chain falls back to false");
 });
 
 test("a print may end its argument with a comma", () => {
