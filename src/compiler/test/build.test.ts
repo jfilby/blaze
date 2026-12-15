@@ -1272,12 +1272,12 @@ test("a callee that leaves from more than one block is left as a call, and the p
  * turns independent, so the object of that callee is compiled with a
  * team-of-threads pragma in it.
  *
- * `scale` recurses on a whole number and hands one back, so the turns of
- * `total`'s loop combine what it returns in any order, and the loop writes
- * nothing a turn of it found. Nothing about that is in the program's own
- * statements — the driver calls `total` and holds no loop — so the pragma is
- * in an object the driver links, and the link is where the threading runtime
- * has to be asked for.
+ * `scale` recurses on a whole number and hands one back, and each turn of
+ * `total`'s loop writes only its own element of the output array, so the turns
+ * are independent. Nothing about that is in the program's own statements — the
+ * driver calls `total` and holds no loop — so the pragma is in an object the
+ * driver links, and the link is where the threading runtime has to be asked
+ * for.
  */
 const PARALLEL_CALLING_PROGRAM = [
   "export function scale(depth: number): number {",
@@ -1287,17 +1287,26 @@ const PARALLEL_CALLING_PROGRAM = [
   "  return 1;",
   "}",
   "",
-  "export function total(depth: number, iterations: number): number {",
-  "  let sum = 0;",
+  "export function total(out: Float64Array, depth: number, iterations: number): number {",
   "  for (var i = 0; i < iterations; i++) {",
-  "    sum += scale(depth);",
+  "    out[i] = scale(depth) + i * i + i + 1;",
+  "  }",
+  "  let sum = 0;",
+  "  for (let j = 0; j < iterations; j++) {",
+  "    sum += out[j];",
   "  }",
   "  return sum;",
   "}",
   "",
 ].join("\n");
 
-const PARALLEL_ENTRY = ['import { total } from "./lib.ts";', "", "console.log(total(4, 8));", ""].join("\n");
+const PARALLEL_ENTRY = [
+  'import { total } from "./lib.ts";',
+  "",
+  "const out = new Float64Array(8);",
+  "console.log(total(out, 4, 8));",
+  "",
+].join("\n");
 
 test("a program whose function carries a parallel loop links the threading runtime", async (t) => {
   const directory = await scratch("blaze-parallel-program-");
@@ -1320,13 +1329,18 @@ test("a program whose function carries a parallel loop links the threading runti
   );
 
   assert.equal(outcome.build.status, "success");
-  // The pragma is what an object of this program carries, and the delivered
-  // binary is one that ran, so the link served it rather than dropping it.
+  // The pragma is what an object of this program carries: the callee's object
+  // leaves the team call to the runtime, and the delivered binary is one that
+  // ran, so the link served it rather than dropping it.
+  const totalObject = join(await storeDirectory(directory, outcome.project), "work", "total", "c1.o");
+  const totalSymbols = run("nm", ["--undefined-only", totalObject], { timeoutMs: 30_000 });
+  assert.equal(totalSymbols.code, 0, totalSymbols.stderr);
+  assert.match(totalSymbols.stdout, /\bU blaze_rt_parallel_for\b/, "the callee's object asks the runtime for a thread team");
   assert.ok(outcome.outputPath !== null);
   const execution = run(outcome.outputPath, [], { timeoutMs: 60_000 });
   assert.equal(execution.code, 0, execution.stderr);
-  // Eight turns of `scale(4)`, which is 5.
-  assert.equal(execution.stdout, "40\n");
+  // Eight turns of `scale(4) + i*i + i + 1`, which is 5 + i*i + i + 1.
+  assert.equal(execution.stdout, "216\n");
 });
 
 test("a caller of a leaf is built as a function of its own, with no review asking for it", async (t) => {
