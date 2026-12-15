@@ -435,8 +435,8 @@ test("a loop nested in a team is written as the loop it is", async () => {
   // second fan-out inside it has nothing measured to say it pays. What has to
   // hold is the part that is easy to get wrong: the names the inner loop reads
   // are read out of the frame the turn copied, and each outer turn writes its
-  // own elements rather than the same ones again.
-  const nested = (outerTo: number, innerTo: number): SemanticBlock => ({
+  // own element rather than the same one again.
+  const nested = (innerTo: number): SemanticBlock => ({
     id: "entry",
     releases: [],
     terminator: { k: "return", value: null },
@@ -449,7 +449,7 @@ test("a loop nested in a team is written as the loop it is", async () => {
           variable: "i",
           type: I64,
           from: number("0", I64),
-          to: number(String(outerTo), I64),
+          to: local("n", I64),
           inclusive: false,
           down: false,
           step: null,
@@ -460,6 +460,7 @@ test("a loop nested in a team is written as the loop it is", async () => {
             releases: [],
             terminator: { k: "next" },
             statements: [
+              { k: "let", line: 5, slot: { kind: "value", name: "innerSum", mutable: true, type: I64 }, value: number("0", I64) },
               {
                 k: "loop",
                 line: 2,
@@ -478,18 +479,25 @@ test("a loop nested in a team is written as the loop it is", async () => {
                     id: "b2",
                     releases: [],
                     terminator: { k: "next" },
-                    statements: scalingTurn(element("out", { k: "arith", type: I64, op: "add", left: { k: "arith", type: I64, op: "mul", left: local("i", I64), right: number(String(innerTo), I64) }, right: local("k", I64) }), { k: "arith", type: I64, op: "add", left: { k: "arith", type: I64, op: "mul", left: local("i", I64), right: number(String(innerTo), I64) }, right: local("k", I64) } as SemanticValue, 9),
+                    statements: [
+                      { k: "set", line: 6, name: "innerSum", op: "+=", value: number("1", I64) },
+                    ],
                   },
                 },
               },
+              { k: "let", line: 2, slot: { kind: "value", name: "scaled", mutable: false, type: F64 }, value: chain(9, element("out", local("i", I64))) },
+              { k: "setElement", line: 3, op: "=", buffer: "out", index: local("i", I64), value: local("scaled") },
             ],
           },
         },
       },
     ],
   });
-  const team = await runOver(nested(2, 4), PARAMS, 9, { n: 8 });
-  const inOrder = await runOver(nested(2, 4), PARAMS, 9, { team: false, n: 8 });
+  const params: SemanticSlot[] = [...PARAMS, { kind: "value", name: "n", mutable: false, type: I64 }];
+  const team = await runOver(nested(5), params, 9);
+  const inOrder = await runOver(nested(5), params, 9, { team: false });
+  assert.equal(team.threads, true, "the outer loop is one the backend hands to a team");
+  assert.match(team.listing, /blaze_rt_parallel_for/, "the outer loop is the runtime's team call");
   assert.equal(team.printed, inOrder.printed);
   assert.equal(team.printed, "every element");
 });
