@@ -8,7 +8,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { typeScriptFrontend } from "../semantics/typescript.ts";
 import { programOf, phaseOf, semanticsOf } from "./phase.ts";
 import { diagnostic } from "./phase.ts";
 import { printSemanticFunction } from "../semantics/ir-text.ts";
@@ -103,22 +102,15 @@ test("a field wider than a machine word is laid out as its limbs, not as one poi
 });
 
 test("fields of different widths are laid out at their own alignment", () => {
-  const analysis = typeScriptFrontend.analyze(
-    [
-      "export function make(): any {",
-      "  return { count: 1, name: 2, wide: 3, ratio: 4 };",
-      "}",
-      "",
-    ].join("\n"),
-    "make.ts",
-  );
-  assert.equal(analysis.functions.length, 1);
-
   const contracts = contractsOf(
     {
       "make.ts": [
         "export function make(): any {",
-        "  return { count: 1, name: 2, wide: 3, ratio: 4 };",
+        "  const flag: boolean = true;",
+        "  const name: string = `x`;",
+        "  const wide: u256 = 4n;",
+        "  const ratio: number = 5.5;",
+        "  return { flag, name, wide, ratio };",
         "}",
         "console.log(`${make()}`);",
         "",
@@ -129,18 +121,18 @@ test("fields of different widths are laid out at their own alignment", () => {
   const objects = contracts.make.definition?.objects ?? {};
   const object = objects.Object1;
   assert.ok(object !== undefined);
-  // Every field is a number, so each is a double on its own boundary and the
-  // object is the size of four of them.
+  // A bool is one byte, a text and a double are eight, and a u256 is four
+  // eight-byte limbs: each starts at the alignment of its own width.
   assert.deepEqual(
-    object.fields.map((field) => [field.name, field.offset]),
+    object.fields.map((field) => [field.name, field.type, field.offset]),
     [
-      ["count", 0],
-      ["name", 8],
-      ["wide", 16],
-      ["ratio", 24],
+      ["flag", "bool", 0],
+      ["name", "text", 8],
+      ["wide", "u256", 16],
+      ["ratio", "f64", 48],
     ],
   );
-  assert.equal(object.size, 32);
+  assert.equal(object.size, 56);
   assert.equal(object.align, 8);
 });
 
