@@ -784,7 +784,13 @@ test("a fill writes every element of the array it names", () => {
           k: "arith",
           type: F64,
           op: "add",
-          left: { k: "element", type: F64, of: { k: "local", type: { kind: "array", of: F64, length: 3 }, name: "a" }, index: { k: "const", type: { kind: "primitive", name: "usize" }, text: "0" } },
+          left: {
+            k: "arith",
+            type: F64,
+            op: "add",
+            left: { k: "element", type: F64, of: { k: "local", type: { kind: "array", of: F64, length: 3 }, name: "a" }, index: { k: "const", type: { kind: "primitive", name: "usize" }, text: "0" } },
+            right: { k: "element", type: F64, of: { k: "local", type: { kind: "array", of: F64, length: 3 }, name: "a" }, index: { k: "const", type: { kind: "primitive", name: "usize" }, text: "1" } },
+          },
           right: { k: "element", type: F64, of: { k: "local", type: { kind: "array", of: F64, length: 3 }, name: "a" }, index: { k: "const", type: { kind: "primitive", name: "usize" }, text: "2" } },
         },
       },
@@ -813,7 +819,7 @@ test("a fill writes every element of the array it names", () => {
   view.setBigUint64(base - 8, 3n, true);
   for (let index = 0; index < 3; index += 1) view.setFloat64(base + index * 8, 0, true);
   const read = instance.exports.r as (a: number) => number;
-  assert.equal(read(base), 5, "every element of the array was written");
+  assert.equal(read(base), 7.5, "every element of the array was written");
 });
 
 test("a power is lowered through the runtime import", () => {
