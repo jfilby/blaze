@@ -686,14 +686,17 @@ test("a body that writes a shared name is left unmarked and stays valid", () => 
   const fn = functionWith(
     countedLoop([
       { k: "set", line: 2, name: "total", op: "+=", value: { k: "const", type: F64, text: "1" } },
+      chain(8),
     ]),
   );
   fn.params = [
     { kind: "value", name: "total", mutable: true, type: F64 },
     { kind: "value", name: "x", mutable: false, type: F64 },
   ];
+  markParallelLoops(fn.entry);
   assert.deepEqual(semanticFunctionProblems(fn), []);
   assert.equal(onlyLoop(fn).parallel, undefined);
+  assert.match(refusalFor(onlyLoop(fn)) ?? "", /writes "total", which every turn of it shares/);
 });
 test("a turn that accumulates into a name it found is marked, and the loop names the accumulator", () => {
   const fn = functionWith(countedLoop([{ k: "set", line: 2, name: "total", op: "+=", value: { k: "const", type: I64, text: "1" } }, chain(8)]));
