@@ -8354,7 +8354,7 @@ static void blaze_command_append(blaze_command* command, char** buffer, size_t* 
 /* The file a command names, searched for in PATH where it is a bare name: the
    child calls execve, which takes no search of its own. */
 static int blaze_command_resolve(const char* name, char* out, size_t room) {
-  if (name == NULL || name[0] == '\\0') return 0;
+  if (name == NULL || name[0] == '\\0') { errno = ENOENT; return 0; }
   if (strchr(name, '/') != NULL) {
     snprintf(out, room, "%s", name);
     return access(out, X_OK) == 0;
@@ -8362,15 +8362,19 @@ static int blaze_command_resolve(const char* name, char* out, size_t room) {
   const char* path = getenv("PATH");
   if (path == NULL) path = "/usr/local/bin:/usr/bin:/bin";
   const char* at = path;
+  int seen_eacces = 0;
   for (;;) {
     const char* colon = strchr(at, ':');
     size_t len = colon == NULL ? strlen(at) : (size_t)(colon - at);
     if (len == 0) snprintf(out, room, "./%s", name);
     else snprintf(out, room, "%.*s/%s", (int)len, at, name);
     if (access(out, X_OK) == 0) return 1;
+    if (errno == EACCES) seen_eacces = 1;
     if (colon == NULL) break;
     at = colon + 1;
   }
+  if (seen_eacces) errno = EACCES;
+  else if (errno == 0) errno = ENOENT;
   return 0;
 }
 
@@ -8486,9 +8490,10 @@ double blaze_rt_command_run(double handle, double timeout_ms) {
   command->status = 0;
   if (command->argc == 0) { command->status = -1; command->errnum = EINVAL; return -1.0; }
   char path[4096];
+  errno = 0;
   if (!blaze_command_resolve(command->args[0], path, sizeof path)) {
     command->status = -1;
-    command->errnum = ENOENT;
+    command->errnum = errno != 0 ? errno : ENOENT;
     return -1.0;
   }
   size_t environment_count = 0;
