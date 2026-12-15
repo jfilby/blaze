@@ -5845,18 +5845,20 @@ test("a set holds references, and asks for the one it was given", async () => {
 
 test("a map is built from entries and walked in the order they were written", async () => {
   const output = await agreesWithNode([
-    "function g(): number {",
+    "function g(): string {",
     "  const m = new Map<string, number>([[`a`, 1], [`b`, 2], [`c`, 3]]);",
-    "  let total = 0;",
-    "  for (const [k, v] of m) total += v;",
-    "  for (const k of m.keys()) total += k.length;",
-    "  for (const v of m.values()) total += v;",
-    "  return total;",
+    "  let walked = ``;",
+    "  for (const [k, v] of m) walked += `${k}${v}`;",
+    "  let byKey = 0;",
+    "  for (const k of m.keys()) byKey = byKey * 10 + m.get(k);",
+    "  let values = ``;",
+    "  for (const v of m.values()) values += v;",
+    "  return `${walked} ${byKey} ${values}`;",
     "}",
     "console.log(g());",
     "",
   ].join("\n"));
-  assert.equal(output.trim(), "15");
+  assert.equal(output.trim(), "a1b2c3 123 123");
 });
 
 test("a set is built from the elements written out", async () => {
