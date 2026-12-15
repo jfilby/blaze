@@ -421,7 +421,7 @@ test("a whole-number buffer is read at the width the host laid it out at", async
   // A `u8` element is one byte, and reading it as a four byte word reads the
   // three elements after it, so the count this returns says which it did.
   await compute(
-    "a: Int32Array, n: number",
+    "a: Uint8Array, n: number",
     ["  let count = 0;", "  for (let i = 0; i < n; i++) { if (a[i] > 2) { count += 1; } }", "  return count;"],
     "run\n3 3\n7 8 9\n",
     "RESULT 3\n",
