@@ -1257,7 +1257,12 @@ class ProgramEmitter {
       let same = true;
       for (let index = 0; index < oldCaptures.length; index += 1) {
         const capture = oldCaptures[index];
-        const name = this.names.read(String(fieldOf(capture, "name")));
+        const written = String(fieldOf(capture, "name"));
+        // An immutable number the program wrote out is captured as the
+        // literal itself rather than as a binding name. It is already the
+        // expression to emit, so escaping it as an undeclared name would turn
+        // `1.5` into an identifier no declaration holds.
+        const name = this.names.declared(written) === null ? written : this.names.read(written);
         if (name !== String(fieldOf(oldCaptures[index], "name"))) same = false;
         captures[captures.length] = { name, type: fieldOf(capture, "type") as SemanticType };
       }

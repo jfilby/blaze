@@ -177,7 +177,7 @@ modelTest("a program publishes to an event stream and keeps the state it shares 
   }
 });
 
-modelTest("the clock of a program is read twice and the two readings are two calls", () => {
+test("the clock of a program is read twice and the two readings are two calls", () => {
   const source = `
 const first = performance.now();
 const second = performance.now();
@@ -201,7 +201,7 @@ console.log(second - first);
   assert.match(written, /double \w+ = blaze_rt_monotonic_ms\(\);/, "each reading is a value of its own");
 });
 
-modelTest("a program that reads the path of a request is compiled with the path of the request", () => {
+test("a program that reads the path of a request is compiled with the path of the request", () => {
   const source = `
 const server = http.createServer((req: any, res: any) => {
 	res.writeHead(200);
@@ -220,7 +220,7 @@ const server = http.createServer((req: any, res: any) => {
   assert.match(written, /blaze_http_req_path/, "the path of the request is read from the request");
 });
 
-modelTest("a handler that shares the state of the program is given it", () => {
+test("a handler that shares the state of the program is given it", () => {
   const source = `
 const state = new Float64Array(4);
 
@@ -243,7 +243,7 @@ const server = http.createServer((req: any, res: any) => {
   assert.match(written, /state/, "the state is the program's own");
 });
 
-modelTest("a number a handler captured is held for it as the number it is", () => {
+test("a number a handler captured is held for it as the number it is", () => {
   // The names a handler captured are held where the handler reads them, and a
   // number used to be held as an address — which is rounded to a whole number
   // on the way: a handler that captured 1.5 was given 1.
