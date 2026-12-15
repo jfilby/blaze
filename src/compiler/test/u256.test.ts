@@ -22,7 +22,7 @@ import { printSemanticFunction } from "../semantics/ir-text.ts";
 import { foldSemanticValue } from "../semantics/optimize-ir.ts";
 import { phaseOf, semanticsOf } from "./phase.ts";
 import { test } from "node:test";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { run } from "../core/process.ts";
@@ -1795,6 +1795,7 @@ test("the machine backend's wide addition is the same answer with and without BM
     ],
   ];
   const answers = new Map<string, string>();
+  const objects = new Map<string, Buffer>();
   for (const [features, tag] of [[[], "plain"], [["bmi2"], "bmi2"]] as const) {
     for (const [left, right] of cases) {
       const object = join(directory, "subject.o");
@@ -1834,6 +1835,14 @@ test("the machine backend's wide addition is the same answer with and without BM
         objectPath: object,
       });
       assert.ok(lowered.textSizeBytes > 0, "the object carries the code");
+      const objectBytes = await readFile(object);
+      objects.set(`${tag}:${left}:${right}`, objectBytes);
+      if (features.length > 0) {
+        const plain = objects.get(`plain:${left}:${right}`) as Buffer;
+        assert.ok(!objectBytes.equals(plain), "the BMI2 target emits different code from the plain target");
+        assert.ok(objectBytes.includes(Buffer.from([0x0f, 0x38, 0xf6])), "the BMI2 object carries the adcx encoding");
+        assert.ok(!plain.includes(Buffer.from([0x0f, 0x38, 0xf6])), "the plain object does not use adcx");
+      }
       await writeFile(
         join(directory, "driver.c"),
         [
