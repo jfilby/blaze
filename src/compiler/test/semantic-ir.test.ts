@@ -919,7 +919,11 @@ test("a short circuit over two texts is a type the text form writes and reads ba
     const files = { "main.ts": 'import { f } from "./lib.ts";\nconsole.log(f(1));\n', "lib.ts": source };
     const phase = phaseOf("typescript", files, "main.ts");
     const printed = printSemanticFunction(semanticsOf(phase).f as SemanticFunction);
-    assert.match(printed, /logical_(?:and|or)\[text\]/, `\`${op}\` over two texts is written as a text`);
+    assert.match(
+      printed,
+      new RegExp(`${op === "&&" ? "logical_and" : "logical_or"}\\[text\\]`),
+      `\`${op}\` over two texts is written as a text`,
+    );
     assert.equal(
       printSemanticFunction(parseSemanticFunction(printed, phase.program)),
       printed,
