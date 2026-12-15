@@ -5772,7 +5772,7 @@ test("an absent key answers zero, which is what the map is asked first to find o
     "  const m = new Map<string, number>();",
     "  m.set(`a`, 7);",
     "  if (m.has(`zz`)) return 100;",
-    "  return m.get(`a`) + (m.has(`a`) ? 10 : 0) + m.size;",
+    "  return m.get(`a`) + (m.has(`a`) ? 10 : 0) + m.size + (m.get(`zz`) ?? 0);",
     "}",
     "console.log(g());",
     "",
