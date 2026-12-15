@@ -433,7 +433,7 @@ function findUp(start: string, marker: string): string {
 function findDataRoot(start: string): string {
   let directory = normalizePath(start);
   for (;;) {
-    if (existsSync(join(directory, "deps")) && existsSync(join(directory, join("src", "compiler", "blaze.toml")))) return directory;
+    if (existsSync(join(directory, "deps")) && existsSync(join(directory, "src/compiler/blaze.toml"))) return directory;
     const parent = dirname(directory);
     if (parent === directory) return "";
     directory = parent;
