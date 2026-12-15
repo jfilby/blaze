@@ -2152,7 +2152,13 @@ class FunctionBody {
       if (!promise) return operand;
       let payload: TypeExpr = expect !== null && String(fieldOfValue(expect, "kind")) === "type" ? fieldOfValue(expect, "type") as TypeExpr : ANY_REF;
       // A use that fixes no type is a use of the value the promise carries,
-      // which the contract of an async function states beside its own.
+      // which the call itself may state: a call through a function value has
+      // no contract to read, and carries the payload beside its result.
+      if (payload.kind === "ref" && payload.of === null && payload.name === undefined) {
+        const awaited = callArgs[0];
+        const carried = awaited === undefined ? undefined : fieldOfValue(awaited, "promise") as TypeExpr | undefined;
+        if (carried !== undefined) payload = carried;
+      }
       if (payload.kind === "ref" && payload.of === null && payload.name === undefined) {
         const awaited = callArgs[0];
         if (awaited !== undefined && awaited.k === "call") {

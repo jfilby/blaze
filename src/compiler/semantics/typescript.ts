@@ -3583,6 +3583,8 @@ interface FunctionType {
   returns: TypeExpr;
   /** The shape the returns name, for the await that unwraps it. */
   shape?: ResolvedType;
+  /** What a promise answer carries, when the function answers a promise. */
+  promise?: TypeExpr;
   /** A rest parameter states the type of trailing arguments, not their count. */
   rest?: true;
 }
@@ -3968,7 +3970,7 @@ class TypeScriptParser {
    * instead. Both the arrow and the function around it read and write the
    * element, and the write is the write the source wrote.
    */
-  private arrowBoxes = new Map<string, { box: string; element: TypeExpr; list: boolean; line: number }>();
+  private arrowBoxes = new Map<string, { box: string; element: TypeExpr; list: boolean; line: number; promise?: TypeExpr }>();
   /**
    * The arrows lifted while the body being read was read, in the order they
    * were lifted.
@@ -4901,6 +4903,10 @@ class TypeScriptParser {
   }
 
   private typeExprOfShape(shape: ResolvedType, name: string | null = null): TypeExpr {
+    // A promise is the handle the runtime holds, not the value it carries.
+    // The payload is read through the contract's `promise`, and an await that
+    // does not know it keeps the handle.
+    if (fieldOf(shape, "promise") !== undefined) return ANY_TYPE;
     switch (shape.kind) {
       case "primitive":
         return { kind: "primitive", name: shape.name };
@@ -14067,7 +14073,7 @@ class TypeScriptParser {
           if (signature !== undefined) {
             const signatureParams = fieldOf(signature, "params") as TypeExpr[];
             const args = this.readCallArguments(signatureParams);
-            const made: Expression = { k: "invoke", callee: target, args, params: signatureParams, returns: signature.returns };
+            const made: Expression = { k: "invoke", callee: target, args, params: signatureParams, returns: signature.returns, ...(fieldOf(signature, "promise") === undefined ? {} : { promise: fieldOf(signature, "promise") as TypeExpr }) };
             // What the value the callee holds answers is the shape its type
             // states, kept beside the call so a call written on the answer —
             // `make()(x)` where `make` returns a function — reads it.
@@ -14090,7 +14096,7 @@ class TypeScriptParser {
             // A rest parameter names the type of every trailing argument, not
             // their count: the invoke is made at the arity the call wrote.
             const writtenParams = fieldOf(heldShape, "rest") === true ? args.map(() => ANY_TYPE) : params;
-            const made: Expression = { k: "invoke", callee: target, args, params: writtenParams, returns };
+            const made: Expression = { k: "invoke", callee: target, args, params: writtenParams, returns, ...(fieldOf(heldShape, "promise") === undefined ? {} : { promise: fieldOf(heldShape, "promise") as TypeExpr }) };
             const answered = this.shapeForRead(heldShape.returns);
             if (answered !== null) this.expressionShapes.set(made, answered);
             replace(made);
@@ -15091,7 +15097,7 @@ class TypeScriptParser {
                 : asserted
                   ? heldParams.slice(0, calledArgs.length)
                   : heldParams;
-            const invoke: Expression = { k: "invoke", callee: target, args: calledArgs, params: calledParams, returns: fieldOf(heldFunction, "returns") as TypeExpr };
+            const invoke: Expression = { k: "invoke", callee: target, args: calledArgs, params: calledParams, returns: fieldOf(heldFunction, "returns") as TypeExpr, ...(fieldOf(heldFunction, "promise") === undefined ? {} : { promise: fieldOf(heldFunction, "promise") as TypeExpr }) };
             const heldShape = fieldOfOptional(heldFunction, "shape") as ResolvedType | undefined;
             if (heldShape !== undefined) {
               const held = this.shapeForRead(heldShape);
@@ -15780,7 +15786,7 @@ class TypeScriptParser {
             const heldParams = fieldOf(held, "params") as TypeExpr[];
             const args = this.readCallArguments(heldParams);
             const calledParams = fieldOf(held, "rest") === true ? args.map(() => ANY_TYPE) : heldParams;
-            const invoke: Expression = { k: "invoke", callee: target, args, params: calledParams, returns: fieldOf(held, "returns") as TypeExpr };
+            const invoke: Expression = { k: "invoke", callee: target, args, params: calledParams, returns: fieldOf(held, "returns") as TypeExpr, ...(fieldOf(held, "promise") === undefined ? {} : { promise: fieldOf(held, "promise") as TypeExpr }) };
             const heldShape = fieldOfOptional(held, "shape") as ResolvedType | undefined;
             if (heldShape !== undefined) {
               const answered = this.shapeForRead(heldShape);
@@ -17107,7 +17113,7 @@ class TypeScriptParser {
     // body that calls a method answers what the method answers, and a field it
     // reads through a parameter answers what the parameter's shape declares.
     // Neither is a name `resultType` alone can type.
-    const returns =
+    let returns =
       stated ??
       inferredResult(
         body,
@@ -17212,7 +17218,17 @@ class TypeScriptParser {
     captures.captures = captures.captures.filter(
       (capture) => !arrowParams.some((param) => param.name === capture) && findDeclaration(body, capture) === null,
     );
-    const binding = this.liftArrow(liftedName, arrowParams, returns, body, captures.captures, line, isAsync);
+    // The body now reads its captured promise through the box, and the box
+    // says the slot is a promise. The arrow answers that handle; the payload
+    // it carries travels beside the contract for the caller's await. A result
+    // type the use stated as `Promise<T>` arrives here as `T`, so the box is
+    // what says the answer is the handle rather than the payload.
+    const promised = this.promisedBoxResult(body);
+    const promise = promised !== null && (stated === null || stated.kind === "ref" || stated.kind === "ptr")
+      ? promised
+      : null;
+    if (promise !== null) returns = { kind: "ref", of: null };
+    const binding = this.liftArrow(liftedName, arrowParams, returns, body, captures.captures, line, isAsync, promise ?? undefined);
     // An arrow a declaration binds calls itself by the name it was written
     // under, and the function it became takes the values it captured in front
     // of its own. The calls were read before the values were known — and a box
@@ -17310,7 +17326,11 @@ class TypeScriptParser {
       // A list has no element that holds a list, so a name that holds one is
       // held in a one-field object instead and both sides write the field.
       const list = type.kind === "slice" || type.kind === "array" || type.kind === "ptr";
-      this.arrowBoxes.set(name, { box, element: type, list, line });
+      // A name written with a promise holds the promise handle, not the value
+      // the promise carries: the box says so, so the arrow that answers the
+      // box answers the handle and a caller's await knows the payload.
+      const promise = this.promiseWritten(body, name);
+      this.arrowBoxes.set(name, { box, element: type, list, line, ...(promise === null ? {} : { promise }) });
       this.valueTypes.set(box, list ? ANY_TYPE : { kind: "slice", of: type });
     }
     for (const name of written) {
@@ -17318,6 +17338,71 @@ class TypeScriptParser {
       if (entry !== undefined) boxStatements(body, name, { name: entry.box, list: (fieldOf(entry, "list") as boolean) }, 0);
     }
     return true;
+  }
+
+  /**
+   * The promise an expression writes, when it writes one: a call of an async
+   * function answers the promise handle, and `pending ?? later()` answers the
+   * arm that is there. The payload is what the promise carries, which is what
+   * the contract keeps beside the handle.
+   */
+  private promiseWritten(body: readonly Statement[], name: string): TypeExpr | null {
+    for (const statement of body) {
+      if (statement.kind === "assign" && statement.target === name) {
+        const promise = this.promiseTypeOfExpression(statement.value);
+        if (promise !== null) return promise;
+      }
+      for (const block of nestedBlocks(statement)) {
+        const found = this.promiseWritten(block, name);
+        if (found !== null) return found;
+      }
+    }
+    return null;
+  }
+
+  /** The payload a promise expression carries, or null where it is no promise. */
+  private promiseTypeOfExpression(value: Expression): TypeExpr | null {
+    switch (value.k) {
+      case "call": {
+        if (this.promiseFunctions.has(value.name)) return this.declaredReturns.get(value.name) ?? ANY_TYPE;
+        const lifted = this.liftedArrows.get(value.name);
+        if (lifted !== undefined && lifted.async === true) return lifted.returns;
+        return null;
+      }
+      case "binary":
+        if (value.op !== "??") return null;
+        return this.promiseTypeOfExpression(value.right) ?? this.promiseTypeOfExpression(value.left);
+      case "ident": {
+        for (const entry of this.arrowBoxes.values()) {
+          if (String(fieldOf(entry, "box")) !== value.name) continue;
+          const promise = fieldOf(entry, "promise") as TypeExpr | undefined;
+          if (promise !== undefined) return promise;
+        }
+        return null;
+      }
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * The payload of the promise a body answers, when the return is the slot of
+   * a box that a promise was written into. The slot's declared type is the
+   * payload; the handle the slot holds is the promise the arrow answers.
+   */
+  private promisedBoxResult(body: readonly Statement[]): TypeExpr | null {
+    const values: Expression[] = [];
+    collectResults(body, values);
+    for (const value of values) {
+      if (value.k !== "index" || value.base.k !== "ident") continue;
+      const box = value.base.name;
+      for (const entry of this.arrowBoxes.values()) {
+        if (String(fieldOf(entry, "box")) !== box) continue;
+        const promise = fieldOf(entry, "promise") as TypeExpr | undefined;
+        if (promise !== undefined) return promise;
+      }
+    }
+    return null;
   }
 
   /**
@@ -17712,6 +17797,7 @@ class TypeScriptParser {
     captures: readonly string[],
     line: number,
     isAsync: boolean,
+    promise?: TypeExpr,
   ): ArrowBinding {
     const pendingCaptures: string[] = [];
     const captureTypes = captures.map((capture) => {
@@ -17736,7 +17822,11 @@ class TypeScriptParser {
     const lifted: TypeScriptFunction = {
       name,
       params: [...captured, ...written],
-      returns,
+      // A plain arrow that answers a promise answers the handle, with the
+      // payload beside it; an async one reads its payload as its returns and
+      // the contract wraps it in the handle itself.
+      returns: promise === undefined ? returns : { kind: "ref", of: null },
+      ...(promise === undefined ? {} : { promise }),
       body,
       line,
       closure: true,
@@ -17774,8 +17864,9 @@ class TypeScriptParser {
       params: written,
       // Calling an async arrow answers the promise handle, not its payload. The
       // lifted body carries the payload beside its contract; the closure entry
-      // and every call through the arrow must hand back the handle itself.
-      returns: isAsync ? { kind: "ref", of: null } : returns,
+      // and every call through the arrow must hand back the handle itself. A
+      // plain arrow that answers a promise is the same handle.
+      returns: isAsync || promise !== undefined ? { kind: "ref", of: null } : returns,
     };
     const restAt = params.findIndex((param) => (fieldOf(param, "rest") as boolean | undefined) === true);
     if (restAt >= 0) binding.rest = restAt;
@@ -19247,20 +19338,22 @@ class TypeScriptParser {
       const declared = baseShape === null ? null : fieldOfType(this.typeTable, baseShape, String(fieldOf(value, "field")));
       const fieldShape = declared === null ? null : declared.type;
       if (fieldShape !== null && fieldShape.kind === "function") {
-        return {
-          params: fieldShape.params.map((param) => this.arrowParameterType(param)),
-          returns: this.typeExprOfShape(fieldShape.returns),
-          shape: fieldShape.returns,
-          ...(fieldOf(fieldShape, "rest") === true ? { rest: true as const } : {}),
-        };
+        return this.functionTypeOfShape(fieldShape);
       }
     }
     const shape = this.shapeOf(value);
     if (shape === null || shape.kind !== "function") return null;
+    return this.functionTypeOfShape(shape);
+  }
+
+  /** The signature a function shape states, with the promise it answers. */
+  private functionTypeOfShape(shape: Extract<ResolvedType, { kind: "function" }>): FunctionType {
+    const promised = fieldOf(shape.returns, "promise") as ResolvedType | undefined;
     return {
       params: shape.params.map((param) => this.arrowParameterType(param)),
-      returns: this.typeExprOfShape(shape.returns),
+      returns: promised === undefined ? this.typeExprOfShape(shape.returns) : ANY_TYPE,
       shape: shape.returns,
+      ...(promised === undefined ? {} : { promise: this.typeExprOfShape(promised) }),
       ...(fieldOf(shape, "rest") === true ? { rest: true as const } : {}),
     };
   }

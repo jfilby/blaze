@@ -175,7 +175,7 @@ export type Expression =
    * carry the types of its parameters: `params[i]` is the type the argument at
    * `i` is handed over as, and `returns` is what the call answers.
    */
-  | { k: "invoke"; callee: Expression; args: Expression[]; params: TypeExpr[]; returns: TypeExpr }
+  | { k: "invoke"; callee: Expression; args: Expression[]; params: TypeExpr[]; returns: TypeExpr; promise?: TypeExpr }
   /**
    * `a.push(x)` and `a.pop()`: a change to the array the name holds.
    *

@@ -20,7 +20,8 @@ import { scratch } from "./scratch.ts";
 import { chatEndpoint, skipWithoutModelKey } from "./model-endpoint.ts";
 import { writeProject } from "./project.ts";
 import { typeScriptFrontend } from "../semantics/typescript.ts";
-import { phaseOf } from "./phase.ts";
+import { printSemanticFunction } from "../semantics/ir-text.ts";
+import { phaseOf, semanticsOf } from "./phase.ts";
 
 const QUIET = () => {};
 const NIM = run("nim", ["--version"], { timeoutMs: 30_000 }).code === 0;
@@ -283,6 +284,38 @@ test("an async arrow is an arrow that answers a promise", () => {
     | undefined;
   assert.ok(lifted !== undefined, "the arrow is lifted into a function");
   assert.equal(lifted.returns?.kind, "ref", "the lifted arrow answers a promise handle");
+});
+
+test("a captured promise keeps its handle and payload through a box", () => {
+  // The closure writes `pending` through the one-element box a captured name
+  // lives in. The box's declared slot is the payload record, but the value it
+  // holds after `??=` is the promise handle. Reading the slot as the record
+  // built a record out of a promise and the build stopped there.
+  const source = [
+    "interface Box { value: number }",
+    "async function later(): Promise<Box> { return { value: 7 }; }",
+    "function make(): () => Promise<Box> {",
+    "  let pending: Promise<Box> | null = null;",
+    "  return () => {",
+    "    pending ??= later();",
+    "    return pending;",
+    "  };",
+    "}",
+    "export async function run(): Promise<number> {",
+    "  const box = await make()();",
+    "  return box.value;",
+    "}",
+    "main();",
+  ].join("\n");
+  const phase = phaseOf("typescript", { "main.ts": source }, "main.ts");
+  const closure = Object.entries(phase.program.files[0]?.functions ?? {}).find(([name]) => name.startsWith("__closure_") && !name.startsWith("__closure_code_"));
+  assert.ok(closure !== undefined, "the arrow is lifted");
+  const contract = closure[1];
+  assert.equal(contract.function.returns, "ref<any>", "the arrow answers the promise handle");
+  assert.equal(contract.promise, "ref<Box__main>", "the payload travels beside the handle");
+  const run = semanticsOf(phase)["run"];
+  assert.ok(run !== undefined, "run is resolved");
+  assert.match(printSemanticFunction(run), /Promise\.await\.value \[arg\[ref<any>\] \[call\[ref<any>\] through/, "the awaited call through the returned closure reads its payload");
 });
 
 test("an async function of a module answers a promise carrying what it returns", () => {

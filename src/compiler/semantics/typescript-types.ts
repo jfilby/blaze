@@ -125,7 +125,7 @@ function expansionsOf(table: TypeTable): ExpansionStore {
  * contract's type: a record is still the opaque reference a contract holds, but
  * the fields it names are what makes the next member of the chain readable.
  */
-export type ResolvedType =
+type ResolvedTypeShape =
   | { kind: "primitive"; name: PrimitiveTypeName }
   | { kind: "text" }
   | { kind: "list"; of: ResolvedType }
@@ -163,6 +163,15 @@ export type ResolvedType =
   /** The absent value of a union, which a value this compiler holds has not. */
   | { kind: "absent" }
   | { kind: "any" };
+
+/**
+ * A type after aliases and generic arguments are read.
+ *
+ * `promise` names what a `Promise<T>` carries. The value itself is the handle
+ * the runtime holds, which the contract spells as an unshaped reference; the
+ * payload travels beside the shape so an await reads it at the type it states.
+ */
+export type ResolvedType = ResolvedTypeShape & { promise?: ResolvedType };
 
 export interface ResolvedField {
   type: ResolvedType;
@@ -1386,6 +1395,10 @@ class TypeText {
       case "ReadonlySet":
         return { kind: "set", of: first };
       case "Promise":
+        // A promise is a handle, and the value the caller's await reads is the
+        // member beside it. Keeping the payload on the shape is what tells the
+        // call that answers one from a call that answers the payload itself.
+        return { ...(first as object), promise: first } as ResolvedType;
       case "Readonly":
       case "Partial":
       case "Required":
