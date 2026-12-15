@@ -1392,9 +1392,8 @@ test("a loop that counts down is written out the same way it counts up", () => {
   });
   const after = printed(fn);
   assert.doesNotMatch(after, /for\[/, `three turns are written out:\n${after}`);
-  assert.match(after, /set total \+= const\[i32\] 3/, `the first turn reads three:\n${after}`);
-  assert.match(after, /set total \+= const\[i32\] 2/, `the second reads two:\n${after}`);
-  assert.match(after, /set total \+= const\[i32\] 1/, `the last reads one:\n${after}`);
+  const turns = [...after.matchAll(/set total \+= const\[i32\] (\d+)/g)].map((one) => one[1]);
+  assert.deepEqual(turns, ["3", "2", "1"], `the turns run three, two, one in order:\n${after}`);
 });
 
 test("a loop whose turn leaves the loop is left as it is written", () => {
