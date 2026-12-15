@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parse } from "../core/toml.ts";
+import { parse as oracleParse } from "../core/toml-node.ts";
 
 test("the escapes a basic string states are the characters TOML names", () => {
   const parsed = parse([
@@ -66,5 +67,66 @@ test("a key is an own key, and the prototype is not a table to write", () => {
   assert.equal(Object.hasOwn(parsed, "constructor"), true);
   assert.equal(parsed["constructor"], 1);
   assert.throws(() => parse("[__proto__]\nx = 1\n"), /__proto__/);
+  assert.throws(() => parse("__proto__.x = 1\n"), /__proto__/);
+  assert.throws(() => parse("__proto__ = 1\n"), /__proto__/);
   assert.equal(({} as Record<string, unknown>)["x"], undefined);
+  const inline = parse("a = { __proto__.x = 1 }\n");
+  const table = inline["a"] as Record<string, unknown>;
+  assert.equal(Object.hasOwn(table, "__proto__"), true);
+  assert.equal((table["__proto__"] as Record<string, unknown>)["x"], 1);
+});
+
+test("a dotted key defines its tables, so a later header cannot redefine one", () => {
+  assert.throws(() => parse("a.b = 1\n[a]\nc = 2\n"), /defined twice/);
+  assert.throws(() => parse("a.b = 1\n[a.b]\nc = 2\n"), /defined twice|not a table/);
+  const parsed = parse("[a]\nb.c = 1\n");
+  assert.throws(() => parse("[a]\nb.c = 1\n[a.b]\nd = 2\n"), /defined twice/);
+  assert.deepEqual(parsed["a"], { b: { c: 1 } });
+});
+
+test("an underscore in a number must sit between two digits", () => {
+  for (const text of ["a = 1__2\n", "a = 1_\n", "a = _1\n", "a = 1_.0\n", "a = 1._0\n", "a = 1e_2\n", "a = 0x_10\n", "a = 0x10_\n"]) {
+    assert.throws(() => parse(text), /underscore/);
+  }
+  assert.equal(parse("a = 1_000\nb = 0xdead_beef\nc = 1.5_0\n")["b"], 0xdeadbeef);
+});
+
+test("the parser agrees with smol-toml across the corpus", () => {
+  const corpus = [
+    'plain = "a\\tb\\nc\\rd"\nquoted = "a\\"b\\\\c"\nshort = "\\u00e9\\u0041"\nlong = "\\U0001f600"\nbackspace = "x\\by\\fz"\n',
+    'a = "\\q"\n',
+    'a = 1\na = 2\n',
+    "[a]\nx = 1\n[a]\ny = 2\n",
+    "[a.b]\nx = 1\n[a]\ny = 2\n",
+    "a.b = 1\n[a]\nc = 2\n",
+    "a.b.c = 1\na.b.d = 2\n",
+    "a = 0x10\nb = 0o10\nc = 0b10\nd = 1_000\n",
+    "a = 1__2\n",
+    "a = 0x_10\n",
+    'a = """\nhello\nworld"""\nb = \'\'\'raw\\ntext\'\'\'\n',
+    "constructor = 1\n",
+    "[__proto__]\nx = 1\n",
+    "__proto__.x = 1\n",
+    "a = { __proto__.x = 1 }\n",
+  ];
+  for (const text of corpus) {
+    let ours: unknown;
+    let theirs: unknown;
+    let oursFailed = false;
+    let theirsFailed = false;
+    try {
+      ours = parse(text);
+    } catch {
+      oursFailed = true;
+    }
+    try {
+      theirs = oracleParse(text);
+    } catch {
+      theirsFailed = true;
+    }
+    assert.equal(oursFailed, theirsFailed, `refusal differs for ${JSON.stringify(text)}`);
+    if (!oursFailed) {
+      assert.deepEqual(JSON.parse(JSON.stringify(ours)), JSON.parse(JSON.stringify(theirs)), `value differs for ${JSON.stringify(text)}`);
+    }
+  }
 });

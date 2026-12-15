@@ -18,8 +18,10 @@ function setFieldOn(value: unknown, key: string, next: unknown): void {
 class TomlReader {
   private readonly text: string;
   private at = 0;
-  /** The tables the source wrote a header for, by their dotted name. */
+  /** The tables the source wrote a header for or a dotted key made. */
   private readonly defined = new Set<string>();
+  /** The dotted name of the table the parser is writing into. */
+  private tablePath: string[] = [];
 
   constructor(text: string) {
     this.text = text;
@@ -36,6 +38,7 @@ class TomlReader {
         continue;
       }
       const parts = this.readKeyPath();
+      for (const part of parts) this.refuseDangerousKey(part);
       this.skip();
       if (this.peek(0) !== "=") this.fail("expected = after a key");
       this.at += 1;
@@ -49,13 +52,17 @@ class TomlReader {
           const made: Record<string, unknown> = {};
           setFieldOn(target, part, made);
           target = made;
-          continue;
+        } else if (typeof held !== "object" || held === null || Array.isArray(held)) {
+          this.fail("a dotted key writes through a value that is not a table");
+        } else {
+          target = held as Record<string, unknown>;
         }
-        if (typeof held !== "object" || held === null || Array.isArray(held)) this.fail("a dotted key writes through a value that is not a table");
-        target = held as Record<string, unknown>;
+        // A table a dotted key makes is defined as a table, so a later header
+        // cannot reopen it as one the source declared.
+        const path = this.tablePath.concat(parts.slice(0, index + 1));
+        this.defined.add(path.join("."));
       }
       const key = parts[parts.length - 1] as string;
-      this.refuseDangerousKey(key);
       if (Object.hasOwn(target, key)) this.fail("a key is written twice");
       setFieldOn(target, key, value);
       this.skip();
@@ -109,6 +116,8 @@ class TomlReader {
         if (list === undefined) {
           list = [];
           setFieldOn(table, part, list);
+        } else if (!Array.isArray(list)) {
+          this.fail("an array table names a value that is not an array");
         }
         const made: Record<string, unknown> = {};
         list[list.length] = made;
@@ -121,8 +130,12 @@ class TomlReader {
         table = made;
         continue;
       }
+      if (typeof held !== "object" || held === null || Array.isArray(held)) {
+        this.fail("a table name writes through a value that is not a table");
+      }
       table = held as Record<string, unknown>;
     }
+    this.tablePath = parts.slice();
     return table;
   }
 
@@ -243,6 +256,28 @@ class TomlReader {
     return value;
   }
 
+  /** Whether `c` is a digit of the radix `base`. */
+  private digitOf(c: string, base: number): boolean {
+    const code = c.charCodeAt(0);
+    if (base === 16) return (code >= 48 && code <= 57) || (code >= 97 && code <= 102) || (code >= 65 && code <= 70);
+    if (base === 8) return code >= 48 && code <= 55;
+    if (base === 2) return code === 48 || code === 49;
+    return code >= 48 && code <= 57;
+  }
+
+  /** An underscore in a number must sit between two digits of the number. */
+  private checkUnderscores(digits: string, base: number): void {
+    if (digits.startsWith("_") || digits.endsWith("_")) this.fail("an underscore in a number must sit between digits");
+    for (let index = 0; index < digits.length; index += 1) {
+      if (digits.charAt(index) !== "_") continue;
+      const before = digits.charAt(index - 1);
+      const after = digits.charAt(index + 1);
+      if (!this.digitOf(before, base) || !this.digitOf(after, base)) {
+        this.fail("an underscore in a number must sit between digits");
+      }
+    }
+  }
+
   private readNumber(): number {
     const prefix = this.text.slice(this.at, this.at + 2);
     if (prefix === "0x" || prefix === "0o" || prefix === "0b") {
@@ -251,14 +286,13 @@ class TomlReader {
       const digitsStart = this.at;
       while (this.at < this.text.length) {
         const c = this.peek(0);
-        const code = c.charCodeAt(0);
-        const hex = (code >= 48 && code <= 57) || (code >= 97 && code <= 102) || (code >= 65 && code <= 70);
-        const digit = base === 16 ? hex : base === 8 ? code >= 48 && code <= 55 : code === 48 || code === 49;
-        if (!digit && c !== "_") break;
+        if (!this.digitOf(c, base) && c !== "_") break;
         this.at += 1;
       }
-      const digits = this.text.slice(digitsStart, this.at).split("_").join("");
-      if (digits === "") this.fail("expected a number after the radix");
+      const raw = this.text.slice(digitsStart, this.at);
+      if (raw === "") this.fail("expected a number after the radix");
+      this.checkUnderscores(raw, base);
+      const digits = raw.split("_").join("");
       const value = Number.parseInt(digits, base);
       if (Number.isNaN(value)) this.fail("expected a number");
       return value;
@@ -270,8 +304,11 @@ class TomlReader {
       else break;
     }
     if (this.at === start) this.fail("expected a value");
-    let text = this.text.slice(start, this.at);
-    text = text.split("_").join("");
+    const raw = this.text.slice(start, this.at);
+    // A decimal sign sits only at the front; everywhere else an underscore
+    // must sit between digits and not beside a sign, point or exponent.
+    this.checkUnderscores(raw, 10);
+    let text = raw.split("_").join("");
     const value = Number(text);
     if (Number.isNaN(value)) this.fail("expected a number");
     return value;
@@ -298,7 +335,10 @@ class TomlReader {
 
   private readInlineTable(): Record<string, unknown> {
     this.at += 1;
-    const out: Record<string, unknown> = {};
+    // An inline table keeps no prototype, so a key named `__proto__` is an
+    // own data key a project can hold rather than a write through the
+    // prototype chain.
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (;;) {
       this.skip();
       if (this.peek(0) === "}") {
@@ -316,7 +356,7 @@ class TomlReader {
         const part = parts[index] as string;
         const held = Object.hasOwn(target, part) ? fieldOf(target, part) : undefined;
         if (held === undefined) {
-          const made: Record<string, unknown> = {};
+          const made: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
           setFieldOn(target, part, made);
           target = made;
           continue;
@@ -325,7 +365,6 @@ class TomlReader {
         target = held as Record<string, unknown>;
       }
       const key = parts[parts.length - 1] as string;
-      this.refuseDangerousKey(key);
       if (Object.hasOwn(target, key)) this.fail("a key is written twice");
       setFieldOn(target, key, value);
       this.skip();
