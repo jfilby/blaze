@@ -534,7 +534,8 @@ test("a review of a function that allocates names no runtime symbol", () => {
 
   const prompt = buildIrReviewPrompt(request);
   assert.ok(prompt.includes(printSemanticFunction(semantics.make)), "the review reads the resolved IR");
-  assert.match(prompt, /allocates objects: yes|allocates/);
+  assert.match(prompt, /^ {2}allocates yes$/m, "the review says the function allocates");
+  assert.doesNotMatch(prompt, /^ {2}allocates no$/m, "the effect is not also stated as absent");
   assert.doesNotMatch(prompt, /blaze_rt_object_new/);
   assert.doesNotMatch(prompt, /blaze_rt_release/);
   assert.doesNotMatch(prompt, /blaze_rt_allocate/);
