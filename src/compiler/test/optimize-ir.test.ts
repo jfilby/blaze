@@ -145,7 +145,9 @@ test("a right shift by nothing keeps the conversion it is as well", () => {
     terminator: { k: "return", value: bin("ushr", { k: "local", type: U32, name: "x" }, constOf("0", U32), U32) },
     statements: [],
   }, U32, [{ kind: "value", name: "x", mutable: false, type: U32 }]);
-  assert.doesNotMatch(printed(same), /ushr\[u32\]/);
+  const optimized = printed(same);
+  assert.doesNotMatch(optimized, /ushr\[u32\]/);
+  assert.match(optimized, /return local\[u32\] x/, `the conversion is kept as the value it is:\n${optimized}`);
 });
 
 test("a binding whose value has an effect is not dropped", () => {
