@@ -4820,7 +4820,7 @@ test("a short-circuited comparison holds at equality", async () => {
   // `===` the wrong way at equality.
   const source = [
     "function classify(n: number): string {",
-    "  if (n === n && n <= 100) return `at most`;",
+    "  if (n === n && n < 100) return `below`;",
     "  if (n === n && n === 100) return `equal`;",
     "  return `above`;",
     "}",
@@ -4830,7 +4830,7 @@ test("a short-circuited comparison holds at equality", async () => {
     "",
   ].join("\n");
   const output = await agreesWithNode(source);
-  assert.equal(output.trim(), "at most\nat most\nabove");
+  assert.equal(output.trim(), "equal\nbelow\nabove");
   // The C backend reads the same IR, so the same program lands on the same
   // text there too.
   const { directory, binary } = await build(source, "c");
