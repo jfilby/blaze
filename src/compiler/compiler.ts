@@ -58,6 +58,7 @@ import { verifyProgram, type ProgramVerification } from "./toolchain/verify-prog
 import type { TestVector } from "./toolchain/verifier.ts";
 import { buildProgramDriver } from "./toolchain/driver.ts";
 import { buildProgramModule, type ModuleFunction } from "./toolchain/ir-wasm.ts";
+import { assertWasmHost } from "./toolchain/wasm.ts";
 import { buildObject as buildMachineObject, machineRefusal, type MachineResult } from "./toolchain/ir-machine.ts";
 import { buildProgramHost } from "./runtime/nim-program.ts";
 import { usesSqliteSource } from "./runtime/sqlite.ts";
@@ -1991,6 +1992,7 @@ export async function runBuild(
     targetForRecord = target;
     toolchainId = String((toolchainForTarget(target) as unknown as Record<string, unknown>)["id"]);
     outputKind = resolveOutputKind((fields["output"] as OutputKind | undefined) ?? (inputFields["output"] as OutputKind | undefined));
+    if (outputKind === "wasm") assertWasmHost();
     runtimeKind = resolveRuntimeKind((fields["runtime"] as RuntimeKind | undefined) ?? (inputFields["runtime"] as RuntimeKind | undefined), outputKind);
     assertRuntimeSupported(target, runtimeKind);
     // HTTP programs need the facil runtime even when the user did not ask for
