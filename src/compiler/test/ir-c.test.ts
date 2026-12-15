@@ -289,9 +289,9 @@ test("the C code sets the status the process leaves with and reads its input", a
   });
   const printed = await lowered(
     fn,
-    (name) => `extern double blaze_rt_exit_code(void); ${name}(); printf("%.17g", blaze_rt_exit_code());`,
+    (name) => `extern double blaze_rt_exit_code(void); double result = ${name}(); printf("%.17g %.17g", result, blaze_rt_exit_code());`,
   );
-  assert.equal(printed, "3");
+  assert.equal(printed, "3 3", "the builtin returns the status it set and the process records it");
 
   const tty = await lowered(
     subject(F64, handsBack({ k: "call", type: F64, call: call("streamIsTTY", [{ k: "const", type: F64, text: "1" }], F64) })),
@@ -302,8 +302,10 @@ test("the C code sets the status the process leaves with and reads its input", a
   const line = await lowered(
     subject(TEXT, handsBack({ k: "call", type: TEXT, call: call("readLine", [], TEXT) })),
     (name) => `printf("[%s]", ${name}());`,
+    "",
+    "hello\n",
   );
-  assert.equal(line, "[]", "the process was given no input");
+  assert.equal(line, "[hello]", "the line the process was given is what readLine answers");
 });
 
 test("the C code asks the host where it runs and who it is", async () => {
@@ -541,7 +543,7 @@ const NUMBERS: SemanticSlot[] = [
  * cannot fold two calls to one into one: the count is what the program did,
  * whatever the C compiler could prove about it.
  */
-async function lowered(fn: SemanticFunction, driver: (name: string) => string, support = ""): Promise<string> {
+async function lowered(fn: SemanticFunction, driver: (name: string) => string, support = "", input = ""): Promise<string> {
   const directory = await scratch("blaze-irc-");
   const source = join(directory, `${fn.symbol}.c`);
   await writeFile(
@@ -577,7 +579,7 @@ async function lowered(fn: SemanticFunction, driver: (name: string) => string, s
     { timeoutMs: 120_000 },
   );
   assert.equal(built.code, 0, `the lowered C must build:\n${built.stderr}`);
-  const ran = run(binary, [], { timeoutMs: 60_000 });
+  const ran = run(binary, [], { input, timeoutMs: 60_000 });
   assert.equal(ran.code, 0, `the lowered C must run:\n${ran.stdout}${ran.stderr}`);
   assert.equal(ran.timedOut, false, "the lowered C must finish before its deadline");
   assert.equal(ran.spawnError, undefined, "the lowered C must start");
