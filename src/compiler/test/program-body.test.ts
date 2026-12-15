@@ -1395,15 +1395,29 @@ test("typeof answers the kind of a value, written out or computed", async () => 
   // A value written out is a kind the text is, so the answer is the text itself.
   // A value the program computes is asked at run time through `JSON.typeof`,
   // which the module frontend lowers and the three backends carry.
-  const body = bodyOf('const kind = typeof 1;\nconsole.log(kind === "number");\n');
-  const declared = body[0] as { kind: string; value?: { k?: string } };
-  assert.equal(declared.kind, "declare");
-  assert.equal(declared.value?.k, "text", "a literal's kind is read where it is written");
-  assert.equal((declared.value as { parts?: { value?: string }[] }).parts?.[0]?.value, "number");
+  for (const [literal, kind] of [
+    ["1", "number"],
+    ["-1", "number"],
+    ['"a"', "string"],
+    ["true", "boolean"],
+    ["1n", "bigint"],
+  ] as const) {
+    const body = bodyOf(`const kind = typeof ${literal};\nconsole.log(kind === "${kind}");\n`);
+    const declared = body[0] as { kind: string; value?: { k?: string; parts?: { value?: string }[] } };
+    assert.equal(declared.kind, "declare");
+    assert.equal(declared.value?.k, "text", `${literal} is a kind read where it is written`);
+    assert.equal(declared.value?.parts?.[0]?.value, kind);
+  }
+  const computedBody = bodyOf("const value = 1 + 1;\nconst kind = typeof value;\n");
+  const computed = computedBody[1] as { value?: { k?: string; function?: string; args?: { name?: string }[] } };
+  assert.equal(computed.value?.k, "call", "a computed value is asked at run time");
+  assert.equal(computed.value?.function, "JSON.typeof");
+  assert.equal(computed.value?.args?.[0]?.name, "value");
   const { directory, binary } = await program(
     [
-      'const answer = `${typeof 1} ${typeof -1} ${typeof "a"} ${typeof true} ${typeof 1n}`;',
-      'console.log(answer, typeof 1 === "number" ? "yes" : "no");',
+      "const value = 1 + 1;",
+      'const answer = `${typeof 1} ${typeof -1} ${typeof "a"} ${typeof true} ${typeof 1n} ${typeof value} ${typeof (1 + 1)}`;',
+      'console.log(answer, typeof value === "number" ? "yes" : "no");',
       "",
     ].join("\n"),
   );
@@ -1412,6 +1426,7 @@ test("typeof answers the kind of a value, written out or computed", async () => 
   assert.equal(expected.code, 0, expected.stderr);
   assert.equal(delivered.code, 0, delivered.stderr);
   assert.equal(delivered.stdout, expected.stdout, "the built program answers the same kinds");
+  assert.equal(delivered.stdout, "number number string boolean bigint number number yes\n");
 });
 
 test("a pattern names the elements of a value", async () => {
