@@ -1444,6 +1444,8 @@ test("a project file may use the provider/model shorthand", async () => {
   await writeProject(join(directory, "input.toml"), { ...INPUT, model: `replay:${REPLAY}` });
   const outcome = await runBuild("input.toml", { cwd: directory, reuse: false }, quiet, "build");
   assert.equal(outcome.build.status, "success");
+  assert.equal(outcome.build.model, `replay:${REPLAY}`, "the shorthand names the model the build records");
+  assert.equal(outcome.build.modelConfig, `replay:${REPLAY}`, "and the configuration it resolved to");
 });
 
 test("an incomplete model selection is reported before any work happens", async () => {
