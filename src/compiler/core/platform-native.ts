@@ -561,15 +561,83 @@ export interface CommandResult {
 
 /** The name Node gives an errno the runtime answers as a number. */
 function errnoName(errnum: number): string {
-  if (errnum === 2) return "ENOENT";
-  if (errnum === 13) return "EACCES";
   if (errnum === 1) return "EPERM";
+  if (errnum === 2) return "ENOENT";
+  if (errnum === 3) return "ESRCH";
+  if (errnum === 4) return "EINTR";
+  if (errnum === 5) return "EIO";
+  if (errnum === 6) return "ENXIO";
+  if (errnum === 7) return "E2BIG";
   if (errnum === 8) return "ENOEXEC";
+  if (errnum === 9) return "EBADF";
+  if (errnum === 10) return "ECHILD";
+  if (errnum === 11) return "EAGAIN";
+  if (errnum === 12) return "ENOMEM";
+  if (errnum === 13) return "EACCES";
+  if (errnum === 14) return "EFAULT";
+  if (errnum === 16) return "EBUSY";
+  if (errnum === 17) return "EEXIST";
+  if (errnum === 18) return "EXDEV";
+  if (errnum === 19) return "ENODEV";
   if (errnum === 20) return "ENOTDIR";
   if (errnum === 21) return "EISDIR";
   if (errnum === 22) return "EINVAL";
+  if (errnum === 23) return "ENFILE";
+  if (errnum === 24) return "EMFILE";
+  if (errnum === 25) return "ENOTTY";
+  if (errnum === 26) return "ETXTBSY";
+  if (errnum === 27) return "EFBIG";
+  if (errnum === 28) return "ENOSPC";
+  if (errnum === 29) return "ESPIPE";
+  if (errnum === 30) return "EROFS";
+  if (errnum === 31) return "EMLINK";
+  if (errnum === 32) return "EPIPE";
+  if (errnum === 33) return "EDOM";
+  if (errnum === 34) return "ERANGE";
+  if (errnum === 35) return "EDEADLK";
+  if (errnum === 36) return "ENAMETOOLONG";
+  if (errnum === 37) return "ENOLCK";
+  if (errnum === 38) return "ENOSYS";
+  if (errnum === 39) return "ENOTEMPTY";
+  if (errnum === 40) return "ELOOP";
+  if (errnum === 42) return "ENOMSG";
+  if (errnum === 43) return "EIDRM";
+  if (errnum === 60) return "ENOSTR";
+  if (errnum === 61) return "ENODATA";
+  if (errnum === 62) return "ETIME";
+  if (errnum === 63) return "ENOSR";
+  if (errnum === 67) return "ENOLINK";
+  if (errnum === 71) return "EPROTO";
+  if (errnum === 72) return "EMULTIHOP";
+  if (errnum === 74) return "EBADMSG";
+  if (errnum === 75) return "EOVERFLOW";
+  if (errnum === 84) return "EILSEQ";
+  if (errnum === 88) return "ENOTSOCK";
+  if (errnum === 89) return "EDESTADDRREQ";
+  if (errnum === 90) return "EMSGSIZE";
+  if (errnum === 91) return "EPROTOTYPE";
+  if (errnum === 92) return "ENOPROTOOPT";
+  if (errnum === 93) return "EPROTONOSUPPORT";
+  if (errnum === 95) return "ENOTSUP";
+  if (errnum === 97) return "EAFNOSUPPORT";
+  if (errnum === 98) return "EADDRINUSE";
+  if (errnum === 99) return "EADDRNOTAVAIL";
+  if (errnum === 100) return "ENETDOWN";
+  if (errnum === 101) return "ENETUNREACH";
+  if (errnum === 102) return "ENETRESET";
+  if (errnum === 103) return "ECONNABORTED";
+  if (errnum === 104) return "ECONNRESET";
   if (errnum === 105) return "ENOBUFS";
+  if (errnum === 106) return "EISCONN";
+  if (errnum === 107) return "ENOTCONN";
   if (errnum === 110) return "ETIMEDOUT";
+  if (errnum === 111) return "ECONNREFUSED";
+  if (errnum === 113) return "EHOSTUNREACH";
+  if (errnum === 114) return "EALREADY";
+  if (errnum === 115) return "EINPROGRESS";
+  if (errnum === 116) return "ESTALE";
+  if (errnum === 122) return "EDQUOT";
+  if (errnum === 125) return "ECANCELED";
   return `E${errnum}`;
 }
 
@@ -591,10 +659,22 @@ function signalName(number: number): string | null {
   if (number === 13) return "SIGPIPE";
   if (number === 14) return "SIGALRM";
   if (number === 15) return "SIGTERM";
+  if (number === 16) return "SIGSTKFLT";
   if (number === 17) return "SIGCHLD";
   if (number === 18) return "SIGCONT";
   if (number === 19) return "SIGSTOP";
   if (number === 20) return "SIGTSTP";
+  if (number === 21) return "SIGTTIN";
+  if (number === 22) return "SIGTTOU";
+  if (number === 23) return "SIGURG";
+  if (number === 24) return "SIGXCPU";
+  if (number === 25) return "SIGXFSZ";
+  if (number === 26) return "SIGVTALRM";
+  if (number === 27) return "SIGPROF";
+  if (number === 28) return "SIGWINCH";
+  if (number === 29) return "SIGIO";
+  if (number === 30) return "SIGPWR";
+  if (number === 31) return "SIGSYS";
   return `SIG${number}`;
 }
 
@@ -790,12 +870,29 @@ export interface ParsedArguments {
   positionals: string[];
 }
 
+/** The declaration of one short option, as its long name. */
+function shortOptionKey(options: Record<string, OptionSpec>, short: string): string | undefined {
+  for (const candidate of Object.keys(options)) {
+    const declared = options[candidate] as unknown as Record<string, unknown> | undefined;
+    const declaredShort = declared === undefined ? undefined : declared["short"];
+    if (declaredShort !== undefined && String(declaredShort) === short) return candidate;
+  }
+  return undefined;
+}
+
+/** Whether a token after a value-taking option would be read as an option. */
+function looksLikeOption(token: string): boolean {
+  return token.startsWith("-") && token !== "-";
+}
+
 /**
  * Node's `parseArgs`, for the options the compiler's command line states.
  *
  * A long option is `--name value`, `--name=value` or, for a flag, `--name`;
- * a short option is `-h`. The first positional and everything after it are the
- * command and its arguments, and `--` ends the options.
+ * a short option is `-h`, a cluster of flags `-vf` or a value option with its
+ * value attached `-ox` or in the next token. The first positional and
+ * everything after it are the command and its arguments, and `--` ends the
+ * options.
  */
 export function parseArgs(
   args: readonly string[],
@@ -820,40 +917,53 @@ export function parseArgs(
       positionals.push(argument);
       continue;
     }
-    const long = argument.startsWith("--");
-    const body = long ? argument.slice(2) : argument.slice(1);
-    const equal = body.indexOf("=");
-    const name = equal < 0 ? body : body.slice(0, equal);
-    const inline = equal < 0 ? undefined : body.slice(equal + 1);
-    let key = name;
-    let spec = options[key];
-    if (spec === undefined && !long) {
-      for (const candidate of Object.keys(options)) {
-        const declared = options[candidate] as unknown as Record<string, unknown> | undefined;
-        const short = declared === undefined ? undefined : declared["short"];
-        if (short !== undefined && String(short) === name) {
-          key = candidate;
-          spec = declared as unknown as OptionSpec;
-          break;
-        }
+    if (argument.startsWith("--")) {
+      const body = argument.slice(2);
+      const equal = body.indexOf("=");
+      const name = equal < 0 ? body : body.slice(0, equal);
+      const inline = equal < 0 ? undefined : body.slice(equal + 1);
+      const spec = Object.hasOwn(options, name) ? options[name] : undefined;
+      if (spec === undefined) throw new Error(`unknown option ${argument}`);
+      if (String((spec as unknown as Record<string, unknown>)["type"]) === "boolean") {
+        if (inline !== undefined) throw new Error(`option ${argument} does not take a value`);
+        values[name] = true;
+        continue;
       }
-    }
-    // A name the command line does not state is a refusal, as Node's parser
-    // refuses it: a mistyped flag read as no flag is a build run with an option
-    // the source did not ask for.
-    if (spec === undefined) throw new Error(`unknown option ${argument}`);
-    if (String((spec as unknown as Record<string, unknown>)["type"]) === "boolean") {
-      if (inline !== undefined) throw new Error(`option ${argument} does not take a value`);
-      values[key] = true;
+      if (inline !== undefined) {
+        values[name] = inline;
+        continue;
+      }
+      if (at >= args.length) throw new Error(`option ${argument} needs a value`);
+      const next = args[at] as string;
+      if (looksLikeOption(next)) throw new Error(`option ${argument} has an ambiguous value`);
+      values[name] = next;
+      at += 1;
       continue;
     }
-    if (inline !== undefined) {
-      values[key] = inline;
-      continue;
+    const body = argument.slice(1);
+    let index = 0;
+    while (index < body.length) {
+      const character = body.charAt(index);
+      const key = shortOptionKey(options, character);
+      if (key === undefined) throw new Error(`unknown option -${character}`);
+      const spec = options[key] as unknown as Record<string, unknown>;
+      if (String(spec["type"]) === "boolean") {
+        values[key] = true;
+        index += 1;
+        continue;
+      }
+      const attached = body.slice(index + 1);
+      if (attached !== "") {
+        values[key] = attached;
+        break;
+      }
+      if (at >= args.length) throw new Error(`option ${argument} needs a value`);
+      const next = args[at] as string;
+      if (looksLikeOption(next)) throw new Error(`option ${argument} has an ambiguous value`);
+      values[key] = next;
+      at += 1;
+      break;
     }
-    if (at >= args.length) throw new Error(`option ${argument} needs a value`);
-    values[key] = args[at] as string;
-    at += 1;
   }
   return { values: values as unknown as Record<string, string | boolean>, positionals };
 }

@@ -13,9 +13,11 @@
  */
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { test } from "node:test";
+import { parseArgs as nodeParseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readdirEntries, stat, statOrNull } from "../core/platform.ts";
@@ -103,4 +105,83 @@ test("a stat of a path that is not there answers the absence", async () => {
   assert.ok(info !== null, "a file that is there is answered");
   assert.ok(info.size > 0, "with the size the caller asks for");
   assert.equal(info.isFile(), true);
+});
+
+test("the native parseArgs agrees with node:util across short clusters and values", () => {
+  const options = {
+    verbose: { type: "boolean" as const, short: "v" },
+    output: { type: "string" as const, short: "o" },
+    force: { type: "boolean" as const, short: "f" },
+    name: { type: "string" as const },
+  };
+  const corpus = [
+    ["-v"],
+    ["-vo", "x"],
+    ["-vox"],
+    ["-ov"],
+    ["-o", "x"],
+    ["-ox"],
+    ["-o=x"],
+    ["--output", "x"],
+    ["--output=x"],
+    ["--output="],
+    ["--output", "-v"],
+    ["-o", "-v"],
+    ["--output", "--force"],
+    ["-vx"],
+    ["-"],
+    ["--", "-v"],
+    ["missing"],
+    ["--unknown"],
+    ["--force=true"],
+    ["-vf"],
+    ["-fv"],
+    ["-vvo", "x"],
+    ["-o"],
+    ["--verbose", "x"],
+    ["x", "-v"],
+    ["-o", "-"],
+    ["--output", "-"],
+    ["--output", "--"],
+    ["-o", "--"],
+    ["-vo"],
+    ["-v", "-o"],
+    ["-vof", "x"],
+    ["-fvo", "x"],
+    ["-oxtra"],
+    ["-o", ""],
+    ["--output", ""],
+    ["-v", "-v"],
+    ["-o", "a", "-o", "b"],
+  ];
+  // The native adapter is outside the Node typecheck, so load it in a child
+  // the same way the compiled compiler would run its own module.
+  const adapter = new URL("../core/platform-native.ts", import.meta.url).href;
+  const script = `
+    const { parseArgs } = await import(${JSON.stringify(adapter)});
+    const input = JSON.parse(process.argv[1]);
+    const results = [];
+    for (const args of input) {
+      try { results.push({ ok: true, value: parseArgs(args, ${JSON.stringify(options)}) }); }
+      catch { results.push({ ok: false }); }
+    }
+    console.log(JSON.stringify(results));
+  `;
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(corpus)], { encoding: "utf8" });
+  const native = JSON.parse(output) as Array<{ ok: boolean; value?: unknown }>;
+  for (let at = 0; at < corpus.length; at += 1) {
+    const args = corpus[at] as string[];
+    const ours = native[at] as { ok: boolean; value?: unknown };
+    let theirs: unknown;
+    let theirsFailed = false;
+    try {
+      theirs = nodeParseArgs({ args, options, allowPositionals: true });
+    } catch {
+      theirsFailed = true;
+    }
+    assert.equal(!ours.ok, theirsFailed, `refusal differs for ${JSON.stringify(args)}`);
+    if (ours.ok) {
+      assert.deepEqual(ours.value, JSON.parse(JSON.stringify(theirs)), `value differs for ${JSON.stringify(args)}`);
+    }
+  }
 });
