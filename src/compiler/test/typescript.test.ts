@@ -3034,17 +3034,18 @@ test("hasOwnProperty reads the names of an object whose values are computed", ()
   // The values are not constants, so the object is a value the program holds.
   // The names are still what the source wrote, and the question about the keys
   // is one the read answers without running anything.
-  typescript.analyze(
-    [
-      "export const KEYS: Record<string, number> = { alpha: compute(), beta: compute() };",
-      "function compute(): number { return 1; }",
-      "export function has(name: string): boolean {",
-      "  return Object.prototype.hasOwnProperty.call(KEYS, name);",
-      "}",
-      "",
-    ].join("\n"),
-    "module.ts",
-  );
+  const source = [
+    "export const KEYS: Record<string, number> = { alpha: compute(), beta: compute() };",
+    "function compute(): number { return 1; }",
+    "export function has(name: string): boolean {",
+    "  return Object.prototype.hasOwnProperty.call(KEYS, name);",
+    "}",
+    'console.log("run");',
+    "",
+  ].join("\n");
+  assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
+  const ir = irOf("typescript", { "main.ts": source }, "main.ts", "has");
+  assert.match(ir, /blaze_rt_dict_has/, "the computed record is asked through its dictionary handle");
 });
 
 test("a conditional of an empty list and a list keeps the one element type", () => {
