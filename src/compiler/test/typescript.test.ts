@@ -2838,10 +2838,16 @@ test("a whole number is written in base two", () => {
     "",
   ].join("\n");
   assert.deepEqual(readTypeScriptModule(body, "main.ts", false).refused, []);
-  assert.deepEqual(
-    readTypeScriptModule("const x = 300n;\nconsole.log(x.toString(2));\n", "main.ts", true).refused,
-    [],
-  );
+  const ir = irOf("typescript", { "main.ts": `${body}\nconsole.log("run");\n` }, "main.ts", "inBinary");
+  assert.match(ir, /return \[to_text@bin local\[u256\] value\]/, "the function writes its wide number in base two");
+
+  const program = "const x = 300n;\nconsole.log(x.toString(2));\n";
+  assert.deepEqual(readTypeScriptModule(program, "main.ts", true).refused, []);
+  const phase = phaseOf("typescript", { "main.ts": program }, "main.ts");
+  const printed = phase.body?.statements.find((statement) => statement.kind === "print");
+  assert.equal(printed?.kind, "print");
+  assert.equal(printed?.values[0]?.k, "fixed");
+  assert.equal(printed?.values[0]?.digits, -2, "the program body keeps radix two");
 });
 
 test("a list is joined with a value, and a loop may await", () => {
