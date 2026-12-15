@@ -1375,6 +1375,8 @@ test("a void callback's concise body runs a value-returning call", () => {
   const [name, fn] = lifted as [string, ReturnType<typeof semanticsOf>[string]];
   const contract = phase.program.files[0].functions[name];
   assert.deepEqual(semanticFunctionProblems(fn, contract), [], "the void arrow returns nothing");
+  const ir = printSemanticFunction(fn);
+  assert.match(ir, /blaze_rt_dict_set_numkey/, "the map update still runs for its effect:\n" + ir);
 });
 
 test("an empty list in an annotated record is built at the union's layout", () => {
