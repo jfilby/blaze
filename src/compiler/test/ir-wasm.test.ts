@@ -378,7 +378,12 @@ test("an element is written at the width it is read at", async () => {
   // A name holds the buffer, and what one of its elements are takes the type
   // out of that. An address counted in the name's own width, and a value
   // stored at it, land one element along of where the next read looks.
-  await compute("a: Int32Array, i: number", ["  a[i] = 7;", "  return a[0];"], "run\n4 0\n1 2 3 4\n", "RESULT 7\n");
+  await compute(
+    "a: Int32Array, i: number",
+    ["  a[i] = 7;", "  return a[0] * 10 + a[1];"],
+    "run\n4 1\n1 2 3 4\n",
+    "RESULT 17\n",
+  );
 });
 
 test("a 64 bit constant is the number it was written as", async () => {
