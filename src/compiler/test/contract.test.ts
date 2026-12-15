@@ -165,6 +165,13 @@ test("unsigned wraparound in a bound is visible instead of silent", () => {
     ...contract,
     ensures: ["result == sum(i = 0..n - 1, a[i] * b[i])"],
   });
+  // At n = 0 the unsigned `n - 1` wraps to a huge bound. The evaluator must
+  // refuse that reduction rather than treat it as an ordinary sum.
+  assert.throws(
+    () => referenceResult(parsed, argumentsFor([], [], 0)),
+    /reduction over .* terms exceeds the limit of 16777216/,
+  );
+  // A count whose bound does not wrap is still the sum it states.
   assert.equal(referenceResult(parsed, argumentsFor([1, 2], [1, 1], 2)), 3);
 });
 
