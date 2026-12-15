@@ -549,14 +549,17 @@ test("a loop bound computed every turn is computed once above the loop", () => {
   // number on every one of them. This is the rewrite the catalogue's
   // `hoist-invariant` cannot make: that one needs a value computed more than
   // once, and this one is computed exactly once per turn.
-  const n: SemanticSlot = { kind: "value", name: "n", mutable: false, type: F64 };
+  const n: SemanticSlot = { kind: "value", name: "n", mutable: false, type: I32 };
   const i: SemanticSlot = { kind: "value", name: "i", mutable: false, type: I32 };
-  const readN: SemanticValue = { k: "local", type: F64, name: "n" };
+  const readN: SemanticValue = { k: "local", type: I32, name: "n" };
   const before = fnOf({
     id: "entry", releases: [], terminator: { k: "return", value: null },
-    statements: [countedLoop(bin("mul", readN, constOf("2"), I32))],
-  }, F64, [n, i]);
-  const after = printed(before);
+    statements: [countedLoop(bin("mul", readN, constOf("2", I32), I32))],
+  }, { kind: "void" }, [n, i]);
+  assert.deepEqual(semanticFunctionProblems(before), [], "the fixture is valid IR");
+  const optimized = optimizeSemanticFunction(before);
+  assert.deepEqual(semanticFunctionProblems(optimized), [], "the hoisted bound is still valid IR");
+  const after = printSemanticFunction(optimized);
   // The bound is bound above the loop and the loop reads the name. What it is
   // bound to is whatever the fold left behind: `n * 2` became `n << 1` on the
   // way, and the hoist moved that, which is the order the two run in.
@@ -591,13 +594,17 @@ test("a loop body that computes the same thing every turn computes it once", () 
   const i: SemanticSlot = { kind: "value", name: "i", mutable: false, type: I32 };
   const sum: SemanticSlot = { kind: "value", name: "sum", mutable: true, type: F64 };
   const readN: SemanticValue = { k: "local", type: F64, name: "n" };
-  const loop = countedLoop({ k: "local", type: I32, name: "n" });
+  const loop = countedLoop(constOf("4", I32));
   const body = loop.k === "loop" ? loop.loop.body : { id: "b2", releases: [], statements: [], terminator: { k: "jump" as const, target: "b1", releases: [] } };
   body.statements = [
     { k: "set", name: "sum", op: "+=", value: bin("mul", readN, constOf("2")), line: 3 },
     { k: "set", name: "sum", op: "+=", value: bin("mul", readN, constOf("2")), line: 4 },
   ];
-  const after = printed(fnOf({ id: "entry", releases: [], terminator: { k: "return", value: null }, statements: [loop] }, F64, [n, i, sum]));
+  const before = fnOf({ id: "entry", releases: [], terminator: { k: "return", value: { k: "local", type: F64, name: "sum" } }, statements: [loop] }, F64, [n, i, sum]);
+  assert.deepEqual(semanticFunctionProblems(before), [], "the fixture is valid IR");
+  const optimized = optimizeSemanticFunction(before);
+  assert.deepEqual(semanticFunctionProblems(optimized), [], "the hoisted value is still valid IR");
+  const after = printSemanticFunction(optimized);
   assert.match(after, /let value\[f64\] invariant\d+ immutable = \[mul\[f64\] local\[f64\] n const\[f64\] 2\]/);
   // The loop body reads the name rather than computing the product twice.
   const inside = after.slice(after.indexOf("for["));
