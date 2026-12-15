@@ -52,8 +52,13 @@ test("the three declarations state the one record and the one numbers", () => {
     assert.match(wasm, new RegExp(`HANDLE_${name.toUpperCase()} = ${number}`));
   }
   for (const name of Object.keys(EXTERNAL_KINDS)) {
-    assert.match(c, new RegExp(`BLAZE_EXTERNAL_${name.toUpperCase()} = `));
-    assert.match(nim, new RegExp(`^  BlazeExternal${name.slice(0, 1).toUpperCase()}${name.slice(1)} = `, "m"));
+    const number = String((EXTERNAL_KINDS as Record<string, number>)[name]);
+    assert.match(c, new RegExp(`BLAZE_EXTERNAL_${name.toUpperCase()} = ${number},?`), `${name} keeps its C number`);
+    assert.match(
+      nim,
+      new RegExp(`^  BlazeExternal${name.slice(0, 1).toUpperCase()}${name.slice(1)} = ${number},?$`, "m"),
+      `${name} keeps its Nim number`,
+    );
   }
 
   assert.equal(VALUE_LAYOUT.bytes, 16);
