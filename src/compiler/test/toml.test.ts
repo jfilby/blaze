@@ -11,6 +11,28 @@ import { test } from "node:test";
 import { parse } from "../core/toml.ts";
 import { parse as oracleParse } from "../core/toml-node.ts";
 
+/**
+ * The parsed value with the prototype of every table removed, so a table the
+ * parser made without a prototype and one the oracle made with the object
+ * prototype compare equal. Numbers are left as they are: NaN, the infinities
+ * and negative zero are values TOML states, and a JSON round trip would lose
+ * each of them.
+ */
+function plain(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(plain);
+  if (value === null || typeof value !== "object") return value;
+  const table: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(table, key, {
+      value: plain((value as Record<string, unknown>)[key]),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return table;
+}
+
 test("the escapes a basic string states are the characters TOML names", () => {
   const parsed = parse([
     'plain = "a\\tb\\nc\\rd"',
@@ -69,11 +91,12 @@ test("a key is an own key, and the prototype is not a table to write", () => {
   assert.throws(() => parse("[__proto__]\nx = 1\n"), /__proto__/);
   assert.throws(() => parse("__proto__.x = 1\n"), /__proto__/);
   assert.throws(() => parse("__proto__ = 1\n"), /__proto__/);
-  assert.equal(({} as Record<string, unknown>)["x"], undefined);
   const inline = parse("a = { __proto__.x = 1 }\n");
   const table = inline["a"] as Record<string, unknown>;
+  assert.equal(Object.getPrototypeOf(table), null, "an inline table keeps no prototype chain");
   assert.equal(Object.hasOwn(table, "__proto__"), true);
   assert.equal((table["__proto__"] as Record<string, unknown>)["x"], 1);
+  assert.equal(({} as Record<string, unknown>)["x"], undefined, "the inline key wrote no prototype");
 });
 
 test("a dotted key defines its tables, so a later header cannot redefine one", () => {
@@ -114,7 +137,9 @@ test("the parser agrees with smol-toml across the corpus", () => {
     "a = .5\n",
     "a = 1e1_0\n",
     "a = inf\n",
+    "a = -inf\n",
     "a = -nan\n",
+    "a = -0.0\n",
     "a = 1 b = 2\n",
     "[a] b = 2\n",
     "[[a]] b = 2\n",
@@ -139,7 +164,7 @@ test("the parser agrees with smol-toml across the corpus", () => {
     }
     assert.equal(oursFailed, theirsFailed, `refusal differs for ${JSON.stringify(text)}`);
     if (!oursFailed) {
-      assert.deepEqual(JSON.parse(JSON.stringify(ours)), JSON.parse(JSON.stringify(theirs)), `value differs for ${JSON.stringify(text)}`);
+      assert.deepEqual(plain(ours), plain(theirs), `value differs for ${JSON.stringify(text)}`);
     }
   }
 });
