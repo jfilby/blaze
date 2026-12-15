@@ -508,7 +508,13 @@ test("a reference is tested for nothing against a zero of its own width", () => 
           k: "arith",
           type: F64,
           op: "add",
-          left: { k: "local", type: F64, name: "absent" },
+          left: {
+            k: "arith",
+            type: F64,
+            op: "mul",
+            left: { k: "local", type: F64, name: "absent" },
+            right: { k: "const", type: F64, text: "2" },
+          },
           right: { k: "local", type: F64, name: "present" },
         },
       },
@@ -528,8 +534,8 @@ test("a reference is tested for nothing against a zero of its own width", () => 
   const memory = new engine.Memory({ initial: 1 });
   const instance = new engine.Instance(new engine.Module(moduleBytes(fn, contract)), { env: { memory, pow: Math.pow } });
   const read = instance.exports.r as (p: number) => number;
-  assert.equal(read(0), 1, "nothing is nothing, and an offset is not");
-  assert.equal(read(64), 1, "an offset beside a buffer is not nothing either");
+  assert.equal(read(0), 2, "null is absent and not present");
+  assert.equal(read(64), 1, "an offset beside a buffer is not nothing and is present");
 });
 
 test("a field is stored at the width its type is read at", () => {
