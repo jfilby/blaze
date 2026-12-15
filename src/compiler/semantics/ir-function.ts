@@ -1159,13 +1159,21 @@ class FunctionBody {
       return;
     }
     const value = this.typed(init, annotation, line);
-    const slot = this.slot(declaredName, value, annotation, line, declaredType);
+    // A cast of a list of named records through `fieldOf` cannot move the
+    // layout its elements were allocated with. The field read keeps that
+    // declared element layout, so a name declared at the cast's structural
+    // shape keeps the layout the value actually carries.
+    const keepsElements = declaredType !== null && init.k === "call" &&
+      (String(fieldOfValue(init, "name")) === "fieldOf" || String(fieldOfValue(init, "name")).endsWith("__fieldOf")) &&
+      this.namedElementListChanged(fieldOfValue(value, "value") as SemanticValue, declaredType);
+    const annotationUsed = keepsElements ? null : annotation;
+    const slot = this.slot(declaredName, value, annotationUsed, line, keepsElements ? null : declaredType);
     let writtenValue = fieldOfValue(value, "value") as SemanticValue;
     // A declaration reads its initializer at the annotation's type. The value
     // may be an element, choice, coalesce or field rather than a call or name;
     // all of them can still carry the runtime's dynamic handle.
-    if (declaredType !== null) writtenValue = this.readAs(writtenValue, declaredType);
-    this.bind(declaredName, { name: declaredName, inferred: bound(fieldOfValue(value, "inferred") as Inferred, annotation), slot });
+    if (declaredType !== null && !keepsElements) writtenValue = this.readAs(writtenValue, declaredType);
+    this.bind(declaredName, { name: declaredName, inferred: bound(fieldOfValue(value, "inferred") as Inferred, annotationUsed), slot });
     if (init.k === "member") {
       const base = fieldOfValue(init, "base") as Expression;
       if (base.k === "ident" && declaredName.slice(0, 8) === "__switch") {
@@ -2101,7 +2109,19 @@ class FunctionBody {
         if (expect !== null && !holds(declaredType, expect)) {
           const name: SemanticValue = { k: "text", type: TEXT, parts: [{ k: "text", text: field as string }] };
           const read = fieldOfValue(this.runtimeCall("blaze_rt_object_get_from_handle", [object, name], ANY_REF), "value") as SemanticValue;
-          return { value: this.readAs(read, this.typeOf(expect, line)), inferred: expect };
+          const maybeDeclared = parseType(declaredType);
+          const maybeExpected = this.typeOf(expect, line);
+          // A cast of a list of named records cannot change the layout each
+          // element was allocated with. Read the field at the list's declared
+          // element layout, so a field read of an element resolves against the
+          // layout that wrote the element rather than the cast's field shape.
+          if ((maybeDeclared.kind === "slice" || maybeDeclared.kind === "array") &&
+              (maybeExpected.kind === "slice" || maybeExpected.kind === "array") &&
+              maybeDeclared.of.kind === "ref" && maybeDeclared.of.name !== undefined &&
+              maybeExpected.of.kind === "ref" && maybeExpected.of.name !== undefined) {
+            return { value: this.readAs(read, maybeDeclared), inferred: asType(maybeDeclared) };
+          }
+          return { value: this.readAs(read, maybeExpected), inferred: asType(maybeExpected) };
         }
         const type = parseType(declaredType);
         const read: SemanticValue = { k: "loadField", type, object, layout: named as string, field: field as string };
@@ -3658,6 +3678,26 @@ class FunctionBody {
    */
   private decide(expression: Expression, line: number): Typed {
     return this.typed(expression, null, line);
+  }
+
+  /**
+   * Whether a value is a list of one named record and the declaration names a
+   * list of another named record. The elements keep the layout that wrote
+   * them; the cast names a structural shape, not the fields they hold.
+   */
+  private namedElementListChanged(value: SemanticValue, declared: TypeExpr): boolean {
+    const actual = fieldOfValue(value, "type") as SemanticType;
+    const element = (type: SemanticType | TypeExpr): SemanticType | null =>
+      type.kind === "slice" || type.kind === "array"
+        ? fieldOfValue(type, "of") as SemanticType
+        : null;
+    const actualElement = element(actual);
+    const declaredElement = element(declared);
+    if (actualElement === null || declaredElement === null) return false;
+    if (actualElement.kind !== "ref" || declaredElement.kind !== "ref") return false;
+    const actualName = fieldOfValue(actualElement, "name") as string | undefined;
+    const declaredName = fieldOfValue(declaredElement, "name") as string | undefined;
+    return actualName !== undefined && declaredName !== undefined && actualName !== declaredName;
   }
 
   /** A typed value read at the representation its use requires. */

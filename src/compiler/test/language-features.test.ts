@@ -697,6 +697,36 @@ test("a dynamic array of records is read as the records it holds", async () => {
   }
 });
 
+test("a list cast to a structural record shape reads the fields the elements were written with", async () => {
+  // The params list holds records whose `type` is the dynamic text-or-null
+  // value. A cast of the list to `{ name: string; type: string }[]` describes
+  // the elements structurally; it does not move the dynamic field to the text
+  // offset of the cast layout. Reading the elements through the layout that
+  // wrote them converts the dynamic field to text.
+  const source = [
+    "interface Param { name: string; type: string | null; default?: any }",
+    "interface Statement { kind: string; params: Param[] }",
+    "function fieldOf(value: unknown, key: string): any { return (value as Record<string, unknown>)[key]; }",
+    "function make(name: string, type: string | null): Param { return { name, type }; }",
+    'function makeStatement(): Statement { return { kind: "function", params: [make("x", "number"), make("y", null)] }; }',
+    "function scan(statement: Statement): number {",
+    "  let count = 0;",
+    '  for (const param of fieldOf(statement, "params") as readonly { readonly name: string; readonly type: string }[]) {',
+    '    const paramName = String(fieldOf(param, "name"));',
+    '    if (String(fieldOf(param, "type")) === "number") count += 1;',
+    '    if (paramName === "x") count += 10;',
+    "  }",
+    "  return count;",
+    "}",
+    "console.log(scan(makeStatement()));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend, false);
+    assert.equal(output.trim(), "11", `the ${backend} backend reads the element layout it was written with`);
+  }
+});
+
 test("a walk visits an element its body appends", async () => {
   // A for-of reads the list's length on every turn, so the element a body
   // appends is visited. The length held above the loop walked three elements
