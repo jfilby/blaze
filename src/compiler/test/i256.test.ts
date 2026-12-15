@@ -108,8 +108,14 @@ int main(int argc, char** argv) {
   blaze_rt_i256_from_i64(&out, -42);
   printf("widened %lld\\n", (long long)blaze_rt_i256_to_i64(&out));
 
-  blaze_i256 parsed = read_i256("000000000000000000000000000000000000000000000000000000000000002a");
-  blaze_rt_i256_format(&parsed, 10, text, sizeof text); printf("parsed %s\\n", text);
+  blaze_i256 parsed;
+  const char* decimal = "-123456789012345678901234567890";
+  const int parsedOk = blaze_rt_i256_parse(&parsed, decimal, strlen(decimal));
+  blaze_rt_i256_format(&parsed, 10, text, sizeof text);
+  printf("parsed %d %s\\n", parsedOk, text);
+  const char* overflow = "115792089237316195423570985008687907853269984665640564039457584007913129639936";
+  printf("parsedOverflow %d\\n", blaze_rt_i256_parse(&parsed, overflow, strlen(overflow)));
+  printf("parsedInvalid %d\\n", blaze_rt_i256_parse(&parsed, "12x", 3));
   return 0;
 }
 `;
@@ -330,8 +336,11 @@ test("the signed kernel answers the same arithmetic the language's bigints do", 
   // Widening sign-extends and narrowing keeps the low limb read as signed.
   const widened = await ask(binary, 0n, 0n);
   assert.equal(widened.get("widened"), "-42");
-  // A value parsed from decimal digits is the number it names.
+  // A value parsed from decimal digits is the number it names, and text that
+  // is not a decimal value or does not fit is refused rather than truncated.
   const parsed = await ask(binary, 0n, 0n);
-  assert.equal(parsed.get("parsed"), "42");
+  assert.equal(parsed.get("parsed"), "1 -123456789012345678901234567890");
+  assert.equal(parsed.get("parsedOverflow"), "0", "a decimal above 256 bits is refused");
+  assert.equal(parsed.get("parsedInvalid"), "0", "a non-digit character is refused");
   assert.ok(checked > 20_000, `expected the boundary set to be exercised, checked ${checked}`);
 });
