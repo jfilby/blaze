@@ -270,8 +270,43 @@ test("a program reads a map from a list, a spread and a pair callback", () => {
   const body = bodyOf(
     "const pairs = [[1, 2], [3, 4]];\nconst byName = new Map(pairs);\nconst all = [...pairs, [5, 6]];\nconst firsts = pairs.map(([left, right]) => left);\n",
   );
-  assert.equal(body.length, 4);
-  assert.deepEqual(body.map((statement) => statement.kind), ["declare", "declare", "declare", "declare"]);
+  assert.deepEqual(
+    body.map((statement) => `${statement.kind}:${(statement as { name?: string }).name ?? ""}`),
+    ["declare:pairs", "declare:byName", "declare:all", "declare:firsts"],
+  );
+  const [pairs, byName, all, firsts] = body as {
+    name: string;
+    value: Record<string, any>;
+  }[];
+  assert.equal(pairs?.value.k, "buffer", "the pair table is a list of pairs");
+  assert.equal(pairs?.value.element, "f64");
+  assert.equal(pairs?.value.values.length, 2);
+  assert.equal(byName?.value.k, "collection");
+  assert.equal(byName?.value.collection, "map");
+  assert.deepEqual(byName?.value.source, { k: "name", name: "pairs" }, "the map keeps its source list");
+  assert.equal(all?.value.k, "concat");
+  assert.equal(all?.value.parts[0]?.k, "spread");
+  assert.deepEqual(all?.value.parts[0]?.of, { k: "name", name: "pairs" });
+  assert.equal(all?.value.parts[1]?.k, "buffer");
+  assert.deepEqual(all?.value.parts[1]?.values.map((value: { text: string }) => value.text), ["5", "6"]);
+  assert.equal(firsts?.value.k, "call");
+  assert.equal(firsts?.value.function, "pairs.map");
+  const arrow = firsts?.value.args[1];
+  assert.equal(arrow?.k, "arrow");
+  assert.equal(arrow?.params.length, 1);
+  assert.deepEqual(
+    arrow?.body.slice(0, 2).map((statement: { kind: string; name: string; value: { k: string; field: string } }) => [
+      statement.kind,
+      statement.name,
+      statement.value.k,
+      statement.value.field,
+    ]),
+    [
+      ["declare", "left", "field", "first"],
+      ["declare", "right", "field", "second"],
+    ],
+  );
+  assert.deepEqual(arrow?.body[2], { kind: "result", value: { k: "name", name: "left" }, line: 4 });
 });
 
 test("a for-of names the pair fields of an entry", () => {
