@@ -4707,6 +4707,12 @@ test("an assignment reads its value at the shape the name was declared with", ()
   assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
   const ir = irOf("typescript", { "main.ts": `${source}\nconsole.log("run");\n` }, "main.ts", "f");
   assert.match(ir, /set v = \[new_object\[ref<Object1>\] Object1 k \[text "call"\]/, "the assigned value is the record the name was declared as");
+  assert.match(
+    ir,
+    /args \[arrayConcat\[\[ref<P__main>; 0\]\] \[buffer\[\[ref<P__main>; 0\]\] element\[ref<P__main>\] 0 \]/,
+    "the empty args list is built at the recursive P element type",
+  );
+  assert.doesNotMatch(ir, /args .*element\[any\]/, "the args list has no untyped element");
 });
 
 test("a for-of walks a constant the file wrote, keeping the record its elements are", () => {
