@@ -152,11 +152,16 @@ int main(int argc, char** argv) {
   printf("lessSelf %d\\n", blaze_rt_u256_less(&left, &left));
   printf("equal %d\\n", blaze_rt_u256_equal(&left, &right));
 
-  unsigned char text[80];
+  unsigned char text[300];
   blaze_rt_u256_format(&left, 10, text, sizeof text); printf("decimal %s\\n", text);
   blaze_rt_u256_format(&left, 16, text, sizeof text); printf("hex %s\\n", text);
   printf("octal %d\\n", (int)blaze_rt_u256_format(&left, 8, text, sizeof text));
   printf("octalText %s\\n", text);
+  for (unsigned base = 2; base <= 16; base += 1) {
+    const size_t written = blaze_rt_u256_format(&left, base, text, sizeof text);
+    printf("base%uLen %zu\\n", base, written);
+    printf("base%uText %s\\n", base, text);
+  }
   printf("badBase %d\\n", (int)blaze_rt_u256_format(&left, 17, text, sizeof text));
 
   blaze_rt_u256_from_u64(&out, 0x0123456789abcdefULL);
@@ -258,6 +263,11 @@ test("the wide kernel answers the same arithmetic the language's bigints do", as
   const one = await ask(binary, 255n, 0n);
   assert.equal(one.get("octal"), "3");
   assert.equal(one.get("octalText"), "377");
+  for (let base = 2; base <= 16; base += 1) {
+    const expected = (255n).toString(base);
+    assert.equal(one.get(`base${base}Len`), String(expected.length), `the length in base ${base}`);
+    assert.equal(one.get(`base${base}Text`), expected, `255 in base ${base}`);
+  }
   assert.equal(one.get("badBase"), "0");
   // Widening zero-extends and narrowing keeps the low limb.
   assert.equal(one.get("widened"), "81985529216486895");
