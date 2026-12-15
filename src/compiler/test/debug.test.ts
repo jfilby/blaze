@@ -382,6 +382,7 @@ test("a build compiles and verifies candidates alongside each other, and still t
   const events: string[] = [];
   const gates = [0, 1].map(() => Promise.withResolvers<void>());
   let measuring = 0;
+  let peakMeasuring = 0;
   let shared = 0;
   let peakShared = 0;
 
@@ -396,6 +397,7 @@ test("a build compiles and verifies candidates alongside each other, and still t
     });
     return await machines.measure(async () => {
       measuring += 1;
+      peakMeasuring = Math.max(peakMeasuring, measuring);
       events.push(`measure ${name}`);
       // The machine is what a measurement is supposed to have to itself, so
       // anything on it here is a build measuring while something else was.
@@ -415,6 +417,7 @@ test("a build compiles and verifies candidates alongside each other, and still t
 
   const names = await built;
   assert.equal(peakShared, 2, "the builds of two candidates overlap");
+  assert.equal(peakMeasuring, 1, "measurements never run alongside one another");
   assert.equal(measuring, 0, "both measurements finished");
   assert.deepEqual(names, ["first", "second"], "a candidate is measured and answered with in its own order");
 });
