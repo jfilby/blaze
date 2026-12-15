@@ -482,18 +482,35 @@ test("a loop whose body calls anything is not marked", () => {
 });
 
 test("a loop whose body computes a value that calls is not marked", () => {
+  const g: SemanticValue = {
+    k: "call",
+    type: F64,
+    call: {
+      callee: "g",
+      signature: { name: "g", symbol: "blaze_g", params: [], returns: "f64" },
+      args: [],
+      argTypes: [],
+      returns: F64,
+      effects: [],
+      ownership: "none",
+      retain: false,
+      builtin: false,
+    },
+  };
   const fn = functionWith(
     countedLoop([
       {
         k: "let",
         line: 2,
-        slot: { kind: "value", name: "length", mutable: false, type: USIZE },
-        value: { k: "length", type: USIZE, of: { k: "local", type: { kind: "array", of: F64, length: 4 }, name: "values" } },
+        slot: { kind: "value", name: "sum", mutable: false, type: F64 },
+        value: { k: "arith", type: F64, op: "add", left: g, right: { k: "const", type: F64, text: "1" } },
       },
+      chain(8),
     ]),
   );
   markParallelLoops(fn.entry);
   assert.equal(onlyLoop(fn).parallel, undefined);
+  assert.match(refusalFor(onlyLoop(fn), new Map()) ?? "", /calls g, whose body this build does not hold/);
 });
 
 test("a while loop is refused because one turn decides whether the next runs", () => {
