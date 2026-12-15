@@ -65,9 +65,6 @@ async function projectAnswering(
 /** A review that finds nothing to change, which is what most rounds answer. */
 const SOUND = "verdict: sound\nreason: the body computes what the contract states, and no rule applies to it";
 
-/** A review that fixes something, so a build has a proposal to apply. */
-const HOISTED = "verdict: repaired\nreason: the bound is read on every iteration\nproposal: hoist-invariant b1";
-
 test("a model that has not answered is waited for, not given up on", async (t) => {
   const { directory, received } = await projectWaitingOn(t, { maxCandidates: 1, maxAttempts: 1 });
 
