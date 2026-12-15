@@ -875,7 +875,7 @@ test("a short-circuit operator does not run the arm the source never reaches", (
   const library = [
     "export function r(a: Float64Array, n: number): number {",
     "  let count = 0;",
-    "  for (let i = 0; i < n; i++) { if (i < n && a[i] > 0) { count += 1; } }",
+    "  if (n > 0 && a[n > 0 ? 0 : 100000] > 0) { count += 1; }",
     "  return count;",
     "}",
   ].join("\n");
@@ -888,14 +888,11 @@ test("a short-circuit operator does not run the arm the source never reaches", (
     env: { memory, pow: Math.pow },
   });
   const view = new DataView(memory.buffer);
-  view.setBigUint64(1024, 0n, true);
-  for (let address = 1032; address < 1024 + 512; address += 8) view.setFloat64(address, 100, true);
-  const read = instance.exports[contract.function.name] as (offset: number, count: number) => number;
-  assert.equal(read(1032, 0), 0, "an empty buffer is read as an empty buffer, not as the memory past it");
-  view.setBigUint64(1024, 2n, true);
+  view.setBigUint64(1024, 1n, true);
   view.setFloat64(1032, 5, true);
-  view.setFloat64(1040, -1, true);
-  assert.equal(read(1032, 2), 1, "the right arm runs only for the elements the left arm lets it");
+  const read = instance.exports[contract.function.name] as (offset: number, count: number) => number;
+  assert.equal(read(1032, 0), 0, "a false left arm skips the trapping right arm");
+  assert.equal(read(1032, 1), 1, "a true left arm evaluates the right arm and takes the branch");
 });
 
 test("a clamp is the two instructions the module has for it", async () => {
