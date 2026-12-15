@@ -14,7 +14,7 @@ import { createJsonStore, hashText, serializeJson, storeResolve, storeRead, stor
 import { readIncremental } from "../incremental.ts";
 import { run, GENERATED_HEAP_BYTES } from "../core/process.ts";
 import { probeFault } from "../codegen.ts";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FunctionContract, TestConfig } from "../core/types.ts";
 import { body, dotProductBody } from "./definition.ts";
@@ -202,7 +202,7 @@ test("the bench request reuses the run protocol with a mode header", () => {
   const parsed = parseContract(CONTRACT);
   const [vector] = planTestVectors(parsed, { ...CONFIG, randomCases: 0 });
   const request = encodeBenchRequest(CONTRACT, vector, 500);
-  assert.ok(request.startsWith("bench 500\n"));
+  assert.equal(request, encodeRunRequest(CONTRACT, [vector]).replace(/^run\n/, "bench 500\n"));
 });
 
 /** A contract that sums bytes, which is where a reduction is held too narrowly. */
@@ -303,9 +303,16 @@ test("the store round trips values and leaves no temporary files", async () => {
 
   await storeWriteText(store, "projects/dot-product/output/function.s", "\t.globl f\n");
   assert.equal(await storeReadText(store, "projects/dot-product/output/function.s"), "\t.globl f\n");
+  const entries = await readdir(storeResolve(store, "projects/dot-product"), { recursive: true });
+  assert.deepEqual(
+    entries.map(String).filter((entry) => entry.endsWith(".tmp")),
+    [],
+    "the store leaves no temporary files behind",
+  );
 
-  await storeRemove(store, "projects/dot-project");
-  assert.equal(await storeExists(store, "projects/dot-product/build.json"), true);
+  await storeRemove(store, "projects/dot-product/build.json");
+  assert.equal(await storeExists(store, "projects/dot-product/build.json"), false, "the removed file is gone");
+  assert.equal(await storeExists(store, "projects/dot-product/output/function.s"), true, "a sibling file is kept");
 });
 
 test("a record that is present but unreadable is a fault, not a record that is not there", async (t) => {
