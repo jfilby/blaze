@@ -116,6 +116,8 @@ test("the parser agrees with smol-toml across the corpus", () => {
     "a = inf\n",
     "a = -nan\n",
     "a = 1 b = 2\n",
+    "[a] b = 2\n",
+    "[[a]] b = 2\n",
     "a = { b = 1 }\n[a]\nc = 2\n",
     "a = { b = 1 }\n[a.b]\nc = 2\n",
     "a = [1, 2,]\n",

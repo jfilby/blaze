@@ -70,15 +70,7 @@ class TomlReader {
       if (typeof value === "object" && value !== null) {
         this.sealed.add(this.tablePath.concat(parts).join("."));
       }
-      // A key-value declaration ends at its line; only blanks and a comment
-      // may follow the value.
-      this.skipInline();
-      if (this.peek(0) === "#") {
-        while (this.at < this.text.length && this.peek(0) !== "\n") this.at += 1;
-      }
-      if (this.at < this.text.length && this.peek(0) !== "\n" && this.peek(0) !== "\r") {
-        this.fail("a key-value declaration ends at its line");
-      }
+      this.endLine();
       this.skip();
     }
     return root;
@@ -87,6 +79,17 @@ class TomlReader {
   /** Takes in blanks inside one line, not the line break itself. */
   private skipInline(): void {
     while (this.peek(0) === " " || this.peek(0) === "\t") this.at += 1;
+  }
+
+  /** A declaration ends at its line; only blanks and a comment may follow. */
+  private endLine(): void {
+    this.skipInline();
+    if (this.peek(0) === "#") {
+      while (this.at < this.text.length && this.peek(0) !== "\n") this.at += 1;
+    }
+    if (this.at < this.text.length && this.peek(0) !== "\n" && this.peek(0) !== "\r") {
+      this.fail("a declaration ends at its line");
+    }
   }
 
   private peek(offset: number): string {
@@ -119,6 +122,7 @@ class TomlReader {
       if (this.peek(0) !== "]") this.fail("expected ]] after a table name");
       this.at += 1;
     }
+    this.endLine();
     const name = parts.join(".");
     for (let prefix = 0; prefix < parts.length; prefix += 1) {
       if (this.sealed.has(parts.slice(0, prefix + 1).join("."))) {
