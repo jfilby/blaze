@@ -5147,7 +5147,10 @@ test("a conditional spread writes the zero of the field it leaves out", () => {
   ].join("\n");
   assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
   const ir = irOf("typescript", { "main.ts": `${source}\nconsole.log(f(1, true).flag ? 1 : 0);\n` }, "main.ts", "f");
-  assert.match(ir, /new_object|newObject|object/, "the record is laid out with every field");
+  assert.match(ir, /new_object\[ref<Object1>\] Object1 depth \[select\[f64\] .* const\[f64\] 0/, "depth falls back to zero");
+  assert.match(ir, /flag \[select\[bool\] local\[bool\] yes const\[bool\] 1 const\[bool\] 0\]/, "flag falls back to false");
+  assert.match(ir, /label \[select\[text\] local\[bool\] yes \[text "x"\] nothing\[text\]\]/, "label falls back to the absent text");
+  assert.match(ir, /names \[select\[\[text; 1\]\] local\[bool\] yes .* nothing\[\[text; 1\]\]\]/, "names falls back to an absent typed list");
 });
 
 test("subarray is a window of the block, not a copy of it", () => {
