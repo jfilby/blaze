@@ -72,7 +72,10 @@ test("a function named like an inherited key survives the compact form", () => {
 
 test("a contract written before the compact form is read unchanged", () => {
   const program = programOf("typescript", { "main.ts": source }, "main.ts");
-  const restored = expandContract(JSON.parse(JSON.stringify(program)));
+  assert.ok(!Object.prototype.hasOwnProperty.call(program, "objects"), "the fixture has no program-level table");
+  const original = JSON.parse(JSON.stringify(program));
+  const restored = expandContract(JSON.parse(JSON.stringify(original)));
+  assert.deepEqual(restored, original, "a contract without a program-level table is read as it was");
   const functions = Object.values(restored.files[0].functions);
   assert.ok(functions[0]!.definition.objects !== undefined, "a contract without a program-level table keeps its own");
 });
