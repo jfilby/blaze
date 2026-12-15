@@ -561,9 +561,26 @@ test("a field only an `any` reads is not counted, so the layout is left as the s
 
 test("fields read equally often keep the order the source wrote them in", () => {
   // Stability is what keeps every other layout in the program byte for byte
-  // what it was: the tree of `binarytrees` reads `left` and `right` once each,
-  // and a program that writes a node and never reads it back counts nothing.
-  const contracts = contractsOf({ "1.ts": TREE }, "1.ts");
+  // what it was: this tree reads `left` and `right` once each, and a program
+  // that writes a node and never reads it back counts nothing.
+  const source = [
+    "function checksum(node: any): number {",
+    "  if (node === null) {",
+    "    return 0;",
+    "  }",
+    "  return 1 + checksum(node.left) + checksum(node.right);",
+    "}",
+    "",
+    "function createTree(depth: number): any {",
+    "  return depth-- > 0",
+    "    ? { left: createTree(depth), right: createTree(depth) }",
+    "    : { left: null, right: null };",
+    "}",
+    "",
+    "main();",
+    "",
+  ].join("\n");
+  const contracts = contractsOf({ "1.ts": source }, "1.ts");
   const layout = contracts.createTree?.definition?.objects?.Object1;
   assert.ok(layout !== undefined);
   assert.deepEqual(
