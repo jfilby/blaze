@@ -4922,7 +4922,18 @@ class ProgramResolver {
 
   private call(value: ProgramValue & { k: "call" }, line: number): DraftCall {
     const functionName = String(fieldOf(value, "function"));
-    const callArgs = fieldOf(value, "args") as readonly ProgramValue[];
+    let callArgs = fieldOf(value, "args") as readonly ProgramValue[];
+    // A trailing argument written as `undefined` takes the parameter's default:
+    // drop it where the callee declares the shorter arity wrapper that fills
+    // the default. A `null` argument is a value and stays.
+    let written = callArgs.length;
+    while (written > 0 &&
+      String(fieldOf(callArgs[written - 1], "k")) === "null" &&
+      fieldOf(callArgs[written - 1], "absent") === true &&
+      (this.contracts.has(`${functionName}__${written - 1}`) || this.functions.table.has(`${functionName}__${written - 1}`))) {
+      written -= 1;
+    }
+    if (written < callArgs.length) callArgs = callArgs.slice(0, written);
     // A function the program compiles is the name the source bound; a builtin
     // of the same name is what a name the program does not declare reaches.
     const shadows =

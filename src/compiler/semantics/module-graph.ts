@@ -1275,7 +1275,19 @@ function callNamesIn(node: unknown, names: Set<string>, seen: Set<object> = new 
     // shorter arity the source's optional or default parameters make. That
     // arity is a function of its own, and a private one is reached only
     // through the call written this way.
-    if (Array.isArray(record.args)) names.add(`${record.name}__${record.args.length}`);
+    if (Array.isArray(record.args)) {
+      const args = record.args as unknown[];
+      names.add(`${String(record.name)}__${args.length}`);
+      // A trailing argument written as `undefined` takes the default of the
+      // parameter, so the shorter arity wrapper it calls is reachable too.
+      let arity = args.length;
+      while (arity > 0) {
+        const last = args[arity - 1] as Record<string, unknown> | null;
+        if (last === null || typeof last !== "object" || String(last["k"]) !== "null" || last["absent"] !== true) break;
+        arity -= 1;
+        names.add(`${String(record.name)}__${arity}`);
+      }
+    }
   }
   if (record.k === "call" && typeof record.function === "string") names.add(record.function);
   if (record.kind === "invoke" && typeof record.function === "string") names.add(record.function);

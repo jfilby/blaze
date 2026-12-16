@@ -7536,6 +7536,10 @@ void* blaze_pointer_of_handle(double handle) {
    fields are read through; a dictionary is the handle its keyed reads take, and
    the handle is already the word the lowering holds. */
 double blaze_rt_pointer_or_handle(double handle) {
+  /* A dynamic absent read as a number is NaN (the language's Number of an
+     absent value); a named pointer use of it is the null pointer, not a NaN
+     number passed on to a record view or a field read. */
+  if (handle != handle) return 0.0;
   const BlazeValue value = blaze_value_from_dynamic(handle);
   if (value.tag == BLAZE_VALUE_HANDLE && value.kind == BLAZE_HANDLE_RECORD) {
     void* object = blaze_pointer_of_value(&value, BLAZE_HANDLE_RECORD, "blaze_rt_pointer_or_handle");

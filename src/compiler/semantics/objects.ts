@@ -624,6 +624,22 @@ class BodyTypes {
         return { kind: "type", type: ANY_REF };
       }
       case "call": {
+        const name = String(fieldOf(expression,"name"));
+        const callArgs = fieldOf(expression,"args") as Expression[];
+        // A trailing argument written as `undefined` takes the default of the
+        // parameter it fills, as the shorter call does: drop it where the
+        // callee has the shorter arity wrapper, so the wrapper fills the
+        // default the source meant. A `null` argument is a value and stays.
+        let writtenArgs = callArgs.length;
+        while (
+          writtenArgs > 0 &&
+          String(fieldOf(callArgs[writtenArgs - 1], "k")) === "null" &&
+          fieldOf(callArgs[writtenArgs - 1], "absent") === true &&
+          this.callees.has(`${name}__${writtenArgs - 1}`)
+        ) {
+          writtenArgs -= 1;
+        }
+        if (writtenArgs < callArgs.length) (expression as unknown as Record<string, unknown>)["args"] = callArgs.slice(0, writtenArgs);
         const walked: Inferred[] = [];
         for (const argument of fieldOf(expression,"args") as Expression[]) walked.push(this.expression(argument));
         // `BigInt(x)` of a value written out is the whole number it names, and

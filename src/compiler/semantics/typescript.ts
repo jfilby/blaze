@@ -22795,8 +22795,9 @@ class TypeScriptParser {
         // `undefined` is the absent value, and it is also a name a body may
         // declare: `const undefined: string[] = []` is a list the source keeps
         // and writes through. The name the body declared is the one it reads;
-        // the word is the absent value where the body declared none.
-        if (!this.valueTypes.has("undefined") && !this.valueShapes.has("undefined")) return { k: "null" };
+        // the word is the absent value where the body declared none, distinct
+        // from the boxed null the source writes as `null`.
+        if (!this.valueTypes.has("undefined") && !this.valueShapes.has("undefined")) return { k: "null", absent: true };
         return { k: "ident", name: "undefined" };
       }
       if (token.text === "new") return this.readAllocation();

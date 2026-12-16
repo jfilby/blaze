@@ -846,7 +846,7 @@ static int blaze_record_descriptor_same(const char* left, const char* right) {
 static void* blaze_record_view(double handle, size_t size, size_t alignment, const char* descriptor) {
   /* An absent reference is the zero word, and it names no record. The caller
      reads the null it asked for; a record of no fields would be a value. */
-  if (handle == 0.0) return NULL;
+  if (handle == 0.0 || handle != handle) return NULL;
   BlazeValue source = blaze_value_from_dynamic(handle);
   /* A layout with no fields is an index-signature record: it states no field
      and every key the value holds is its own. The value itself is what its

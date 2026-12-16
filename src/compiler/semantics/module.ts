@@ -101,7 +101,7 @@ export type ProgramValue =
    */
   | { k: "whole"; text: string }
   | { k: "boolean"; value: boolean }
-  | { k: "null" }
+  | { k: "null"; absent?: true }
   /** A string, with the values a template string interpolates. */
   | { k: "text"; parts: ProgramText[] }
   /** A number written as text at a fixed number of digits, as `x.toFixed(2)`. */

@@ -409,6 +409,21 @@ test("an optional parameter makes a function callable at the shorter arity", asy
   assert.equal(output.trim(), "one\ntwo: more");
 });
 
+test("an explicit undefined argument takes the parameter default", async () => {
+  // JavaScript treats a written undefined like an omitted argument for a
+  // default parameter. The call selects the shorter wrapper, whose default
+  // expression reads the earlier parameter.
+  const output = await agreesWithNode([
+    "function label(a: string, extra: string = `${a}!`): string {",
+    "  return `${a}:${extra}`;",
+    "}",
+    'function second(): string { return label("y", undefined); }',
+    'console.log(label("x"), second(), label("z", "z"));',
+    "",
+  ].join("\n"));
+  assert.equal(output.trim(), "x:x! y:y! z:z");
+});
+
 test("a function that states no result is typed by the returns it has", () => {
   // A return over two `u256` names is a `u256`, which is what lets `invert`
   // answer a wide number without the source writing the annotation.

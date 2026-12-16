@@ -2755,8 +2755,9 @@ class ProgramParser {
         return this.bufferLiteral();
       }
       if (token.text === "null" || token.text === "undefined") {
+        const absent = token.text === "undefined";
         this.next();
-        return { k: "null" };
+        return absent ? { k: "null", absent: true } : { k: "null" };
       }
       if (token.text === "true" || token.text === "false") {
         this.next();
