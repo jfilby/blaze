@@ -8917,6 +8917,9 @@ class TypeScriptParser {
     // already the one its declaration states.
     while (this.tokens[from]?.text === "readonly") from += 1;
     if (from >= end) return ANY_TYPE;
+    // `x is T` is a type predicate: a function declared with one answers a
+    // truth, and its body returns a boolean whatever T names.
+    if (this.tokens[from]?.kind === "ident" && this.tokens[from + 1]?.text === "is") return BOOLEAN_RESULT;
     // `T["field"]` is the type the declaration gives that field.
     if (end - from === 4 &&
         this.tokens[from]?.kind === "ident" &&
@@ -16026,7 +16029,6 @@ class TypeScriptParser {
   // A second assertion is a new cast, not part of the type this one states.
   "as",
   "satisfies",
-  ".",
   "?",
   ":",
   "=",
@@ -23127,6 +23129,16 @@ class TypeScriptParser {
    * collection that is a handle — is refused rather than guessed.
    */
   private absenceExpression(type: ResolvedType): Expression | null {
+    // A field whose contract type is the dynamic word is absent rather than
+    // an explicit null: a missing optional field reads as `undefined`, and a
+    // union whose arms do not map to one contract type is that same dynamic
+    // word. A function is kept out of this: its zero is the null closure.
+    const dynamic = type.kind !== "function" && type.kind !== "map" && type.kind !== "set"
+      ? this.typeExprOfShape(type)
+      : null;
+    if (dynamic !== null && dynamic.kind === "ref" && dynamic.of === null && dynamic.name === undefined) {
+      return { k: "null", absent: true };
+    }
     if (type.kind === "any" || (type.kind === "ref" && type.name === null)) return { k: "null", absent: true };
     if (type.kind === "ref" || type.kind === "record") return { k: "null" };
     // A function is a closure, which is a reference: the zero of one is the

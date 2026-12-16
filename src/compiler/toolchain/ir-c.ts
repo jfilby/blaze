@@ -937,7 +937,12 @@ static void* blaze_record_view(double handle, size_t size, size_t alignment, con
       } else {
         block = blaze_rt_dict_values(blaze_value_from_dynamic(reference));
       }
-      if (block == NULL && reference != 0.0) memcpy(&block, &reference, sizeof block);
+      if (block == NULL && reference != 0.0 && reference == reference) {
+        const BlazeValue heldReference = blaze_value_from_dynamic(reference);
+        const int absentReference = heldReference.tag == BLAZE_VALUE_NULL ||
+          (heldReference.tag == BLAZE_VALUE_HANDLE && heldReference.kind == BLAZE_HANDLE_NIL);
+        if (!absentReference) memcpy(&block, &reference, sizeof block);
+      }
       memcpy(field, &block, sizeof block);
       continue;
     }
@@ -1628,7 +1633,11 @@ class FunctionEmitter {
   /** Whether C text already written answers as a truth. */
   private truth(text: string, kind: ValueKind, type: SemanticType | null): string {
     if (type !== null && String(fieldOf(type,"kind")) === "ref" && fieldOf(type,"of") === null && fieldOf(type,"name") === undefined) {
-      return `((${text}) == (${text}) && (${text}) != 0.0)`;
+      // The value is bound once: a call answering it runs once, and a boxed
+      // truth is read as the truth it is rather than as the nonzero handle
+      // word that carries it.
+      const arm = this.temporary("blaze_truth");
+      return `({ double ${arm} = (${text}); ${RUNTIME_NAME}_truth(${arm}) != 0.0; })`;
     }
     switch (kind) {
       case "text":

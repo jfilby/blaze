@@ -2097,7 +2097,7 @@ class ProgramResolver {
       // The kind is settled in `closure`, once the call sites have been read.
       const paramName = String(fieldOf(param, "name"));
       const paramType = fieldOf(param, "type");
-      if (String(paramType) === "null") return { name: paramName, type: null };
+      if (paramType === null) return { name: paramName, type: null };
       return { name: paramName, type: this.annotation(String(paramType), Number(fieldOf(statement, "line"))) };
     });
     // Every name the body reads of the scope around it is a parameter of the
@@ -2291,7 +2291,7 @@ class ProgramResolver {
           // A parameter the source wrote no type for is read at the type its
           // callers pass it at.
           type:
-            String(fieldOf(param, "type")) === "null"
+            fieldOf(param, "type") === null
               ? inferredType(functions.observed.kindOf(draftName, position))
               : contractText(fieldOf(param, "type") as TypeExpr),
         })),
@@ -2788,7 +2788,7 @@ class ProgramResolver {
       case "result":
         return {
           kind: "result",
-          value: String(fieldOf(statement, "value")) === "null" ? null : this.value(fieldOf(statement, "value") as ProgramValue, null, Number(fieldOf(statement, "line"))),
+          value: fieldOf(statement, "value") === null ? null : this.value(fieldOf(statement, "value") as ProgramValue, null, Number(fieldOf(statement, "line"))),
           line: Number(fieldOf(statement, "line")),
         };
       case "function":
@@ -2816,7 +2816,7 @@ class ProgramResolver {
     const declName = String(fieldOf(statement, "name"));
     const declLine = Number(fieldOf(statement, "line"));
     const mutable = String(fieldOf(statement, "mutable")) === "true";
-    let annotation = String(declaredType) === "null" ? null : this.annotation(String(declaredType), declLine);
+    let annotation = declaredType === null ? null : this.annotation(String(declaredType), declLine);
     // An empty array literal declared without an annotation is a dynamic array,
     // so it is resolved and checked as `any`.
 
@@ -3308,7 +3308,7 @@ class ProgramResolver {
     // numbers whatever it stops at, and a loop that starts at 0.5 counts in
     // halves however whole the bound is. Reading the start as whole when it is
     // not truncates it where it is declared, and the program counts from 0.
-    const written = String(fieldOf(statement, "step")) === "null"
+    const written = fieldOf(statement, "step") === null
       ? null
       : this.value(statementStep as ProgramValue, null, statementLine);
     const stepIsWhole = written === null || countsWhole(written);
@@ -3537,7 +3537,7 @@ class ProgramResolver {
           .filter((param) => !executorParams.has(String(fieldOf(param, "name"))))
           .map((param) => ({
             name: String(fieldOf(param, "name")),
-            type: String(fieldOf(param, "type")) === "null" ? "any" : String(fieldOf(param, "type")),
+            type: fieldOf(param, "type") === null ? "any" : String(fieldOf(param, "type")),
           }));
         const statement: ProgramStatement & { kind: "function" } = {
           kind: "function",
@@ -3835,7 +3835,7 @@ class ProgramResolver {
         // A const string is the text it was written as, wherever it is read, so
         // it is written inline as the literal it is: a function that reads one
         // needs no parameter for it and no capture passed at the call.
-        if (String(fieldOf(held, "kind")) === "text" && String(fieldOf(held, "mutable")) !== "true" && String(fieldOf(held, "value")) !== "null") {
+        if (String(fieldOf(held, "kind")) === "text" && String(fieldOf(held, "mutable")) !== "true" && fieldOf(held, "value") !== null) {
           return { k: "text", parts: [{ k: "text", value: fieldOf(held, "value") as string }] };
         }
         return this.reference(String(fieldOf(value, "name")), line);

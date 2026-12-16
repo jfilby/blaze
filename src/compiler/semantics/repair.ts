@@ -539,7 +539,21 @@ function canonicalValue(value: unknown): unknown {
   const source = value as Record<string, unknown>;
   const keys = Object.keys(source).sort();
   const made: Record<string, unknown> = {};
-  for (const key of keys) made[key] = canonicalValue(source[key]);
+  for (const key of keys) {
+    // A layout widened to a union records every arm's fields, with the absent
+    // ones at their zero. An object the source wrote has only the fields it
+    // wrote, so the discriminant and the default values are left out and the
+    // same value canonicalizes the same way whichever layout holds it.
+    if (key === "__arm") continue;
+    const canonical = canonicalValue(source[key]);
+    if (
+      canonical === null || canonical === undefined || canonical === false ||
+      canonical === 0 || canonical === "" ||
+      (Array.isArray(canonical) && canonical.length === 0)
+    ) continue;
+    if (typeof canonical === "object" && Object.keys(canonical as Record<string, unknown>).length === 0) continue;
+    made[key] = canonical;
+  }
   return made;
 }
 

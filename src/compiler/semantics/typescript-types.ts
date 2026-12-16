@@ -692,6 +692,10 @@ function resolveTypeText(
   params: ReadonlyMap<string, ResolvedType> = new Map(),
   seen: Set<TypeDecl> = new Set(),
 ): ResolvedType {
+  // A type predicate `x is T` states what the function answers, which is a
+  // truth: the annotation is not a type named by the predicate's parameter.
+  const trimmed = text.trim();
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*\s+is\s+/.test(trimmed)) return { kind: "primitive", name: "bool" };
   return new TypeText(text, table, params, seen).parse();
 }
 

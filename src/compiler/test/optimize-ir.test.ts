@@ -586,6 +586,37 @@ test("a loop bound that reads memory is left where it is", () => {
   assert.doesNotMatch(printed(before), /invariant/);
 });
 
+test("a loop condition that calls a function is tested on every turn", () => {
+  // A call with no declared effects may still read the state its arguments
+  // name: `at(",")` reads the parser's position through `self`. Lifting the
+  // call out of the loop tested the delimiter once and looped forever when it
+  // was there.
+  const condition: SemanticValue = {
+    k: "call", type: BOOL,
+    call: {
+      callee: "at", builtin: false,
+      signature: { name: "at", symbol: "at", params: [], returns: "bool" },
+      args: [], argTypes: [], returns: BOOL, effects: [], ownership: "none", retain: false,
+    },
+  };
+  const loop: SemanticStatement = {
+    k: "loop", line: 2,
+    loop: {
+      kind: "while", condition, header: "b1", exit: "b2",
+      body: { id: "b2", releases: [], statements: [], terminator: { k: "next" } },
+    },
+  };
+  const before = fnOf({
+    id: "entry", releases: [],
+    statements: [loop],
+    terminator: { k: "return", value: null },
+  }, { kind: "void" });
+  assert.deepEqual(semanticFunctionProblems(before), [], "the fixture is valid IR");
+  const after = printed(before);
+  assert.doesNotMatch(after, /invariant/, "a call is not lifted out of the loop that reads it");
+  assert.match(after, /while \[call\[bool\] at \[\]/, "the condition is still the call on every turn");
+});
+
 test("a loop body that computes the same thing every turn computes it once", () => {
   // `sum += n * 2` recomputes `n * 2` on every turn of the loop. Nothing in
   // the loop writes `n`, the multiplication reads no memory and cannot fault,

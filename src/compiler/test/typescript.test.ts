@@ -5352,6 +5352,22 @@ test("an element of the object a field holds is written through the field", () =
   assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
 });
 
+test("a conditional spread into a union with a non-record arm leaves the field undefined", () => {
+  // A union of a record and a primitive resolves to the dynamic word, and an
+  // absent field of it is `undefined`, not the boxed null handle.
+  const source = [
+    "type Value = { k: `text`; text: string } | string | number;",
+    "interface Parameter { name: string; default?: Value }",
+    "export function f(name: string, value: Value | undefined): Parameter {",
+    "  return { name, ...(value === undefined ? {} : { default: value }) };",
+    "}",
+    "",
+  ].join("\n");
+  assert.deepEqual(readTypeScriptModule(source, "main.ts", false).refused, []);
+  const ir = irOf("typescript", { "main.ts": `${source}\nconsole.log(f(\`a\`, \`b\`).name);\n` }, "main.ts", "f");
+  assert.match(ir, /default \[select\[ref<any>\] .* undefined\[ref<any>\]/, "the absent arm is undefined, not the boxed null");
+});
+
 test("a conditional spread into a union of shapes writes the field it holds", () => {
   // An object at a union of shapes is laid out as every arm, so each arm of a
   // conditional spread holds the fields the layout needs. The fields the source
@@ -6701,7 +6717,7 @@ test("a loop over a module value reads the value's getter", () => {
   const phase = phaseOf("typescript", { "main.ts": source }, "main.ts");
   const ir = printSemanticFunction(semanticsOf(phase)["first"]);
   assert.match(ir, /call\[ref<any>\] __value_LAYOUT/);
-  assert.match(ir, /load_field\[text\] local\[f64\] section Object\d+ name/);
+  assert.match(ir, /load_field\[text\] local\[ref<any>\] section Object\d+ name/);
 });
 
 test("a text indexed at a position is the character the runtime slices", () => {

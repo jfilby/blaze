@@ -2391,12 +2391,13 @@ function readsMemoryOrChanges(value: SemanticValue, written: ReadonlySet<string>
   walkSemanticValue(value, (one) => {
     if (one.k === "element" || one.k === "loadField" || one.k === "length") unsafe = true;
     if (one.k === "local" && written.has(String(fieldOf(one, "name")))) unsafe = true;
-    // A call that has an effect is not the same value on every turn: it reads
-    // the world, so computing it once above the loop reads the world once
-    // where the source read it on every turn. A loop whose condition is
-    // `sqlite.step(stmt) > 0` hoisted out of the loop reads one row and then
-    // loops on it forever.
-    if (one.k === "call" && (fieldOf(fieldOf(one, "call"), "effects") as readonly Effect[]).length > 0) unsafe = true;
+    // A call may read state through a name it is handed, through a module
+    // cell, or through memory, and nothing in the IR says it did not: a
+    // function with no declared effects still reads the object it is called
+    // for. `this.at(",")` in a parser loop is one such call, and lifting it
+    // out of the loop read the delimiter once before the first turn and made
+    // every comma look like the one that stayed. No call is hoisted.
+    if (one.k === "call") unsafe = true;
   });
   return unsafe;
 }

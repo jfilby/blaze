@@ -132,6 +132,57 @@ test("a dynamic undefined is tested as the handle the language answers", async (
   }
 });
 
+test("a type predicate is a truth", async () => {
+  // `value is string` declares the function's answer as a truth, not an
+  // unshaped reference, so a call of it can be tested as a condition.
+  const source = [
+    "function isText(value: unknown): value is string {",
+    "  return typeof value === `string`;",
+    "}",
+    "console.log(isText(`a`), isText(1), isText(`a`) ? `yes` : `no`);",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "true false yes", `the ${backend} backend reads a predicate as a truth`);
+  }
+});
+
+test("a dynamic condition reads a boxed truth", async () => {
+  // A field read through `any` carries a boxed truth: the condition asks the
+  // truth the box holds, not whether its handle word is nonzero.
+  const source = [
+    "function fieldOf(value: any, key: string): any {",
+    "  return value[key];",
+    "}",
+    "function truthOf(value: boolean): boolean {",
+    "  return fieldOf({ flag: value }, `flag`) ? true : false;",
+    "}",
+    "console.log(truthOf(false), truthOf(true));",
+    "",
+  ].join("\n");
+  const output = await agreesWithNode(source, {}, "c");
+  assert.equal(output.trim(), "false true", "the C backend reads a boxed truth as the truth it holds");
+});
+
+test("a dotted type assertion keeps its union", async () => {
+  // The dot of a qualified type annotation is part of the type, not the start
+  // of a member read on the asserted value; the union beside it is erased
+  // with the assertion rather than read as a bitwise OR.
+  const source = [
+    "function check(value: unknown): boolean {",
+    "  const error = value as Missing.Type | undefined;",
+    "  return error === undefined;",
+    "}",
+    "console.log(check(undefined), check({} as unknown));",
+    "",
+  ].join("\n");
+  for (const backend of ["c", "machine"] as const) {
+    const output = await agreesWithNode(source, {}, backend);
+    assert.equal(output.trim(), "true false", `the ${backend} backend erases a dotted assertion`);
+  }
+});
+
 test("an absent dynamic text reaches a text parameter as undefined", async () => {
   // A field read from a record the source cannot shape is a dynamic value. An
   // absent one handed to a text parameter is `undefined`, not the text "0":

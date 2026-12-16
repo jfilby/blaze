@@ -2528,6 +2528,7 @@ double blaze_rt_handle_of_pointer(void* pointer);
 const char* blaze_rt_to_text_or_absent(double handle);
 const char* blaze_rt_text_of_word(double word);
 const char* blaze_rt_string_of_word(double word);
+double blaze_rt_truth(double word);
 const char* blaze_rt_record_descriptor(double handle);
 double blaze_rt_dynamic_get_ref(double base, double key);
 double blaze_rt_object_has_field_from_handle(double object, const char* field);
@@ -5871,6 +5872,10 @@ void* blaze_rt_array_join(void* left, void* right) {
    header of the block states how many there are, and the block is the list the
    program holds. */
 double* blaze_rt_dict_values(BlazeValue dictValue) {
+  // An absent value or an explicit null names no sequence: the block the
+  // caller reads is the null block, not a dictionary the runtime must refuse.
+  if (dictValue.tag == BLAZE_VALUE_NULL ||
+      (dictValue.tag == BLAZE_VALUE_HANDLE && dictValue.kind == BLAZE_HANDLE_NIL)) return NULL;
   const double dict = blaze_dyn_untagged(dictValue);
   /* A sequence a compiled layout holds is read through the dynamic bridge as
      the address of its block, not as a handle the registry names. The block
@@ -7705,6 +7710,36 @@ double blaze_rt_to_number(double value) {
   if (d->kind == BLAZE_DYN_BIGINT && d->text) return atof(d->text);
   return value;
 }
+/* Whether a dynamic word is true in a condition. A boxed truth is its own
+   truth and not the handle word that carries it, a boxed number is false at
+   zero and at NaN, an empty text is false, and every other value the runtime
+   holds is true; the words read as numbers are asked the same way. */
+double blaze_rt_truth(double word) {
+  if (word == 0.0 || word != word) return 0.0;
+  const BlazeValue value = blaze_value_from_dynamic(word);
+  if (value.tag == BLAZE_VALUE_NUMBER) {
+    const double number = blaze_value_number_of(&value);
+    return number == number && number != 0.0 ? 1.0 : 0.0;
+  }
+  if (value.tag == BLAZE_VALUE_BOOLEAN) return value.payload ? 1.0 : 0.0;
+  if (value.tag == BLAZE_VALUE_NULL) return 0.0;
+  if (value.tag != BLAZE_VALUE_HANDLE) return 1.0;
+  if (value.kind == BLAZE_HANDLE_NIL) return 0.0;
+  if (value.kind == BLAZE_HANDLE_BOOLEAN || value.kind == BLAZE_HANDLE_NUMBER) {
+    blaze_dyn* boxed = blaze_dyn_lookup(blaze_dyn_untagged(value));
+    return boxed != NULL && boxed->number == boxed->number && boxed->number != 0.0 ? 1.0 : 0.0;
+  }
+  if (value.kind == BLAZE_HANDLE_STRING) {
+    const char* text = blaze_rt_to_text(value);
+    return text != NULL && text[0] != '\0' ? 1.0 : 0.0;
+  }
+  if (value.kind == BLAZE_HANDLE_BIGINT) {
+    blaze_dyn* boxed = blaze_dyn_lookup(blaze_dyn_untagged(value));
+    if (boxed == NULL || boxed->text == NULL) return 0.0;
+    return strcmp(boxed->text, "0") == 0 || strcmp(boxed->text, "0n") == 0 ? 0.0 : 1.0;
+  }
+  return 1.0;
+}
 /* The name typeof answers for a value the compiler could not read the type
    of. A value the registry holds answers the kind it was registered as; a value
    it does not hold is a number, or a text where the number is the pointer the
@@ -9447,6 +9482,26 @@ static void blaze_json_value(blaze_rt_json_writer* writer, BlazeValue value, siz
   }
   if (value.tag == BLAZE_VALUE_NUMBER) { blaze_json_number(writer, blaze_value_number_of(&value)); return; }
   if (value.tag != BLAZE_VALUE_HANDLE) { blaze_build_bytes(&writer->build, "null", 4); return; }
+
+  if (value.kind == BLAZE_HANDLE_DICTIONARY) {
+    blaze_rt_dict* dict = blaze_rt_dict_known(blaze_dyn_untagged(value));
+    if (dict == NULL) { blaze_build_bytes(&writer->build, "null", 4); return; }
+    blaze_json_enter(writer, dict);
+    if (dict->count == 0) { blaze_json_leave(writer); blaze_build_bytes(&writer->build, "{}", 2); return; }
+    blaze_build_char(&writer->build, '{');
+    for (size_t index = 0; index < dict->count; index += 1) {
+      if (index > 0) blaze_build_char(&writer->build, ',');
+      blaze_json_break(writer, level + 1);
+      blaze_json_string(writer, dict->entries[index].key, strlen(dict->entries[index].key));
+      blaze_build_char(&writer->build, ':');
+      if (writer->indent > 0.0) blaze_build_char(&writer->build, ' ');
+      blaze_json_dynamic(writer, dict->entries[index].value, level + 1);
+    }
+    blaze_json_break(writer, level);
+    blaze_build_char(&writer->build, '}');
+    blaze_json_leave(writer);
+    return;
+  }
 
   if (value.kind == BLAZE_HANDLE_RECORD) {
     const void* object = blaze_pointer_of_value(&value, BLAZE_HANDLE_RECORD, "blaze_rt_json_stringify_value");

@@ -155,6 +155,29 @@ test("the runtime reads a document and writes it back as the same document", asy
       expect("md5", blaze_rt_to_text(blaze_rt_md5_digest(hasher)), "77add1d5f41223d5582fca736a5cb335");
     }
 
+    /* A dictionary handle the compiler creates for a dynamic record is an
+       object in JSON, with its entries in the order they were written. */
+    {
+      const double dictionary = blaze_rt_dict_new();
+      blaze_rt_dict_set_ref(blaze_value_from_dynamic(dictionary), "b", blaze_rt_box_number(2.0));
+      blaze_rt_dict_set_ref(blaze_value_from_dynamic(dictionary), "a", blaze_rt_box_string("x"));
+      expect("dictionary",
+             blaze_rt_to_text(blaze_rt_json_stringify_value(blaze_value_from_dynamic(dictionary))),
+             "{\\"b\\":2,\\"a\\":\\"x\\"}");
+    }
+
+    /* An absent value and an explicit null name no sequence: the block a read
+       asks for is the null block and not a dictionary the runtime did not
+       create. */
+    if (blaze_rt_dict_values(blaze_value_null()) != NULL) {
+      printf("null value answered a sequence\\n");
+      failures += 1;
+    }
+    if (blaze_rt_dict_values(blaze_value_from_dynamic(blaze_rt_box_null())) != NULL) {
+      printf("null handle answered a sequence\\n");
+      failures += 1;
+    }
+
     blaze_rt_finalize();
     printf(failures == 0 ? "all agree\\n" : "%d disagreements\\n", failures);
     return failures != 0;
